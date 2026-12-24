@@ -49,6 +49,34 @@ For subsequent runs with the same tokenizer, pass
 `--tokenizer model/experiments/fct-1.4/tokenizer.json`. The tokenizer must
 remain fixed for a checkpoint's lifetime.
 
+## Instruction fine-tuning
+
+After pretraining, use supervised conversations to teach FCT to respond to
+instructions and maintain a useful user/assistant exchange format. The
+fine-tuner masks user-message tokens from the loss and learns from assistant
+response tokens (including the end-of-turn token).
+
+Each JSONL line must contain a `messages` array, for example:
+
+```json
+{"messages":[{"role":"user","content":"Explain why the sky looks blue."},{"role":"assistant","content":"Sunlight contains many colours. Air molecules scatter shorter blue wavelengths more strongly, so blue light reaches our eyes from across the sky."}]}
+```
+
+Run it with the matching pretrained checkpoint and tokenizer:
+
+```bash
+python model/versions/fct-1.4/finetune.py \
+  --data path/to/your/licensed-conversations.jsonl \
+  --checkpoint model/experiments/fct-1.4/fct-1.4-pretrain.pt \
+  --tokenizer model/experiments/fct-1.4/tokenizer.json \
+  --out model/experiments/fct-1.4-instruct.pt
+```
+
+Use diverse, accurate, rights-cleared examples: explanations, multi-turn
+context, reasoning, uncertainty, corrections, summarization, and safe refusal
+behavior. Keep a separate held-out evaluation set; low training loss alone
+does not prove understanding or reliable answers.
+
 ## Compatibility and status
 
 FCT 1.4 uses a different tokenizer and parameter layout. Its checkpoints are
