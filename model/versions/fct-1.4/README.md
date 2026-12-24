@@ -1,7 +1,8 @@
-# FCT 1.4 — experimental generation
+# FCT 1.4.1 — experimental generation
 
-FCT 1.4 is a new, independently initialized model generation. It lives beside
-FCT 1.0, 1.2 and 1.3; it does not replace or convert their code or checkpoints.
+FCT 1.4.1 is an experimental, independently initialized model generation. It
+lives beside earlier FCT versions; it does not replace or convert their code
+or checkpoints.
 
 ## Architecture
 
@@ -27,27 +28,33 @@ pip install -r model/versions/fct-1.4/requirements.txt
 
 ## Prepare data and pretrain
 
-Use a UTF-8 text corpus that you own or are licensed to use. The tokenizer is
-trained on the corpus and saved with the experiment. The script keeps a
-chronological train/validation/test split and saves the best validation
-checkpoint only in the version-specific experiment directory.
+Use a UTF-8 text corpus that you own or are licensed to use. The training
+script creates chronological 90/5/5 train/validation/test splits. When it
+trains a tokenizer, BPE merges are fitted on the training split only; held-out
+validation and test text are not used to build the tokenizer.
+
+The trainer supports gradient accumulation, linear warmup, cosine learning
+rate decay, gradient clipping, repeated validation batches, and selection of
+the best validation checkpoint. The final test loss is measured after
+restoring that best checkpoint.
 
 ```bash
 python model/versions/fct-1.4/pretrain.py \
   --data path/to/your/licensed-corpus.txt \
   --out model/experiments/fct-1.4 \
-  --steps 10000 --device auto
+  --steps 10000 --gradient-accumulation 4 --device auto
 ```
 
 For subsequent runs with the same tokenizer, pass
-`--tokenizer model/experiments/fct-1.4/tokenizer.json`.
+`--tokenizer model/experiments/fct-1.4/tokenizer.json`. The tokenizer must
+remain fixed for a checkpoint's lifetime.
 
 ## Compatibility and status
 
 FCT 1.4 uses a different tokenizer and parameter layout. Its checkpoints are
-not compatible with FCT 1.2 or 1.3. Do not point the production inference
-service at these candidate checkpoints until a separate loader, evaluation,
-and explicit deployment decision exist.
+not compatible with earlier FCT model versions. Do not point the production
+inference service at these candidate checkpoints until a separate loader,
+quality evaluation, and explicit deployment decision exist.
 
 No training is performed by adding this code. The model starts with random
 weights. A small corpus will overfit and will not produce a capable assistant.
