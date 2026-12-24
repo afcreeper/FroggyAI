@@ -75,3 +75,7 @@ training, and generation instructions. This is an experimental 64x64
 prototype, not a trained general-purpose image generator and not connected
 to the live website. Training requires suitable compute outside a standard
 Cloudflare Worker; deployment and website integration are future steps.
+
+## FCT self-improvement (planned)
+
+FCT's proposed supervised development hierarchy and approval workflow are documented in [docs/self-improvement-architecture.md](docs/self-improvement-architecture.md). This is a design plan only; the agents and DeepSeek API reviewer are not implemented yet.
