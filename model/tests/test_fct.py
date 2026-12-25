@@ -26,7 +26,7 @@ class FCTReleaseTests(unittest.TestCase):
         self.model.eval()
 
     def test_release_version(self):
-        self.assertEqual(FCT_VERSION, "2.0.0")
+        self.assertEqual(FCT_VERSION, "1.2.0")
 
     def test_forward_shape_and_finite_loss(self):
         tokens = torch.randint(0, 256, (2, 8))

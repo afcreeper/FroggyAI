@@ -19,6 +19,8 @@ def make_args(**overrides):
         "dropout": None,
         "architecture": None,
         "num_experts": None,
+        "mtp_depth": 0,
+        "mtp_loss_weight": 0.2,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -45,7 +47,7 @@ class FCTChatTrainingTests(unittest.TestCase):
         config = resolve_model_config(
             make_args(), {"model_config": saved, "tokenizer": FCT_TOKENIZER, "architecture": LEGACY_ARCHITECTURE}
         )
-        self.assertEqual(config, saved)
+        self.assertEqual(config, {**saved, "mtp_depth": 0, "mtp_loss_weight": 0.2})
 
     def test_incompatible_architecture_override_is_rejected(self):
         saved = {
