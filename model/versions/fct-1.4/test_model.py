@@ -116,6 +116,25 @@ class FCT14Tests(unittest.TestCase):
         self.assertEqual([call[0] for call in calls], [15, 1, 16])
         self.assertEqual([call[1] for call in calls], [0, 15, 0])
 
+    def test_generate_matches_full_recompute_across_window_rollover(self):
+        torch.manual_seed(77)
+        model = self.make_model(block_size=16)
+        model.eval()
+        prompt = torch.randint(0, 64, (1, 15))
+
+        # Reference the original full-context recomputation semantics.
+        expected = prompt.clone()
+        with torch.no_grad():
+            for _ in range(5):
+                context = expected[:, -model.config["block_size"]:]
+                logits, _ = model(context)
+                next_id = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+                expected = torch.cat((expected, next_id), dim=1)
+
+        # top_k=1 makes the sampling path deterministic (equivalent to argmax).
+        actual = model.generate(prompt.clone(), max_new_tokens=5, top_k=1)
+        self.assertTrue(torch.equal(actual, expected))
+
     def test_generate_restores_mode_after_forward_error(self):
         model = self.make_model()
         model.train()
