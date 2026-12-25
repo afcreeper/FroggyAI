@@ -66,11 +66,21 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(first, chat.reply(messages, max_new_tokens=8))
             self.assertTrue(first["truncated"])
 
+    def test_long_prompt_keeps_its_markers(self):
+        with tempfile.TemporaryDirectory() as d:
+            chat = FCT14Chat(*tiny(d, block_size=32))
+            messages = [{"role": "user", "content": "the frog sat on the log " * 20}]
+            with mock.patch.object(chat.model, "forward", wraps=chat.model.forward) as spy:
+                chat.reply(messages, max_new_tokens=8)
+            prompt = spy.call_args_list[0].args[0][0].tolist()
+            self.assertEqual(prompt[:2], [chat.ids["<|bos|>"], chat.ids["<|user|>"]])
+            self.assertEqual(prompt[-1], chat.ids["<|assistant|>"])
+            self.assertLessEqual(len(prompt), 25)
+
 
 class FinetuneWindowTests(unittest.TestCase):
-    """Audits finetune.py. Remove expectedFailure once the owner fixes it."""
+    """Audits finetune.py: expected to fail only on the unfixed version."""
 
-    @unittest.expectedFailure
     def test_training_answers_keep_their_question(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
@@ -100,6 +110,10 @@ class FinetuneWindowTests(unittest.TestCase):
             missing = sum(not (x == user).any().item() for x, _ in rows)
             sys.__stderr__.write(f"\n[finetune audit] {missing}/{len(rows)} training rows lost the user turn\n")
             self.assertEqual(missing, 0)
+
+    if not hasattr(finetune, "fit_conversation_to_window"):
+        test_training_answers_keep_their_question = unittest.expectedFailure(
+            test_training_answers_keep_their_question)
 
 
 if __name__ == "__main__":

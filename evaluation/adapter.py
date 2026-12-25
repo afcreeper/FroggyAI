@@ -60,9 +60,13 @@ class FCT14Chat:
         kept = list(messages)
         while len(self.encode(kept)) > limit and len(kept) > 1:
             kept.pop(0)
+            while len(kept) > 1 and kept[0]["role"] != "user":
+                kept.pop(0)
         tokens = self.encode(kept)
         truncated = len(kept) != len(messages) or len(tokens) > limit
-        tokens = tokens[-limit:]
+        if len(tokens) > limit:
+            # One huge message: keep its markers and the end of its text.
+            tokens = [self.ids["<|bos|>"], self.ids["<|user|>"]] + tokens[-(limit - 2):]
         generated, stopped = [], False
         for _ in range(max_new_tokens):
             x = torch.tensor([tokens + generated], device=self.device)
