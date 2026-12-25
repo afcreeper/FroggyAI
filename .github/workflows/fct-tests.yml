@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "model/**"
+      - "evaluation/**"
       - ".github/workflows/fct-tests.yml"
   workflow_dispatch:
 
