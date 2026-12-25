@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "model/**"
+      - "evaluation/**"
       - ".github/workflows/fct-tests.yml"
   pull_request:
     paths:
@@ -25,6 +26,10 @@ jobs:
         env:
           PYTHONPATH: model/versions/fct-1.4
         run: python -m unittest discover -s model/versions/fct-1.4 -p "test_model.py" -v
+      - name: Install evaluation dependencies
+        run: python -m pip install -r evaluation/requirements.txt
+      - name: Run FCT evaluation tests
+        run: python -m unittest discover -s evaluation -t . -v
       - name: Run FCT v2 and legacy regression tests
         env:
           PYTHONPATH: model
