@@ -32,11 +32,18 @@ FCT 1.4
    answers are often trained without their question. Audit test: 333/400 rows
    had no `<|user|>` token (short single-turn toy data; the rate depends on
    data). Suggested fix (Gemini): keep short conversations whole, and crop long
-   ones at turn boundaries.
+   ones at turn boundaries. *(Cross-reference: addressed in Gemini PR #2,
+   https://github.com/afcreeper/FroggyAI/pull/2 — commits `9362b5f`, `25fe4c9`,
+   and `b0f8ab1`, including turn-aligned long-conversation fitting and strict
+   grouped splitting; Claude's audit test reports `0/400` missing `<|user|>`
+   against PR #2.)*
 2. **Medium, reproducibility:** `finetune.py` validation draws random windows
    from the training RNG, so best-checkpoint selection is noisy (code review).
+   *(Cross-reference: addressed in Gemini PR #2 via deterministic
+   token-weighted evaluation.)*
 3. **Medium, install:** `tokenizers>=0.15.0` allows 1.0.1, where importing
-   `trainers` fails. `<1` (tested with 0.23.3) works.
+   `trainers` fails. `<1` (tested with 0.23.3) works. *(Cross-reference: pinned
+   to `tokenizers>=0.15.0,<1.0` in Gemini PR #2.)*
 4. CI does not run `model/versions/fct-1.4/test_model.py` (3/3 pass locally).
 5. No 1.4 chat inference script exists, and `generate()` on main does not stop
    at `<|eos|>`.

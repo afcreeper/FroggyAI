@@ -67,9 +67,11 @@ def evaluate(chat, cases: list[dict], seen: set[str] | None = None, max_new_toke
         "total": len(scored),
         "passed": sum(r["passed"] for r in scored),
         "leaked_and_skipped": len(results) - len(scored),
+        "truncated_count": sum(bool(r.get("truncated")) for r in scored),
         "stop_rate": sum(r["stopped"] for r in scored) / len(scored) if scored else None,
         "categories": {k: f"{sum(v)}/{len(v)}" for k, v in sorted(categories.items())},
-        "consistent_groups": {k: all(v) for k, v in sorted(groups.items())},
+        "consistent_groups": {k: all(v) for k, v in sorted(groups.items()) if len(v) >= 2},
+        "incomplete_groups": sorted(k for k, v in groups.items() if len(v) < 2),
         "results": results,
     }
 
@@ -88,10 +90,15 @@ def main() -> None:
 
     seen = set().union(*(training_prompts(path) for path in a.train_data))
     report = evaluate(FCT14Chat.load(a.checkpoint, a.tokenizer), load_cases(a.benchmark), seen, a.max_new_tokens)
-    for key, path in (("checkpoint_sha256", a.checkpoint), ("benchmark_sha256", a.benchmark)):
+    for key, path in (
+        ("checkpoint_sha256", a.checkpoint),
+        ("tokenizer_sha256", a.tokenizer),
+        ("benchmark_sha256", a.benchmark),
+    ):
         report[key] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     report["leakage_checked"] = bool(a.train_data)
     if a.report:
+        a.report.parent.mkdir(parents=True, exist_ok=True)
         a.report.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "results"}, indent=2))
 

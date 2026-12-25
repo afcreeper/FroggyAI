@@ -27,14 +27,18 @@ class FCT14Chat:
     def load(cls, checkpoint: str, tokenizer: str, model_dir: Path = DEFAULT_MODEL_DIR, device: str = "cpu"):
         sys.path.insert(0, str(model_dir))
         from model import FCT14
-        from tokenizer import load_tokenizer
+        from tokenizer import load_tokenizer, verify_tokenizer_matches_checkpoint
 
         data = torch.load(checkpoint, map_location="cpu", weights_only=True)
         if data.get("architecture") != FCT14.architecture:
             raise ValueError("Not an FCT 1.4 checkpoint")
         tok = load_tokenizer(tokenizer)
-        if data.get("tokenizer_vocab_size") != tok.get_vocab_size():
-            raise ValueError("Tokenizer does not match checkpoint vocabulary size")
+        verify_tokenizer_matches_checkpoint(
+            tok,
+            tokenizer,
+            data,
+            warn_fn=lambda message: print(message, file=sys.stderr),
+        )
         model = FCT14(**data["model_config"])
         model.load_state_dict(data["model_state"])
         return cls(model, tok, device)
