@@ -1,3 +1,4 @@
 # Local training data and generated model checkpoints
 /data/train.txt
 /checkpoints/
+/experiments/

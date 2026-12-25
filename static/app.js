@@ -544,11 +544,57 @@
       content.textContent = text;
     } else {
       renderMarkdown(content, text);
+      if (options.sources) renderSources(content, options.sources);
     }
     layout.append(avatar, content);
     row.appendChild(layout);
     if (!options.pending && !options.error) appendActions(row, text, options.canRegenerate);
     return { row, content };
+  }
+
+  function renderSources(parent, sources) {
+    if (!Array.isArray(sources) || !sources.length) return;
+    const valid = [];
+    for (const source of sources) {
+      try {
+        const url = new URL(source.url);
+        if (url.protocol === "https:" || url.protocol === "http:") {
+          valid.push({ ...source, href: url.href, host: url.hostname });
+        }
+      } catch (_e) {
+        // Ignore invalid URLs.
+      }
+    }
+    if (!valid.length) return;
+
+    const wrap = document.createElement("div");
+    wrap.className = "sources-wrap";
+    const heading = document.createElement("div");
+    heading.className = "sources-title";
+    heading.textContent = "Sources";
+    const grid = document.createElement("div");
+    grid.className = "sources-list";
+
+    valid.forEach((source, idx) => {
+      const card = document.createElement("a");
+      card.className = "source-card";
+      card.href = source.href;
+      card.target = "_blank";
+      card.rel = "noopener noreferrer";
+      const title = document.createElement("span");
+      title.className = "source-card-title";
+      title.textContent = `${idx + 1}. ${source.title || source.host}`;
+      card.appendChild(title);
+      if (source.description) {
+        const desc = document.createElement("span");
+        desc.className = "source-card-desc";
+        desc.textContent = source.description;
+        card.appendChild(desc);
+      }
+      grid.appendChild(card);
+    });
+    wrap.append(heading, grid);
+    parent.appendChild(wrap);
   }
 
   function appendActions(row, text, canRegenerate) {
@@ -678,7 +724,9 @@
       });
       const data = await response.json().catch(() => ({ error: "Unexpected response." }));
       if (!response.ok) throw new Error(data.error || "Something went wrong.");
-      state.history.push({ role: "assistant", content: data.reply });
+      const entry = { role: "assistant", content: data.reply };
+      if (Array.isArray(data.sources) && data.sources.length) entry.sources = data.sources;
+      state.history.push(entry);
       saveActiveConversation();
       renderAllMessages();
       $("#status").textContent = "FroggyAI can make mistakes. Check important information.";

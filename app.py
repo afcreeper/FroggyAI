@@ -5,11 +5,22 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
 
 from memory_store import add_memory, delete_memory, init_app, list_memories, memory_context
+from search_engine import (
+    CustomSearchEngine,
+    extract_search_command,
+    format_search_context,
+    is_restricted_query,
+    should_search_web,
+)
 
 load_dotenv()
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
 init_app(app)
+SEARCH_ENGINE = CustomSearchEngine(
+    db_path=os.getenv("FROGGY_SEARCH_DB", "instance/search_index.db"),
+    auto_index=os.getenv("FROGGY_SEARCH_AUTO_INDEX", "1").strip().lower() in {"1", "true", "yes"},
+)
 
 SYSTEM_PROMPT = """You are FroggyAI, a helpful AI assistant.
 You answer general questions and help with programming.
@@ -29,7 +40,58 @@ def home():
 @app.get("/api/status")
 def status():
     configured = bool(os.getenv("AI_API_KEY") and os.getenv("AI_MODEL"))
-    return jsonify({"configured": configured})
+    return jsonify({
+        "configured": configured,
+        "searchEnabled": True,
+        "searchProviders": list(SEARCH_ENGINE.providers),
+        "searchIndex": SEARCH_ENGINE.index.stats(),
+    })
+
+
+@app.get("/api/search")
+def web_search():
+    query = request.args.get("q", "").strip()
+    if not query:
+        return jsonify({"error": "Provide a search query parameter `q`."}), 400
+    try:
+        limit = max(1, min(10, int(request.args.get("limit", "5"))))
+    except ValueError:
+        limit = 5
+    enrich = request.args.get("enrich", "0").strip().lower() in {"1", "true", "yes"}
+    response = SEARCH_ENGINE.search(query, limit=limit, enrich=enrich)
+    status_code = 400 if response.restricted else 200
+    return jsonify(response.to_dict()), status_code
+
+
+@app.get("/api/search/index")
+def search_index_status():
+    return jsonify({
+        "stats": SEARCH_ENGINE.index.stats(),
+        "documents": SEARCH_ENGINE.index.list_documents(limit=50),
+    })
+
+
+@app.post("/api/search/index")
+def search_index_add():
+    data = request.get_json(silent=True) or {}
+    urls = data.get("urls")
+    if isinstance(urls, list) and urls:
+        clean_urls = [u for u in urls[:5] if isinstance(u, str) and u.strip()]
+        if not clean_urls:
+            return jsonify({"error": "Provide at least one valid public URL."}), 400
+        report = SEARCH_ENGINE.index.crawl_and_index(clean_urls, max_pages=len(clean_urls))
+        return jsonify({"report": report, "stats": SEARCH_ENGINE.index.stats()})
+
+    url = data.get("url")
+    content = data.get("content")
+    title = data.get("title", "")
+    if isinstance(url, str) and isinstance(content, str) and url.strip() and content.strip():
+        ok = SEARCH_ENGINE.index.index_document(url, title if isinstance(title, str) else "", content, source="manual")
+        if not ok:
+            return jsonify({"error": "Could not index document. Check that url is valid http(s) and content is non-empty."}), 400
+        return jsonify({"indexed": True, "stats": SEARCH_ENGINE.index.stats()}), 201
+
+    return jsonify({"error": "Provide either `urls` (list of public URLs) or `url` + `content`."}), 400
 
 
 @app.get("/api/memories")
@@ -74,25 +136,79 @@ def chat():
     if not safe_messages or safe_messages[-1]["role"] != "user":
         return jsonify({"error": "Your latest message must be a user message."}), 400
 
+    latest_user = safe_messages[-1]["content"]
+    web_search_mode = data.get("webSearch", "auto")
+    if web_search_mode is True:
+        use_search = True
+    elif web_search_mode is False or str(web_search_mode).lower() == "off":
+        use_search = False
+    else:
+        use_search = should_search_web(latest_user)
+
+    if use_search and is_restricted_query(latest_user):
+        return jsonify({
+            "reply": "I can't help search for or access that kind of content. I can help with safe, educational information instead.",
+            "sources": [],
+        })
+
     api_key = os.getenv("AI_API_KEY", "").strip()
     base_url = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
     model = os.getenv("AI_MODEL", "").strip()
     if not api_key or not model:
         return jsonify({"error": "Setup needed: add AI_API_KEY and AI_MODEL to your .env file."}), 503
 
+    sources = []
+    search_providers = []
     try:
         system_message = SYSTEM_PROMPT.format(memories=memory_context())
-        response = requests.post(
-            f"{base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"model": model, "messages": [{"role": "system", "content": system_message}] + safe_messages},
-            timeout=90,
-        )
-        response.raise_for_status()
-        answer = response.json()["choices"][0]["message"]["content"]
-        if not isinstance(answer, str):
-            raise ValueError("Unexpected AI response")
-        return jsonify({"reply": answer})
+        if use_search:
+            search_resp = SEARCH_ENGINE.search(latest_user, limit=5, enrich=False)
+            search_providers = [p.to_dict() for p in search_resp.provider_statuses]
+            if search_resp.results:
+                sources = [r.to_source_dict() for r in search_resp.results]
+                system_message += "\n\n" + format_search_context(search_resp.results, max_chars=2200)
+        else:
+            system_message += (
+                "\n\nIf current information is needed or you do not know an answer, "
+                "reply exactly SEARCH: followed by a short search query. Otherwise answer normally."
+            )
+
+        def _call_provider(sys_prompt: str) -> str:
+            response = requests.post(
+                f"{base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={"model": model, "messages": [{"role": "system", "content": sys_prompt}] + safe_messages},
+                timeout=90,
+            )
+            response.raise_for_status()
+            reply_text = response.json()["choices"][0]["message"]["content"]
+            if not isinstance(reply_text, str):
+                raise ValueError("Unexpected AI response")
+            return reply_text
+
+        answer = _call_provider(system_message)
+        if not use_search:
+            search_query = extract_search_command(answer)
+            if search_query:
+                search_resp = SEARCH_ENGINE.search(search_query, limit=5, enrich=False)
+                search_providers = [p.to_dict() for p in search_resp.provider_statuses]
+                if search_resp.restricted:
+                    return jsonify({
+                        "reply": "I can't help search for or access that kind of content. I can help with safe, educational information instead.",
+                        "sources": [],
+                    })
+                if search_resp.results:
+                    sources = [r.to_source_dict() for r in search_resp.results]
+                    grounded_sys = (
+                        SYSTEM_PROMPT.format(memories=memory_context())
+                        + "\n\n"
+                        + format_search_context(search_resp.results, max_chars=2200)
+                    )
+                    answer = _call_provider(grounded_sys)
+                else:
+                    answer = "I searched the web but couldn't find useful results for that question."
+
+        return jsonify({"reply": answer, "sources": sources, "searchProviders": search_providers})
     except requests.Timeout:
         return jsonify({"error": "The AI provider took too long to respond. Please try again."}), 504
     except requests.RequestException:

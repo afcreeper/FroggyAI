@@ -9,12 +9,24 @@ import base64
 import io
 import os
 import threading
+import sys
 from pathlib import Path
 from typing import Literal
 
 import torch
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from search_engine import (  # noqa: E402
+    CustomSearchEngine,
+    extract_search_command,
+    format_search_context,
+    should_search_web,
+)
 
 try:
     from .froggy_model import FCT, FCT_VERSION, model_from_checkpoint
@@ -39,6 +51,10 @@ MODEL_LOCK = threading.Lock()
 RESPONSE_EXAMPLES: list[tuple[str, str]] = []
 KNOWLEDGE_FILE = Path(os.getenv("FCT_KNOWLEDGE_FILE", "model/knowledge.json"))
 KNOWLEDGE_ENTRIES: list[dict] = []
+SEARCH_ENGINE = CustomSearchEngine(
+    db_path=os.getenv("FROGGY_SEARCH_DB", str(REPO_ROOT / "instance" / "search_index.db")),
+    auto_index=os.getenv("FROGGY_SEARCH_AUTO_INDEX", "0").strip().lower() in {"1", "true", "yes"},
+)
 
 app = FastAPI(title="FCT Inference", version=FCT_VERSION)
 
@@ -53,6 +69,8 @@ class GenerateRequest(BaseModel):
     max_new_tokens: int = Field(default=48, ge=1, le=192)
     temperature: float = Field(default=0.8, gt=0, le=2)
     top_k: int = Field(default=40, ge=0, le=256)
+    web_search: bool | Literal["auto"] = False
+    max_sources: int = Field(default=3, ge=1, le=5)
 
 
 def choose_device() -> torch.device:
@@ -116,7 +134,27 @@ def health() -> dict:
         "device": str(DEVICE) if DEVICE is not None else None,
         "cpu_threads": CPU_THREADS if DEVICE is not None and DEVICE.type == "cpu" else None,
         "cpu_dynamic_quantization": bool(CPU_QUANTIZATION and DEVICE is not None and DEVICE.type == "cpu"),
+        "search_enabled": True,
+        "search_providers": list(SEARCH_ENGINE.providers),
+        "search_index": SEARCH_ENGINE.index.stats(),
     }
+
+
+@app.get("/search")
+def search(
+    q: str,
+    limit: int = 5,
+    enrich: bool = False,
+    authorization: str | None = Header(default=None),
+) -> dict:
+    if not API_TOKEN:
+        raise HTTPException(status_code=503, detail="FCT_API_TOKEN is not configured on the inference service.")
+    if authorization != f"Bearer {API_TOKEN}":
+        raise HTTPException(status_code=401, detail="Invalid FCT API token.")
+    response = SEARCH_ENGINE.search(q, limit=max(1, min(10, limit)), enrich=enrich)
+    if response.restricted:
+        raise HTTPException(status_code=400, detail="Query matched safety restrictions.")
+    return response.to_dict()
 
 
 @app.post("/generate")
@@ -145,6 +183,7 @@ def generate(
             "model_version": MODEL_VERSION or "knowledge-retrieval",
             "knowledge_used": True,
             "knowledge_source": knowledge_match["title"],
+            "sources": [],
         }
     if MODEL is None or DEVICE is None:
         raise HTTPException(
@@ -152,11 +191,22 @@ def generate(
             detail="FCT checkpoint is not available. Train FCT and set FCT_CHECKPOINT.",
         )
 
-    # Use the same role labels as supervised training and retain recent turns.
-    prompt_bytes = build_inference_prompt(request.messages, MODEL.block_size)
-    input_ids = torch.tensor([list(prompt_bytes)], dtype=torch.long, device=DEVICE)
+    use_search = (
+        request.web_search is True
+        or (request.web_search == "auto" and should_search_web(latest_user))
+    )
+    sources: list[dict] = []
+    messages_for_model = list(request.messages)
+    if use_search:
+        search_resp = SEARCH_ENGINE.search(latest_user, limit=request.max_sources)
+        if search_resp.results:
+            sources = [r.to_source_dict() for r in search_resp.results]
+            search_ctx = format_search_context(search_resp.results, max_chars=260, compact=True)
+            messages_for_model.insert(0, Message(role="system", content=search_ctx))
 
-    try:
+    def _run_model(msgs: list[Message]) -> str:
+        prompt_bytes = build_inference_prompt(msgs, MODEL.block_size)
+        input_ids = torch.tensor([list(prompt_bytes)], dtype=torch.long, device=DEVICE)
         with MODEL_LOCK, torch.inference_mode():
             output = MODEL.generate(
                 input_ids,
@@ -165,21 +215,32 @@ def generate(
                 top_k=request.top_k,
             )
         generated_bytes = bytes(output[0, input_ids.shape[1]:].tolist())
-        reply = generated_bytes.decode("utf-8", errors="replace")
+        text = generated_bytes.decode("utf-8", errors="replace")
         for stop in ("\nUser:", "\nFCT:"):
-            if stop in reply:
-                reply = reply.split(stop, 1)[0]
-        reply = reply.strip()
+            if stop in text:
+                text = text.split(stop, 1)[0]
+        return text.strip()
+
+    try:
+        reply = _run_model(messages_for_model)
+        if not sources:
+            search_query = extract_search_command(reply)
+            if search_query:
+                search_resp = SEARCH_ENGINE.search(search_query, limit=request.max_sources)
+                if search_resp.results:
+                    sources = [r.to_source_dict() for r in search_resp.results]
+                    search_ctx = format_search_context(search_resp.results, max_chars=260, compact=True)
+                    reply = _run_model([Message(role="system", content=search_ctx)] + list(request.messages))
         if not is_readable_response(reply):
-            latest_user_text = next(
-                (message.content for message in reversed(request.messages) if message.role == "user"),
-                "",
-            )
-            reply = fallback_response(latest_user_text, RESPONSE_EXAMPLES)
+            if sources:
+                reply = f"From web search [1]: {sources[0]['description']}"
+            else:
+                reply = fallback_response(latest_user, RESPONSE_EXAMPLES)
         return {
             "reply": reply,
             "model": "FCT",
             "model_version": MODEL_VERSION or "unknown",
+            "sources": sources,
         }
     except HTTPException:
         raise
