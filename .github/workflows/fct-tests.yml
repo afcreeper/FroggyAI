@@ -1,4 +1,4 @@
-name: FCT 2.0 tests
+name: FCT model tests
 
 on:
   push:
@@ -25,3 +25,7 @@ jobs:
         env:
           PYTHONPATH: model
         run: python -m unittest discover -s model/tests -v
+      - name: Run FCT 1.4 architecture tests
+        env:
+          PYTHONPATH: model/versions/fct-1.4
+        run: python -m unittest discover -s model/versions/fct-1.4 -p "test_model.py" -v
