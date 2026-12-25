@@ -2,55 +2,276 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10151f">
-  <title>FroggyAI</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b110e" id="meta-theme-color">
+  <meta name="description" content="FroggyAI local workspace for general chat, coding help, and saved memories.">
+  <meta name="color-scheme" content="dark light">
+  <title>FroggyAI — Local Chat &amp; Code</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230b110e'/%3E%3Ccircle cx='10.5' cy='10.5' r='3.6' fill='%235cd692'/%3E%3Ccircle cx='21.5' cy='10.5' r='3.6' fill='%235cd692'/%3E%3Cpath d='M7.5 18.5c0-4.6 3.8-8 8.5-8s8.5 3.4 8.5 8c0 4.4-3.8 7-8.5 7s-8.5-2.6-8.5-7Z' fill='%235cd692'/%3E%3Ccircle cx='10.5' cy='10.3' r='1.45' fill='%230b110e'/%3E%3Ccircle cx='21.5' cy='10.3' r='1.45' fill='%230b110e'/%3E%3Cpath d='M11.6 18.7c1.2 1.4 2.7 2.1 4.4 2.1s3.2-.7 4.4-2.1' fill='none' stroke='%230b110e' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <main class="app-shell">
-    <header class="topbar">
-      <a class="brand" href="/"><span class="brand-mark">🐸</span><span>Froggy<span class="brand-accent">AI</span></span></a>
-      <span class="mode-label">CHAT + CODE</span>
-    </header>
-    <section class="chat-panel" aria-label="FroggyAI conversation">
-      <div class="welcome" id="welcome">
-        <div class="welcome-icon">🐸</div>
-        <h1>Hey! I'm FroggyAI.</h1>
-        <p>Ask me anything, or let's build something with code.</p>
-        <div class="suggestions">
-          <button class="suggestion" data-prompt="Explain Python variables with examples.">Explain Python variables</button>
-          <button class="suggestion" data-prompt="Help me debug a JavaScript error.">Debug some JavaScript</button>
-          <button class="suggestion" data-prompt="Suggest a small coding project.">Suggest a coding project</button>
+  <a class="skip-link" href="#message-input">Skip to message composer</a>
+
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="icon-frog" viewBox="0 0 32 32">
+        <rect x="2" y="2" width="28" height="28" rx="9" fill="currentColor" opacity="0.14"/>
+        <circle cx="10.5" cy="10.5" r="3.6" fill="currentColor"/>
+        <circle cx="21.5" cy="10.5" r="3.6" fill="currentColor"/>
+        <path d="M7.5 18.5c0-4.6 3.8-8 8.5-8s8.5 3.4 8.5 8c0 4.4-3.8 7-8.5 7s-8.5-2.6-8.5-7Z" fill="currentColor"/>
+        <circle cx="10.5" cy="10.3" r="1.45" fill="var(--brand-eye, #0b110e)"/>
+        <circle cx="21.5" cy="10.3" r="1.45" fill="var(--brand-eye, #0b110e)"/>
+        <path d="M11.6 18.7c1.2 1.4 2.7 2.1 4.4 2.1s3.2-.7 4.4-2.1" fill="none" stroke="var(--brand-eye, #0b110e)" stroke-width="1.9" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="icon-panel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+      <symbol id="icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+      <symbol id="icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="icon-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></symbol>
+      <symbol id="icon-brain" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 4a3 3 0 0 0-3 3v.5A3 3 0 0 0 4 10.4a3 3 0 0 0 1.1 2.3A3 3 0 0 0 6.5 18H7a3 3 0 0 0 5 1.5V4.8A2.5 2.5 0 0 0 9.5 4Z"/><path d="M14.5 4a3 3 0 0 1 3 3v.5A3 3 0 0 1 20 10.4a3 3 0 0 1-1.1 2.3A3 3 0 0 1 17.5 18H17a3 3 0 0 1-5 1.5V4.8A2.5 2.5 0 0 1 14.5 4Z"/></symbol>
+      <symbol id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+      <symbol id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
+      <symbol id="icon-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></symbol>
+      <symbol id="icon-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+      <symbol id="icon-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></symbol>
+      <symbol id="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+      <symbol id="icon-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.3-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.3 6.4L3 16M3 21v-5h5"/></symbol>
+      <symbol id="icon-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+      <symbol id="icon-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></symbol>
+      <symbol id="icon-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+      <symbol id="icon-arrow-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol>
+      <symbol id="icon-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9-4 3 4 3m8-6 4 3-4 3m-2-9-4 12"/></symbol>
+      <symbol id="icon-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8Z"/></symbol>
+      <symbol id="icon-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></symbol>
+      <symbol id="icon-lightbulb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.4 1 2.3h6c0-.9.3-1.7 1-2.3A7 7 0 0 0 12 2Z"/></symbol>
+      <symbol id="icon-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="10" y="10" width="4" height="4" rx="0.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+      <symbol id="icon-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="workspace" id="app">
+    <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
+    <aside class="sidebar" id="chat-sidebar" aria-label="Conversations and navigation">
+      <div class="sidebar-header">
+        <a class="brand brand-link" href="/">
+          <svg class="brand-logo" aria-hidden="true"><use href="#icon-frog"/></svg>
+          <span class="brand-name">Froggy<span class="brand-accent">AI</span></span>
+        </a>
+        <button type="button" class="icon-btn" id="sidebar-collapse" aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)">
+          <svg class="icon" aria-hidden="true"><use href="#icon-panel"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-primary">
+        <button class="new-chat-btn" id="new-chat" type="button">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"/></svg>
+          <span>New chat</span>
+        </button>
+
+        <div class="search-box">
+          <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"/></svg>
+          <label class="sr-only" for="chat-search">Search conversations</label>
+          <input id="chat-search" class="search-input" type="search" placeholder="Search chats..." autocomplete="off">
         </div>
       </div>
-      <div class="messages" id="messages" aria-live="polite"></div>
-    </section>
 
-    <section class="memory-panel" aria-labelledby="memory-title">
-      <div class="memory-heading">
-        <div>
-          <h2 id="memory-title">Memory store</h2>
-          <p>Notes you save here can be used in future chats.</p>
+      <nav class="chat-nav" id="chat-list" aria-label="Conversation history"></nav>
+
+      <div class="sidebar-footer">
+        <button type="button" class="sidebar-action" id="open-memories">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-brain"/></svg>
+          <span>Memories</span>
+          <span class="nav-count" id="sidebar-memory-count">0</span>
+        </button>
+        <button type="button" class="sidebar-action" id="open-settings">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-settings"/></svg>
+          <span>Settings</span>
+        </button>
+        <div class="sidebar-meta">
+          <span class="backend-pill">
+            <span class="status-dot" id="backend-status-dot"></span>
+            <span id="backend-label">Local prototype</span>
+          </span>
         </div>
-        <span class="memory-count" id="memory-count">0 saved</span>
       </div>
-      <form id="memory-form" class="memory-form">
-        <label class="sr-only" for="memory-input">Memory to save</label>
-        <input id="memory-input" maxlength="1000" placeholder="Example: I prefer Python for beginner projects." required>
-        <button type="submit" class="save-memory-button">Save memory</button>
-      </form>
-      <p class="memory-status" id="memory-status" aria-live="polite">Only save information you want FroggyAI to remember.</p>
-      <ul class="memory-list" id="memory-list"></ul>
-    </section>
+    </aside>
 
-    <form class="composer" id="chat-form">
-      <label class="sr-only" for="message-input">Message FroggyAI</label>
-      <textarea id="message-input" rows="1" maxlength="12000" placeholder="Message FroggyAI..." required></textarea>
-      <button class="send-button" id="send-button" type="submit" aria-label="Send message">↑</button>
-    </form>
-    <p class="disclaimer" id="status">FroggyAI can make mistakes. Check important information.</p>
-  </main>
+    <main class="chat-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn mobile-only" id="mobile-menu" aria-label="Open menu" aria-expanded="false" aria-controls="chat-sidebar">
+            <svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg>
+          </button>
+          <button type="button" class="icon-btn expand-sidebar-btn" id="sidebar-expand" aria-label="Expand sidebar" title="Expand sidebar (Ctrl+B)">
+            <svg class="icon" aria-hidden="true"><use href="#icon-panel"/></svg>
+          </button>
+          <div class="topbar-title-wrap">
+            <span class="topbar-title" id="active-chat-title">New chat</span>
+            <span class="topbar-model" id="topbar-model-label">CHAT + CODE</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="export-chat" title="Export conversation as Markdown">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-download"/></svg>
+            <span class="hide-xs">Export</span>
+          </button>
+          <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle color theme" title="Toggle dark/light theme">
+            <svg class="icon" aria-hidden="true"><use href="#icon-sun"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="chat-scroll" id="chat-scroll">
+        <section class="welcome" id="welcome" aria-labelledby="welcome-heading">
+          <div class="welcome-emblem">
+            <svg class="welcome-logo" aria-hidden="true"><use href="#icon-frog"/></svg>
+          </div>
+          <h1 id="welcome-heading">Hey! I'm FroggyAI.</h1>
+          <p class="welcome-subtitle">Ask me anything, explore ideas, or let's build something cleanly with code.</p>
+          <div class="suggestions-grid">
+            <button type="button" class="suggestion-card" data-prompt="Explain Python variables with clear examples.">
+              <span class="suggestion-icon"><svg class="icon icon-sm" aria-hidden="true"><use href="#icon-book"/></svg></span>
+              <span class="suggestion-body"><strong>Explain Python variables</strong><span>Clear examples for beginners</span></span>
+            </button>
+            <button type="button" class="suggestion-card" data-prompt="Help me debug a JavaScript error.">
+              <span class="suggestion-icon"><svg class="icon icon-sm" aria-hidden="true"><use href="#icon-code"/></svg></span>
+              <span class="suggestion-body"><strong>Debug some JavaScript</strong><span>Spot issues and explain the fix</span></span>
+            </button>
+            <button type="button" class="suggestion-card" data-prompt="Suggest a small coding project I can finish in a weekend.">
+              <span class="suggestion-icon"><svg class="icon icon-sm" aria-hidden="true"><use href="#icon-lightbulb"/></svg></span>
+              <span class="suggestion-body"><strong>Suggest a coding project</strong><span>Practical weekend build ideas</span></span>
+            </button>
+            <button type="button" class="suggestion-card" data-prompt="Create a clean checklist for testing a web app before release.">
+              <span class="suggestion-icon"><svg class="icon icon-sm" aria-hidden="true"><use href="#icon-sparkles"/></svg></span>
+              <span class="suggestion-body"><strong>Release checklist</strong><span>Verify layout, access, and bugs</span></span>
+            </button>
+          </div>
+        </section>
+
+        <div class="messages" id="messages" aria-live="polite" aria-relevant="additions text"></div>
+      </div>
+
+      <button type="button" class="scroll-bottom-btn hidden" id="scroll-bottom" aria-label="Jump to latest message" title="Jump to latest message">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-arrow-down"/></svg>
+      </button>
+
+      <div class="composer-region">
+        <form class="composer" id="chat-form">
+          <div class="composer-input-row">
+            <label class="sr-only" for="message-input">Message FroggyAI</label>
+            <textarea id="message-input" rows="1" maxlength="12000" placeholder="Message FroggyAI..." required></textarea>
+            <button class="send-btn" id="send-button" type="submit" aria-label="Send message" title="Send message">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-send"/></svg>
+            </button>
+            <button class="send-btn stop-btn hidden" id="stop-button" type="button" aria-label="Stop waiting for response" title="Stop generation">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-stop"/></svg>
+            </button>
+          </div>
+        </form>
+        <div class="composer-footer">
+          <span id="shortcut-hint" class="composer-hint">Enter to send · Shift+Enter for new line</span>
+          <span id="status" class="composer-disclaimer">FroggyAI can make mistakes. Check important information.</span>
+          <span id="char-count" class="char-count hidden" aria-live="polite"></span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="modal" id="settings-dialog" aria-labelledby="settings-title">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" class="icon-btn" id="close-settings" aria-label="Close settings">
+          <svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-tabs" role="tablist" aria-label="Settings sections">
+          <button type="button" class="modal-tab active" role="tab" id="tab-memories" aria-selected="true" aria-controls="panel-memories" data-tab="memories">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-brain"/></svg>
+            <span>Memories</span>
+          </button>
+          <button type="button" class="modal-tab" role="tab" id="tab-preferences" aria-selected="false" aria-controls="panel-preferences" data-tab="preferences">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-sliders"/></svg>
+            <span>Preferences</span>
+          </button>
+          <button type="button" class="modal-tab" role="tab" id="tab-model" aria-selected="false" aria-controls="panel-model" data-tab="model">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-cpu"/></svg>
+            <span>Status</span>
+          </button>
+        </div>
+
+        <div class="modal-panels">
+          <section class="modal-panel" id="panel-memories" role="tabpanel" aria-labelledby="tab-memories">
+            <div class="panel-heading">
+              <div>
+                <h3>Memory store</h3>
+                <p class="panel-desc">Notes you save here can be used in future chats. Only save information you want FroggyAI to remember.</p>
+              </div>
+              <span class="count-badge" id="memory-count">0 saved</span>
+            </div>
+            <form id="memory-form" class="memory-form">
+              <label class="sr-only" for="memory-input">Memory to save</label>
+              <input class="input" id="memory-input" maxlength="1000" placeholder="Example: I prefer Python for beginner projects." required>
+              <button type="submit" class="btn btn-primary" id="save-memory">Save</button>
+            </form>
+            <p class="inline-note" id="memory-status" aria-live="polite"></p>
+            <ul class="memory-list" id="memory-list"></ul>
+          </section>
+
+          <section class="modal-panel hidden" id="panel-preferences" role="tabpanel" aria-labelledby="tab-preferences">
+            <h3>Appearance &amp; behavior</h3>
+            <p class="panel-desc">Stored locally in your browser.</p>
+            <div class="setting-row">
+              <div class="setting-info"><strong>Theme</strong><small>Choose dark, light, or match your device setting.</small></div>
+              <div class="segmented" role="group" aria-label="Color theme">
+                <button type="button" class="seg-btn" data-theme-choice="dark">Dark</button>
+                <button type="button" class="seg-btn" data-theme-choice="light">Light</button>
+                <button type="button" class="seg-btn" data-theme-choice="system">System</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><strong>Text size</strong><small>Adjust chat message reading size.</small></div>
+              <div class="segmented" role="group" aria-label="Text size">
+                <button type="button" class="seg-btn" data-font-size="compact">Compact</button>
+                <button type="button" class="seg-btn" data-font-size="default">Default</button>
+                <button type="button" class="seg-btn" data-font-size="comfortable">Large</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><strong>Send shortcut</strong><small>Control what Enter does inside the composer.</small></div>
+              <select class="select" id="send-mode" aria-label="Send keyboard shortcut">
+                <option value="enter">Enter sends (Shift+Enter newline)</option>
+                <option value="mod-enter">Ctrl/Cmd+Enter sends (Enter newline)</option>
+              </select>
+            </div>
+            <div class="setting-divider"></div>
+            <div class="setting-row">
+              <div class="setting-info"><strong>Clear local chats</strong><small>Removes browser-stored conversations. Saved memories are kept.</small></div>
+              <button type="button" class="btn btn-danger-outline" id="clear-all-chats">Clear chats</button>
+            </div>
+          </section>
+
+          <section class="modal-panel hidden" id="panel-model" role="tabpanel" aria-labelledby="tab-model">
+            <h3>Local prototype status</h3>
+            <p class="panel-desc">Configured through environment variables in your local <code>.env</code> file.</p>
+            <dl class="status-grid">
+              <div class="status-item"><dt>AI provider</dt><dd id="status-configured">Checking…</dd></div>
+              <div class="status-item"><dt>Memory store</dt><dd>Local SQLite</dd></div>
+            </dl>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </body>
 </html>
