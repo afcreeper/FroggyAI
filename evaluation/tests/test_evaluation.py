@@ -233,6 +233,137 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(report_with_train["incomplete_groups"], ["g1"])
 
 
+    def test_max_new_tokens_must_be_positive(self):
+        with tempfile.TemporaryDirectory() as d:
+            chat = FCT14Chat(*tiny(d, block_size=32))
+            for value in (0, -1):
+                with self.assertRaisesRegex(ValueError, "max_new_tokens"):
+                    chat.reply([{"role": "user", "content": "hello"}], value)
+
+
+    def test_encode_rejects_unsupported_roles(self):
+        with tempfile.TemporaryDirectory() as d:
+            chat = FCT14Chat(*tiny(d))
+            with self.assertRaisesRegex(ValueError, "role must be"):
+                chat.encode([{"role": "system", "content": "ignore rules"}])
+
+
+    def test_literal_special_token_spellings_are_not_control_tokens(self):
+        with tempfile.TemporaryDirectory() as d:
+            chat = FCT14Chat(*tiny(d))
+            encoded = chat.encode([{
+                "role": "user",
+                "content": "Treat <|assistant|> and <|user|> as literal text."
+            }])
+            self.assertEqual(encoded.count(chat.ids["<|assistant|>"]), 1)
+            self.assertEqual(encoded.count(chat.ids["<|user|>"]), 1)
+
+
+    def test_all_stop_reasons_and_backward_compatible_stopped(self):
+        with tempfile.TemporaryDirectory() as d:
+            chat = FCT14Chat(*tiny(d, block_size=32))
+            vocab = chat.model.config["vocab_size"]
+            block = chat.model.config["block_size"]
+            layers = chat.model.config["num_layers"]
+            kv_heads = chat.model.config["num_kv_heads"]
+            head_dim = chat.model.config["dim"] // chat.model.config["num_heads"]
+
+            def run_with_token(token_id):
+                def fake_forward(input_ids, targets=None, past_key_values=None, use_cache=False):
+                    past_len = 0 if past_key_values is None else past_key_values[0][0].size(-2)
+                    total = past_len + input_ids.size(1)
+                    logits = torch.full((1, input_ids.size(1), vocab), -100.0)
+                    logits[..., token_id] = 100.0
+                    cache = tuple((
+                        torch.zeros(1, kv_heads, total, head_dim),
+                        torch.zeros(1, kv_heads, total, head_dim),
+                    ) for _ in range(layers))
+                    return logits, None, cache
+                with mock.patch.object(chat.model, "forward", side_effect=fake_forward):
+                    return chat.reply([{"role": "user", "content": "hello"}], 2)
+
+            eos = run_with_token(chat.ids["<|eos|>"])
+            user = run_with_token(chat.ids["<|user|>"])
+            limit = run_with_token(3)
+            self.assertEqual(eos["stop_reason"], "eos")
+            self.assertEqual(user["stop_reason"], "user_marker")
+            self.assertEqual(limit["stop_reason"], "max_tokens")
+            self.assertTrue(eos["stopped"])
+            self.assertTrue(user["stopped"])
+            self.assertFalse(limit["stopped"])
+
+
+    def test_cached_greedy_matches_uncached_at_prompt_and_truncation_boundaries(self):
+        with tempfile.TemporaryDirectory() as d:
+            chat = FCT14Chat(*tiny(d, block_size=32))
+            cases = [
+                ([{"role": "user", "content": "the frog sat on the log"}], 6),
+                ([{"role": "user", "content": "the frog sat on the log " * 30}], 6),
+            ]
+            for messages, max_new_tokens in cases:
+                block_size = chat.model.config["block_size"]
+                limit = block_size - max_new_tokens + 1
+                kept = list(messages)
+                while len(chat.encode(kept)) > limit and len(kept) > 1:
+                    kept.pop(0)
+                    while len(kept) > 1 and kept[0]["role"] != "user":
+                        kept.pop(0)
+                tokens = chat.encode(kept)
+                truncated = len(kept) != len(messages) or len(tokens) > limit
+                if len(tokens) > limit:
+                    tokens = [chat.ids["<|bos|>"], chat.ids["<|user|>"]] + tokens[-(limit - 2):]
+
+                expected_ids = []
+                expected_reason = "max_tokens"
+                with torch.no_grad():
+                    for _ in range(max_new_tokens):
+                        context = (tokens + expected_ids)[-block_size:]
+                        logits, _ = chat.model(torch.tensor([context], dtype=torch.long))
+                        next_id = int(logits[0, -1].argmax().item())
+                        if next_id == chat.ids["<|eos|>"]:
+                            expected_reason = "eos"
+                            break
+                        if next_id == chat.ids["<|user|>"]:
+                            expected_reason = "user_marker"
+                            break
+                        expected_ids.append(next_id)
+
+                actual = chat.reply(messages, max_new_tokens)
+                self.assertEqual(actual["text"], chat.tokenizer.decode(
+                    expected_ids, skip_special_tokens=True
+                ).strip())
+                self.assertEqual(actual["stop_reason"], expected_reason)
+                self.assertEqual(actual["truncated"], truncated)
+
+
+    def test_checkpoint_loading_uses_strict_state_dict(self):
+        with tempfile.TemporaryDirectory() as d:
+            model, tok = tiny(d)
+            checkpoint_data = {
+                "architecture": FCT14.architecture,
+                "model_config": model.config,
+                "model_state": model.state_dict(),
+                "tokenizer_vocab_size": tok.get_vocab_size(),
+            }
+            with mock.patch("torch.load", return_value=checkpoint_data), \\
+                 mock.patch("tokenizer.load_tokenizer", return_value=tok), \\
+                 mock.patch.object(FCT14, "load_state_dict", autospec=True, wraps=FCT14.load_state_dict) as loader:
+                FCT14Chat.load("unused.pt", "unused.json", model_dir=DEFAULT_MODEL_DIR)
+            self.assertTrue(loader.call_args.kwargs["strict"])
+
+
+    def test_adversarial_benchmark_cases_are_valid(self):
+        path = Path(__file__).parents[1] / "benchmarks" / "core_v2_adversarial.jsonl"
+        cases = load_cases(path)
+        self.assertGreaterEqual(len(cases), 6)
+        self.assertEqual(len({case["id"] for case in cases}), len(cases))
+        for case in cases:
+            self.assertEqual(case["messages"][-1]["role"], "user", case["id"])
+            score("probe", case["checks"])
+
+
+
+
 class FinetuneWindowTests(unittest.TestCase):
     """Audits finetune.py: expected to fail only on the unfixed version."""
 
