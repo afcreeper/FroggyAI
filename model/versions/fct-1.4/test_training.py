@@ -327,6 +327,235 @@ class FinetuneHelpersTests(unittest.TestCase):
         self.assertEqual(loss_a, loss_b)
         self.assertTrue(math.isfinite(loss_a))
 
+    def test_400_rows_always_include_full_user_question_and_mask_user_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            bos_id = tok.token_to_id("<|bos|>")
+            user_id = tok.token_to_id("<|user|>")
+            asst_id = tok.token_to_id("<|assistant|>")
+            eos_id = tok.token_to_id("<|eos|>")
+
+            rows = [
+                {
+                    "messages": [
+                        {"role": "user", "content": f"Question {i}: explain concept {i} clearly."},
+                        {
+                            "role": "assistant",
+                            "content": f"Concept {i} solves problem {i} cleanly and predictably.",
+                        },
+                    ]
+                }
+                for i in range(400)
+            ]
+            data_path = Path(tmp) / "qa400.jsonl"
+            data_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+            examples, stats = finetune.load_examples(
+                data_path, tok, block_size=1024, return_stats=True
+            )
+            self.assertEqual(len(examples), 400)
+            self.assertEqual(stats["full"], 400)
+            rng = random.Random(1337)
+            for row, (tokens, mask) in zip(rows, examples):
+                x, labels = finetune.slice_window(
+                    tokens, mask, block_size=1024, rng=rng, user_token_id=user_id
+                )
+                u_pos = tokens.index(user_id)
+                a_pos = tokens.index(asst_id)
+                expected_q = tok.encode(row["messages"][0]["content"], add_special_tokens=False).ids
+                expected_a = tok.encode(row["messages"][1]["content"], add_special_tokens=False).ids
+
+                self.assertEqual(x[0], bos_id)
+                self.assertEqual(x[u_pos], user_id)
+                self.assertEqual(x[u_pos + 1:a_pos], expected_q)
+                self.assertEqual(x[a_pos], asst_id)
+                # Every position strictly before the first assistant token must be masked (-100).
+                self.assertTrue(all(label == -100 for label in labels[:a_pos]))
+                # Every assistant content token plus <|eos|> must be supervised.
+                self.assertEqual(labels[a_pos:], expected_a + [eos_id])
+
+    def test_loss_ignores_user_tokens_and_trains_assistant_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            data_path = Path(tmp) / "one.jsonl"
+            rows = [
+                {
+                    "messages": [
+                        {"role": "user", "content": "What is FroggyAI?"},
+                        {"role": "assistant", "content": "FroggyAI builds the FCT model."},
+                    ]
+                },
+                {
+                    "messages": [
+                        {"role": "user", "content": "Hello."},
+                        {"role": "assistant", "content": "Hi there."},
+                    ]
+                },
+            ]
+            data_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            examples = finetune.load_examples(data_path, tok, block_size=128)
+            tokens, mask = examples[0]
+            x, labels = finetune.slice_window(
+                tokens, mask, block_size=128, user_token_id=tok.token_to_id("<|user|>")
+            )
+            asst_pos = tokens.index(tok.token_to_id("<|assistant|>"))
+
+            torch.manual_seed(7)
+            model = FCT14(
+                vocab_size=tok.get_vocab_size(), block_size=128, dim=16, num_layers=1,
+                num_heads=2, num_kv_heads=1, hidden_dim=32, dropout=0.0,
+            )
+            bx, by = finetune.collate_windows([(x, labels)], pad_id=tok.token_to_id("<|pad|>"), device=torch.device("cpu"))
+            logits, loss_orig = model(bx, by)
+            self.assertTrue(torch.isfinite(loss_orig))
+
+            # User/special target positions (labels[:asst_pos]) are all -100; perturbing logits
+            # at those positions must change the loss by exactly zero.
+            altered_logits = logits.detach().clone()
+            altered_logits[0, :asst_pos, 0] += 50.0
+            loss_user_perturbed = torch.nn.functional.cross_entropy(
+                altered_logits.reshape(-1, altered_logits.size(-1)),
+                by.reshape(-1),
+                ignore_index=-100,
+            )
+            torch.testing.assert_close(loss_user_perturbed, loss_orig.detach(), atol=0.0, rtol=0.0)
+
+            # Perturbing logits at assistant target positions must change the loss.
+            asst_perturbed = logits.detach().clone()
+            asst_perturbed[0, asst_pos:, 0] += 50.0
+            loss_asst_perturbed = torch.nn.functional.cross_entropy(
+                asst_perturbed.reshape(-1, asst_perturbed.size(-1)),
+                by.reshape(-1),
+                ignore_index=-100,
+            )
+            self.assertNotAlmostEqual(float(loss_asst_perturbed), float(loss_orig.detach()), places=3)
+
+            # Confirm backward produces non-zero gradients on model weights.
+            loss_orig.backward()
+            self.assertGreater(float(model.token_embedding.weight.grad.abs().sum()), 0.0)
+
+    def test_long_multiturn_drops_older_turns_and_keeps_latest_user_question(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            bos_id = tok.token_to_id("<|bos|>")
+            user_id = tok.token_to_id("<|user|>")
+            asst_id = tok.token_to_id("<|assistant|>")
+            eos_id = tok.token_to_id("<|eos|>")
+
+            q2 = "Final question?"
+            a2 = "Final answer."
+            rows = [
+                {
+                    "messages": [
+                        {"role": "user", "content": "Old turn 1 question " * 8},
+                        {"role": "assistant", "content": "Old turn 1 answer " * 8},
+                        {"role": "user", "content": q2},
+                        {"role": "assistant", "content": a2},
+                    ]
+                },
+                {
+                    "messages": [
+                        {"role": "user", "content": "Short q"},
+                        {"role": "assistant", "content": "Short a"},
+                    ]
+                },
+            ]
+            data_path = Path(tmp) / "multiturn.jsonl"
+            data_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+            examples, stats = finetune.load_examples(
+                data_path, tok, block_size=64, return_stats=True
+            )
+            self.assertEqual(stats["dropped_older_turns"], 1)
+            tokens, mask = examples[0]
+            self.assertLessEqual(len(tokens), 65)
+            self.assertEqual(tokens[0], bos_id)
+            self.assertEqual(tokens[1], user_id)
+
+            x, labels = finetune.slice_window(tokens, mask, block_size=64, user_token_id=user_id)
+            expected_q2 = tok.encode(q2, add_special_tokens=False).ids
+            expected_a2 = tok.encode(a2, add_special_tokens=False).ids
+            a_pos = x.index(asst_id)
+            self.assertEqual(x[2:a_pos], expected_q2)
+            self.assertTrue(all(v == -100 for v in labels[:a_pos]))
+            self.assertEqual(labels[a_pos:], expected_a2 + [eos_id])
+
+    def test_long_assistant_reply_keeps_user_question_and_omits_synthetic_eos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            bos_id = tok.token_to_id("<|bos|>")
+            user_id = tok.token_to_id("<|user|>")
+            asst_id = tok.token_to_id("<|assistant|>")
+            eos_id = tok.token_to_id("<|eos|>")
+
+            question = "Why is sky blue?"
+            rows = [
+                {
+                    "messages": [
+                        {"role": "user", "content": question},
+                        {"role": "assistant", "content": "Blue light scatters strongly in air. " * 12},
+                    ]
+                },
+                {
+                    "messages": [
+                        {"role": "user", "content": "Short q"},
+                        {"role": "assistant", "content": "Short a"},
+                    ]
+                },
+            ]
+            data_path = Path(tmp) / "long_asst.jsonl"
+            data_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+            examples, stats = finetune.load_examples(
+                data_path, tok, block_size=40, return_stats=True
+            )
+            self.assertEqual(stats["truncated_assistant"], 1)
+            tokens, mask = examples[0]
+            self.assertEqual(len(tokens), 41)
+            x, labels = finetune.slice_window(tokens, mask, block_size=40, user_token_id=user_id)
+            expected_q = tok.encode(question, add_special_tokens=False).ids
+            self.assertEqual(x[0], bos_id)
+            self.assertEqual(x[1], user_id)
+            a_pos = x.index(asst_id)
+            self.assertEqual(x[2:a_pos], expected_q)
+            self.assertTrue(all(v == -100 for v in labels[:a_pos]))
+            self.assertTrue(any(v != -100 for v in labels[a_pos:]))
+            self.assertNotIn(eos_id, labels)
+
+    def test_overlong_user_prompt_is_skipped_and_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            rows = [
+                {
+                    "messages": [
+                        {"role": "user", "content": "Very long user prompt text " * 20},
+                        {"role": "assistant", "content": "Answer."},
+                    ]
+                },
+                {"messages": [{"role": "user", "content": "Q1"}, {"role": "assistant", "content": "A1"}]},
+                {"messages": [{"role": "user", "content": "Q2"}, {"role": "assistant", "content": "A2"}]},
+            ]
+            data_path = Path(tmp) / "overlong_prompt.jsonl"
+            data_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            examples, stats = finetune.load_examples(
+                data_path, tok, block_size=32, return_stats=True
+            )
+            self.assertEqual(len(examples), 2)
+            self.assertEqual(stats["skipped_overlong_prompts"], 1)
+
+    def test_slice_window_direct_overlong_preserves_preceding_user_or_raises(self):
+        # [bos, user, u1, u2, asst, a1, a2, a3, a4, eos]
+        tokens = [2, 4, 10, 11, 5, 20, 21, 22, 23, 3]
+        mask = [False, False, False, False, False, True, True, True, True, True]
+        # Span from user (index 1) through eos (index 9) is 9 tokens = block_size + 1 for block_size=8.
+        x, labels = finetune.slice_window(tokens, mask, block_size=8, rng=None, user_token_id=4)
+        self.assertEqual(x[0], 4)
+        self.assertTrue(any(v != -100 for v in labels))
+
+        # Cannot fit user (pos 1) through last supervised token (pos 9) in block_size=7.
+        with self.assertRaises(ValueError):
+            finetune.slice_window(tokens, mask, block_size=7, rng=None, user_token_id=4)
+
 
 class EndToEndPipelineTests(unittest.TestCase):
     def test_pretrain_resume_and_finetune_cli_pipeline(self):
@@ -384,8 +613,18 @@ class EndToEndPipelineTests(unittest.TestCase):
 
             # Stage 2: instruction fine-tuning chained from pretraining checkpoint
             chat_data = root / "conversations.jsonl"
+            short_rows = [
+                {
+                    "conversation_id": f"c-{i // 2}",
+                    "messages": [
+                        {"role": "user", "content": f"Q{i}?"},
+                        {"role": "assistant", "content": f"A{i}."},
+                    ],
+                }
+                for i in range(20)
+            ]
             chat_data.write_text(
-                "\n".join(json.dumps(r) for r in _sample_conversations(20)) + "\n",
+                "\n".join(json.dumps(r) for r in short_rows) + "\n",
                 encoding="utf-8",
             )
             ft_out = root / "ft_out" / "fct-1.4-instruct.pt"
@@ -406,6 +645,7 @@ class EndToEndPipelineTests(unittest.TestCase):
             self.assertEqual(ft_ckpt["training_objective"], "assistant-only-supervised-finetuning")
             ft_summary = json.loads(ft_out.with_name("fct-1.4-instruct-summary.json").read_text(encoding="utf-8"))
             self.assertEqual(ft_summary["data_split"], "grouped-90-5-5")
+            self.assertEqual(ft_summary["data_fitting_stats"]["full"], 20)
             self.assertIsNotNone(ft_summary["held_out_test_loss"])
 
 

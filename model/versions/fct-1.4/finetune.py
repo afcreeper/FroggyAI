@@ -81,18 +81,107 @@ def device_for(name):
     return torch.device(name)
 
 
+def fit_conversation_to_window(
+    turns: list[tuple[str, list[int], list[bool]]],
+    bos_id: int,
+    block_size: int,
+) -> tuple[list[int], list[bool], str]:
+    """Fit tokenized (role, tokens, supervised) turns into block_size + 1 tokens.
+
+    Guarantees that whenever a conversation contains a user turn before an
+    assistant turn, the resulting sequence begins with <|bos|>, preserves the
+    full user prompt preceding the assistant turn, and never trains on an
+    orphaned tail of an assistant response.
+
+    Returns (tokens, supervised, status) where status is one of:
+    "full", "dropped_older_turns", "truncated_assistant", "skipped_overlong_prompt",
+    or "no_supervised_tokens".
+    """
+    max_len = block_size + 1
+    full_tokens = [bos_id]
+    full_mask = [False]
+    for _, t, m in turns:
+        full_tokens.extend(t)
+        full_mask.extend(m)
+
+    if len(full_tokens) <= max_len:
+        if len(full_tokens) < 3 or not any(full_mask[1:]):
+            return [], [], "no_supervised_tokens"
+        return full_tokens, full_mask, "full"
+
+    asst_indices = [i for i, (role, _, m) in enumerate(turns) if role == "assistant" and any(m)]
+    if not asst_indices:
+        return [], [], "no_supervised_tokens"
+    last_asst = asst_indices[-1]
+    prior_users = [i for i in range(last_asst) if turns[i][0] == "user"]
+    anchor_start = prior_users[-1] if prior_users else 0
+
+    def assemble(start_idx: int, end_idx: int) -> tuple[list[int], list[bool]]:
+        toks = [bos_id]
+        msk = [False]
+        for _, t, m in turns[start_idx:end_idx + 1]:
+            toks.extend(t)
+            msk.extend(m)
+        return toks, msk
+
+    min_tokens, min_mask = assemble(anchor_start, last_asst)
+    if len(min_tokens) <= max_len:
+        # Greedily include earlier complete turns while keeping start at a user turn when possible.
+        best_start = anchor_start
+        candidate = anchor_start - 1
+        while candidate >= 0:
+            if prior_users and turns[candidate][0] != "user":
+                candidate -= 1
+                continue
+            cand_tokens, _ = assemble(candidate, last_asst)
+            if len(cand_tokens) <= max_len:
+                best_start = candidate
+                candidate -= 1
+            else:
+                break
+        kept_tokens, kept_mask = assemble(best_start, last_asst)
+        if len(kept_tokens) < 3 or not any(kept_mask[1:]):
+            return [], [], "no_supervised_tokens"
+        return kept_tokens, kept_mask, "dropped_older_turns"
+
+    # Single final (user -> assistant) pair exceeds block_size + 1:
+    # keep full user context + <|assistant|> and right-truncate only the assistant reply
+    # (omitting <|eos|> so the model is not trained to stop mid-sentence).
+    prefix_tokens = [bos_id]
+    prefix_mask = [False]
+    for _, t, m in turns[anchor_start:last_asst]:
+        prefix_tokens.extend(t)
+        prefix_mask.extend(m)
+
+    asst_tokens, asst_mask = turns[last_asst][1], turns[last_asst][2]
+    # asst_tokens[0] is <|assistant|> (unsupervised). Keep it + as many content tokens as fit.
+    room = max_len - len(prefix_tokens) - 1
+    if room < 1:
+        return [], [], "skipped_overlong_prompt"
+
+    content_tokens = asst_tokens[1:1 + room]
+    content_mask = asst_mask[1:1 + room]
+    # If truncation cut off the original <|eos|>, avoid appending a synthetic <|eos|>.
+    combined_tokens = prefix_tokens + [asst_tokens[0]] + content_tokens
+    combined_mask = prefix_mask + [asst_mask[0]] + content_mask
+    if len(combined_tokens) < 3 or not any(combined_mask[1:]):
+        return [], [], "no_supervised_tokens"
+    return combined_tokens, combined_mask, "truncated_assistant"
+
+
 def load_examples(
     path: Path,
     tokenizer,
     block_size: int,
     *,
     return_groups: bool = False,
+    return_stats: bool = False,
 ):
     """Load and tokenize supervised conversations with assistant-only loss masks.
 
     Preserves the full conversation whenever it fits in block_size + 1 tokens.
-    When longer, keeps the trailing context ending on an assistant turn with
-    at least one supervised token.
+    When longer, fits complete turns aligned on <|user|> boundaries and never
+    blindly slices away the user question.
     """
     ids = {
         name: tokenizer.token_to_id(name)
@@ -104,7 +193,14 @@ def load_examples(
 
     examples: list[tuple[list[int], list[bool]]] = []
     groups: list[str] = []
-    assistant_without_user = 0
+    stats = {
+        "full": 0,
+        "dropped_older_turns": 0,
+        "truncated_assistant": 0,
+        "skipped_overlong_prompts": 0,
+        "no_supervised_tokens": 0,
+        "assistant_without_user": 0,
+    }
 
     with path.open(encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, 1):
@@ -118,8 +214,7 @@ def load_examples(
                 if not isinstance(messages, list) or not messages:
                     raise ValueError("messages must be a non-empty list")
 
-                tokens = [ids["<|bos|>"]]
-                supervised = [False]
+                turns: list[tuple[str, list[int], list[bool]]] = []
                 saw_user = False
                 for message in messages:
                     if not isinstance(message, dict):
@@ -133,40 +228,67 @@ def load_examples(
                     if role == "user":
                         saw_user = True
                     elif not saw_user:
-                        assistant_without_user += 1
-                    tokens.append(ids[f"<|{role}|>"])
-                    supervised.append(False)
+                        stats["assistant_without_user"] += 1
+
+                    turn_tokens = [ids[f"<|{role}|>"]]
+                    turn_mask = [False]
                     content_ids = tokenizer.encode(text, add_special_tokens=False).ids
-                    tokens.extend(content_ids)
-                    supervised.extend([role == "assistant"] * len(content_ids))
+                    turn_tokens.extend(content_ids)
+                    turn_mask.extend([role == "assistant"] * len(content_ids))
                     if role == "assistant":
-                        tokens.append(ids["<|eos|>"])
-                        supervised.append(True)
+                        turn_tokens.append(ids["<|eos|>"])
+                        turn_mask.append(True)
+                    turns.append((role, turn_tokens, turn_mask))
 
-                if len(tokens) > block_size + 1:
-                    # Keep the newest context when a conversation exceeds the window.
-                    tokens = tokens[-(block_size + 1):]
-                    supervised = supervised[-(block_size + 1):]
+                tokens, supervised, status = fit_conversation_to_window(
+                    turns, ids["<|bos|>"], block_size
+                )
+                if status == "skipped_overlong_prompt":
+                    stats["skipped_overlong_prompts"] += 1
+                    continue
+                if status == "no_supervised_tokens":
+                    stats["no_supervised_tokens"] += 1
+                    continue
+                stats[status] += 1
 
-                if len(tokens) >= 3 and any(supervised[1:]):
-                    examples.append((tokens, supervised))
-                    conv_id = item.get("conversation_id")
-                    if isinstance(conv_id, str) and conv_id.strip():
-                        groups.append(f"id:{conv_id.strip()}")
-                    else:
-                        canonical = json.dumps(messages, ensure_ascii=False, sort_keys=True)
-                        groups.append(f"hash:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}")
+                examples.append((tokens, supervised))
+                conv_id = item.get("conversation_id")
+                if isinstance(conv_id, str) and conv_id.strip():
+                    groups.append(f"id:{conv_id.strip()}")
+                else:
+                    canonical = json.dumps(messages, ensure_ascii=False, sort_keys=True)
+                    groups.append(f"hash:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}")
             except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 raise ValueError(f"Invalid conversation at line {line_number}: {exc}") from exc
 
     if len(examples) < 2:
         raise ValueError("Need at least two valid conversations for train/validation.")
-    if assistant_without_user:
+    if stats["assistant_without_user"]:
         print(
-            f"WARNING: {assistant_without_user} assistant message(s) appeared without a preceding user turn."
+            f"WARNING: {stats['assistant_without_user']} assistant message(s) appeared without a preceding user turn."
         )
+    if stats["dropped_older_turns"]:
+        print(
+            f"INFO: Dropped older complete turns on {stats['dropped_older_turns']} long conversation(s) "
+            "to keep recent user/assistant context inside block_size."
+        )
+    if stats["truncated_assistant"]:
+        print(
+            f"WARNING: Right-truncated {stats['truncated_assistant']} long assistant response(s) "
+            "so the full user prompt stayed inside block_size (omitted <|eos|> at cut)."
+        )
+    if stats["skipped_overlong_prompts"]:
+        print(
+            f"WARNING: Skipped {stats['skipped_overlong_prompts']} conversation(s) whose user prompt "
+            "exceeded block_size without leaving room for any assistant token."
+        )
+
+    if return_groups and return_stats:
+        return examples, groups, stats
     if return_groups:
         return examples, groups
+    if return_stats:
+        return examples, stats
     return examples
 
 
@@ -226,11 +348,15 @@ def slice_window(
     mask: list[bool],
     block_size: int,
     rng: random.Random | None = None,
+    *,
+    user_token_id: int | None = None,
 ) -> tuple[list[int], list[int]]:
     """Select an (input, label) window with assistant-only supervision.
 
-    Crucially, conversations that fit inside block_size + 1 always start at 0
-    so the full user prompt context is preserved.
+    Conversations that fit inside block_size + 1 always start at 0 so the full
+    user prompt context is preserved. For overlong inputs passed directly,
+    prefers starting at the nearest preceding <|user|> turn so the supervised
+    assistant tokens remain conditioned on their question.
     """
     max_len = block_size + 1
     if len(tokens) <= max_len:
@@ -241,7 +367,20 @@ def slice_window(
             raise ValueError("Example has no supervised assistant tokens.")
         anchor = rng.choice(candidates) if rng is not None else candidates[-1]
         max_start = len(tokens) - max_len
-        start = max(0, min(anchor - block_size // 2, max_start))
+        if anchor < max_len - 1:
+            start = 0
+        elif user_token_id is not None:
+            user_positions = [i for i in range(anchor + 1) if tokens[i] == user_token_id]
+            fitting_users = [pos for pos in user_positions if (anchor + 1) - pos <= max_len - 1]
+            if fitting_users:
+                start = min(fitting_users[-1], max_start)
+            else:
+                raise ValueError(
+                    "Overlong example cannot fit both its preceding <|user|> turn and supervised token "
+                    f"inside block_size={block_size}. Use load_examples() for turn-aligned fitting."
+                )
+        else:
+            start = max(0, min(anchor - block_size // 2, max_start))
 
     end = min(start + max_len, len(tokens))
     x = tokens[start:end - 1]
@@ -280,6 +419,8 @@ def evaluate_dataset(
     batch_size: int,
     device: torch.device,
     amp_dtype: torch.dtype | None = None,
+    *,
+    user_token_id: int | None = None,
 ) -> float:
     """Deterministically compute token-weighted assistant cross-entropy over source."""
     if not source:
@@ -295,7 +436,10 @@ def evaluate_dataset(
     try:
         for offset in range(0, len(source), batch_size):
             chunk = source[offset:offset + batch_size]
-            windows = [slice_window(tokens, mask, block_size, rng=None) for tokens, mask in chunk]
+            windows = [
+                slice_window(tokens, mask, block_size, rng=None, user_token_id=user_token_id)
+                for tokens, mask in chunk
+            ]
             x, y = collate_windows(windows, pad_id, device)
             with ctx:
                 logits, _ = model(x)
@@ -350,14 +494,19 @@ def main():
         tokenizer, tokenizer_path, checkpoint, warn_fn=print
     )
     pad_id = special_tokens["<|pad|>"]
+    user_token_id = special_tokens["<|user|>"]
 
     data_path = Path(a.data)
     if not data_path.is_file():
         raise SystemExit(f"Data file not found: {data_path}")
     data_sha256 = hashlib.sha256(data_path.read_bytes()).hexdigest()
 
-    examples, groups = load_examples(
-        data_path, tokenizer, checkpoint["model_config"]["block_size"], return_groups=True
+    examples, groups, data_fitting_stats = load_examples(
+        data_path,
+        tokenizer,
+        checkpoint["model_config"]["block_size"],
+        return_groups=True,
+        return_stats=True,
     )
     train_data, val_data, test_data, split_name = split_grouped_examples(
         examples, groups, seed=a.seed
@@ -383,7 +532,9 @@ def main():
         windows = []
         for _ in range(a.batch_size):
             tokens, mask = batch_rng.choice(source)
-            windows.append(slice_window(tokens, mask, block_size, rng=batch_rng))
+            windows.append(
+                slice_window(tokens, mask, block_size, rng=batch_rng, user_token_id=user_token_id)
+            )
         return collate_windows(windows, pad_id, device)
 
     output = Path(a.out)
@@ -462,7 +613,9 @@ def main():
                 consecutive_nonfinite = 0
 
             if step == 1 or step % a.eval_interval == 0 or step == a.steps:
-                val_loss = evaluate_dataset(model, val_data, pad_id, a.batch_size, device, amp_dtype)
+                val_loss = evaluate_dataset(
+                    model, val_data, pad_id, a.batch_size, device, amp_dtype, user_token_id=user_token_id
+                )
                 val_ppl = safe_perplexity(val_loss)
                 elapsed = max(1e-6, time.monotonic() - start_time)
                 print(
@@ -519,7 +672,9 @@ def main():
 
     best_checkpoint = torch.load(output, map_location=device, weights_only=True)
     model.load_state_dict(best_checkpoint["model_state"], strict=True)
-    test_loss = evaluate_dataset(model, test_data, pad_id, a.batch_size, device, amp_dtype)
+    test_loss = evaluate_dataset(
+        model, test_data, pad_id, a.batch_size, device, amp_dtype, user_token_id=user_token_id
+    )
     summary = {
         "version": MODEL_VERSION,
         "architecture": FCT14.architecture,
@@ -535,6 +690,7 @@ def main():
         "validation_conversations": len(val_data),
         "test_conversations": len(test_data),
         "data_split": split_name,
+        "data_fitting_stats": data_fitting_stats,
         "data_sha256": data_sha256,
         "parent_checkpoint": str(checkpoint_path),
         "parent_checkpoint_sha256": parent_sha256,
