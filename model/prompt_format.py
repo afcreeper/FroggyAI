@@ -21,9 +21,6 @@ def build_inference_prompt(messages, block_size: int, system_budget: int = 96) -
         for message in messages
         if message.role == "system" and message.content.strip()
     )
-    system_bytes = system_text.encode("utf-8")[-max(0, system_budget):] if system_budget else b""
-    prefix = (b"System: " + system_bytes + b"\n") if system_bytes else b""
-
     history = [
         (message.role, message.content.strip())
         for message in messages
@@ -38,6 +35,11 @@ def build_inference_prompt(messages, block_size: int, system_budget: int = 96) -
         if formatted_history.endswith(suffix)
         else formatted_history
     )
+    # The conversation gets space first; system text gets what is left.
+    room = context_budget - len(history_bytes) - len(suffix) - len(b"System: \n")
+    keep = max(0, min(system_budget, room))
+    system_bytes = system_text.encode("utf-8")[-keep:] if keep else b""
+    prefix = (b"System: " + system_bytes + b"\n") if system_bytes else b""
     available = max(0, context_budget - len(prefix) - len(suffix))
     if len(history_bytes) > available:
         history_bytes = history_bytes[-available:] if available else b""
