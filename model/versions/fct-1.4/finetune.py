@@ -176,12 +176,16 @@ def load_examples(
     *,
     return_groups: bool = False,
     return_stats: bool = False,
+    allow_assistant_without_user: bool = False,
 ):
     """Load and tokenize supervised conversations with assistant-only loss masks.
 
     Preserves the full conversation whenever it fits in block_size + 1 tokens.
     When longer, fits complete turns aligned on <|user|> boundaries and never
     blindly slices away the user question.
+
+    By default, conversations containing an assistant turn with no preceding
+    user turn are safely skipped so training never learns unprompted answers.
     """
     ids = {
         name: tokenizer.token_to_id(name)
@@ -198,6 +202,7 @@ def load_examples(
         "dropped_older_turns": 0,
         "truncated_assistant": 0,
         "skipped_overlong_prompts": 0,
+        "skipped_assistant_without_user": 0,
         "no_supervised_tokens": 0,
         "assistant_without_user": 0,
     }
@@ -216,6 +221,7 @@ def load_examples(
 
                 turns: list[tuple[str, list[int], list[bool]]] = []
                 saw_user = False
+                has_orphan_assistant = False
                 for message in messages:
                     if not isinstance(message, dict):
                         raise ValueError("each message must be a JSON object")
@@ -229,6 +235,7 @@ def load_examples(
                         saw_user = True
                     elif not saw_user:
                         stats["assistant_without_user"] += 1
+                        has_orphan_assistant = True
 
                     turn_tokens = [ids[f"<|{role}|>"]]
                     turn_mask = [False]
@@ -239,6 +246,10 @@ def load_examples(
                         turn_tokens.append(ids["<|eos|>"])
                         turn_mask.append(True)
                     turns.append((role, turn_tokens, turn_mask))
+
+                if has_orphan_assistant and not allow_assistant_without_user:
+                    stats["skipped_assistant_without_user"] += 1
+                    continue
 
                 tokens, supervised, status = fit_conversation_to_window(
                     turns, ids["<|bos|>"], block_size
@@ -261,12 +272,17 @@ def load_examples(
             except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 raise ValueError(f"Invalid conversation at line {line_number}: {exc}") from exc
 
-    if len(examples) < 2:
-        raise ValueError("Need at least two valid conversations for train/validation.")
-    if stats["assistant_without_user"]:
+    if stats["skipped_assistant_without_user"]:
+        print(
+            f"WARNING: Skipped {stats['skipped_assistant_without_user']} conversation(s) containing "
+            "an assistant message with no preceding user turn."
+        )
+    elif stats["assistant_without_user"]:
         print(
             f"WARNING: {stats['assistant_without_user']} assistant message(s) appeared without a preceding user turn."
         )
+    if len(examples) < 2:
+        raise ValueError("Need at least two valid conversations for train/validation.")
     if stats["dropped_older_turns"]:
         print(
             f"INFO: Dropped older complete turns on {stats['dropped_older_turns']} long conversation(s) "
@@ -299,14 +315,25 @@ def split_grouped_examples(
     val_ratio: float = 0.05,
     test_ratio: float = 0.05,
 ):
-    """Split conversations by group ID so duplicates or multi-turn rows never leak."""
+    """Split conversations by group ID so duplicates or multi-turn rows never leak.
+
+    Refuses to split datasets with fewer than two independent conversation groups.
+    """
     if len(examples) != len(groups):
         raise ValueError("examples and groups must have identical length")
+    if not examples:
+        raise ValueError("Need at least two independent conversation groups for train/validation splitting.")
     buckets: dict[str, list[tuple[list[int], list[bool]]]] = defaultdict(list)
     for example, group in zip(examples, groups):
         buckets[group].append(example)
 
     group_keys = list(buckets.keys())
+    if len(group_keys) < 2:
+        raise ValueError(
+            "Need at least two independent conversation groups for train/validation splitting "
+            f"without data leakage; found {len(group_keys)}. Add distinct conversation_id values "
+            "or unique conversations."
+        )
     rng = random.Random(seed)
     rng.shuffle(group_keys)
 
@@ -324,14 +351,8 @@ def split_grouped_examples(
         train_keys = group_keys[:n - n_val - n_test]
         val_keys = group_keys[n - n_val - n_test:n - n_test]
         test_keys = group_keys[n - n_test:]
-    elif len(group_keys) == 2:
-        train_keys, val_keys, test_keys = [group_keys[0]], [group_keys[1]], []
     else:
-        # Fallback when all examples share one conversation_id.
-        split = max(1, int(len(examples) * 0.90))
-        if split >= len(examples):
-            split = len(examples) - 1
-        return examples[:split], examples[split:], [], "fallback-unsplit-group"
+        train_keys, val_keys, test_keys = [group_keys[0]], [group_keys[1]], []
 
     def flatten(keys):
         rows = []

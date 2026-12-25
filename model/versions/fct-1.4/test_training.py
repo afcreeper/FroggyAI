@@ -283,14 +283,96 @@ class FinetuneHelpersTests(unittest.TestCase):
                 encoding="utf-8",
             )
             examples, groups = finetune.load_examples(data_path, tok, block_size=256, return_groups=True)
+            group_for = {(tuple(t), tuple(m)): g for (t, m), g in zip(examples, groups)}
             train_d, val_d, test_d, split_name = finetune.split_grouped_examples(examples, groups, seed=9)
             self.assertEqual(split_name, "grouped-90-5-5")
             self.assertTrue(train_d and val_d and test_d)
-            # Re-verify no exact (tokens, mask) pair appears across splits.
+            # Re-verify no exact (tokens, mask) pair OR group ID appears in more than one split.
             to_set = lambda rows: {(tuple(t), tuple(m)) for t, m in rows}
+            train_g = {group_for[(tuple(t), tuple(m))] for t, m in train_d}
+            val_g = {group_for[(tuple(t), tuple(m))] for t, m in val_d}
+            test_g = {group_for[(tuple(t), tuple(m))] for t, m in test_d}
             self.assertFalse(to_set(train_d) & to_set(val_d))
             self.assertFalse(to_set(train_d) & to_set(test_d))
             self.assertFalse(to_set(val_d) & to_set(test_d))
+            self.assertFalse(train_g & val_g)
+            self.assertFalse(train_g & test_g)
+            self.assertFalse(val_g & test_g)
+            self.assertEqual(len(train_g | val_g | test_g), len(set(groups)))
+
+    def test_single_conversation_group_split_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            # Case 1: distinct rows sharing one conversation_id.
+            shared_id_path = Path(tmp) / "shared_id.jsonl"
+            shared_rows = [
+                {
+                    "conversation_id": "only-group",
+                    "messages": [
+                        {"role": "user", "content": f"Question {i}?"},
+                        {"role": "assistant", "content": f"Answer {i}."},
+                    ],
+                }
+                for i in range(4)
+            ]
+            shared_id_path.write_text("\n".join(json.dumps(r) for r in shared_rows) + "\n", encoding="utf-8")
+            examples, groups = finetune.load_examples(shared_id_path, tok, block_size=256, return_groups=True)
+            self.assertEqual(len(set(groups)), 1)
+            with self.assertRaises(ValueError):
+                finetune.split_grouped_examples(examples, groups, seed=1)
+
+            # Case 2: exact duplicate rows with no conversation_id collapse to one hash group.
+            dup_path = Path(tmp) / "dups.jsonl"
+            single = {"messages": [{"role": "user", "content": "Same q"}, {"role": "assistant", "content": "Same a"}]}
+            dup_path.write_text((json.dumps(single) + "\n") * 4, encoding="utf-8")
+            dup_examples, dup_groups = finetune.load_examples(dup_path, tok, block_size=256, return_groups=True)
+            self.assertEqual(len(set(dup_groups)), 1)
+            with self.assertRaises(ValueError):
+                finetune.split_grouped_examples(dup_examples, dup_groups, seed=1)
+
+    def test_two_independent_groups_split_train_val_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            path = Path(tmp) / "two_groups.jsonl"
+            rows = [
+                {"conversation_id": "g1", "messages": [{"role": "user", "content": "Q1a"}, {"role": "assistant", "content": "A1a"}]},
+                {"conversation_id": "g1", "messages": [{"role": "user", "content": "Q1b"}, {"role": "assistant", "content": "A1b"}]},
+                {"conversation_id": "g2", "messages": [{"role": "user", "content": "Q2a"}, {"role": "assistant", "content": "A2a"}]},
+            ]
+            path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            examples, groups = finetune.load_examples(path, tok, block_size=256, return_groups=True)
+            group_for = {(tuple(t), tuple(m)): g for (t, m), g in zip(examples, groups)}
+            train_d, val_d, test_d, split_name = finetune.split_grouped_examples(examples, groups, seed=3)
+            self.assertEqual(split_name, "grouped-train-val-only")
+            self.assertEqual(test_d, [])
+            train_g = {group_for[(tuple(t), tuple(m))] for t, m in train_d}
+            val_g = {group_for[(tuple(t), tuple(m))] for t, m in val_d}
+            self.assertFalse(train_g & val_g)
+            self.assertEqual(train_g | val_g, {"id:g1", "id:g2"})
+
+    def test_assistant_without_prior_user_is_filtered_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tok, _ = self._make_tokenizer(tmp)
+            path = Path(tmp) / "orphan.jsonl"
+            rows = [
+                {"messages": [{"role": "assistant", "content": "Unprompted reply."}]},
+                {"messages": [{"role": "user", "content": "Q1"}, {"role": "assistant", "content": "A1"}]},
+                {"messages": [{"role": "user", "content": "Q2"}, {"role": "assistant", "content": "A2"}]},
+            ]
+            path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            examples, stats = finetune.load_examples(path, tok, block_size=256, return_stats=True)
+            self.assertEqual(len(examples), 2)
+            self.assertEqual(stats["skipped_assistant_without_user"], 1)
+            self.assertEqual(stats["assistant_without_user"], 1)
+            user_id = tok.token_to_id("<|user|>")
+            self.assertTrue(all(user_id in tokens for tokens, _ in examples))
+
+            # Explicit opt-in still allows loading the orphan row when requested.
+            all_examples, all_stats = finetune.load_examples(
+                path, tok, block_size=256, return_stats=True, allow_assistant_without_user=True
+            )
+            self.assertEqual(len(all_examples), 3)
+            self.assertEqual(all_stats["skipped_assistant_without_user"], 0)
 
     def test_right_padding_does_not_change_non_pad_logits_or_loss(self):
         torch.manual_seed(0)
