@@ -17,8 +17,9 @@ python -m evaluation.run --checkpoint model/experiments/fct-1.4-instruct.pt \
 28 cases: instruction, reasoning, factual, conversation, uncertainty and
 summarization. Greedy decoding, so runs repeat on the same machine. Pass every
 training file with `--train-data`; cases whose final prompt appears there are
-skipped, so compare runs only when the scored set matches. `stop_rate` is the
-share of replies that ended their own turn.
+skipped, so compare runs only when the scored set matches. Only the final user
+turn is checked for leakage, not earlier turns. `stop_rate` is the share of
+replies that ended with `<|eos|>`; each result also records `stop_reason`.
 
 Limits: keyword checks can pass wrong answers ("not Paris") and fail valid
 wording. 28 cases is a smoke benchmark, not proof of intelligence. Read the
@@ -51,6 +52,15 @@ Older code under `model/`
 9. `retrieve_answer` ignores a `threshold` below 0.60.
 10. `train_chat.py` adds no end-of-reply marker to targets (code review), so
     that model is not taught to stop.
+
+## Status of finding 1 in PR #2
+
+Gemini's [PR #2](https://github.com/afcreeper/FroggyAI/pull/2) (`25fe4c9`, not
+merged) addresses both the random-start slicing and the long-conversation tail
+slicing. The audit test reports 0/400 rows missing `<|user|>` there.
+
+Literal role tags such as `<|assistant|>` in message text are encoded as real
+role tokens. This needs an audit before accepting untrusted input.
 
 ## Proposed CI step (shared file, needs owner approval)
 

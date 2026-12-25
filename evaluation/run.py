@@ -63,18 +63,24 @@ def evaluate(chat, cases: list[dict], seen: set[str] | None = None, max_new_toke
         categories[r["category"]].append(r["passed"])
         if r["group"]:
             groups[r["group"]].append(r["passed"])
+    sizes = defaultdict(int)
+    for case in cases:
+        if case.get("group"):
+            sizes[case["group"]] += 1
     return {
         "total": len(scored),
         "passed": sum(r["passed"] for r in scored),
         "leaked_and_skipped": len(results) - len(scored),
         "stop_rate": sum(r["stopped"] for r in scored) / len(scored) if scored else None,
         "categories": {k: f"{sum(v)}/{len(v)}" for k, v in sorted(categories.items())},
-        "consistent_groups": {k: all(v) for k, v in sorted(groups.items())},
+        "truncated_count": sum(r["truncated"] for r in scored),
+        "consistent_groups": {k: all(v) for k, v in sorted(groups.items()) if len(v) == sizes[k] > 1},
+        "incomplete_groups": sorted(k for k, n in sizes.items() if len(groups.get(k, [])) != n or n < 2),
         "results": results,
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--checkpoint", required=True)
     p.add_argument("--tokenizer", required=True)
@@ -82,16 +88,18 @@ def main() -> None:
     p.add_argument("--train-data", type=Path, action="append", default=[])
     p.add_argument("--max-new-tokens", type=int, default=64)
     p.add_argument("--report", type=Path, default=None)
-    a = p.parse_args()
+    a = p.parse_args(argv)
 
     from evaluation.adapter import FCT14Chat
 
     seen = set().union(*(training_prompts(path) for path in a.train_data))
     report = evaluate(FCT14Chat.load(a.checkpoint, a.tokenizer), load_cases(a.benchmark), seen, a.max_new_tokens)
-    for key, path in (("checkpoint_sha256", a.checkpoint), ("benchmark_sha256", a.benchmark)):
+    for key, path in (("checkpoint_sha256", a.checkpoint), ("tokenizer_sha256", a.tokenizer),
+                      ("benchmark_sha256", a.benchmark)):
         report[key] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     report["leakage_checked"] = bool(a.train_data)
     if a.report:
+        a.report.parent.mkdir(parents=True, exist_ok=True)
         a.report.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "results"}, indent=2))
 

@@ -8,7 +8,7 @@ from unittest import mock
 import torch
 
 from evaluation.adapter import DEFAULT_MODEL_DIR, FCT14Chat
-from evaluation.run import DEFAULT_BENCHMARK, evaluate, load_cases, training_prompts
+from evaluation.run import DEFAULT_BENCHMARK, evaluate, load_cases, main, training_prompts
 from evaluation.scoring import score
 
 sys.path.insert(0, str(DEFAULT_MODEL_DIR))
@@ -57,6 +57,37 @@ class RunnerTests(unittest.TestCase):
             cases = [c for c in load_cases(DEFAULT_BENCHMARK) if c["id"] in ("rea-1", "rea-2")]
             report = evaluate(chat, cases, training_prompts(path))
         self.assertEqual((report["total"], report["leaked_and_skipped"]), (1, 1))
+        self.assertEqual(report["consistent_groups"], {})
+        self.assertEqual(report["incomplete_groups"], ["add-7-5"])
+
+    def test_bad_inputs_are_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            chat = FCT14Chat(*tiny(d))
+            with self.assertRaises(ValueError):
+                chat.reply([{"role": "user", "content": "frog"}], max_new_tokens=0)
+            with self.assertRaises(ValueError):
+                chat.encode([{"role": "system", "content": "frog"}])
+
+    def test_cli_report_and_tokenizer_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            model, tok = tiny(d)
+            data = {"architecture": FCT14.architecture, "model_config": model.config,
+                    "model_state": model.state_dict(), "tokenizer_vocab_size": tok.get_vocab_size()}
+            torch.save(data, d / "m.pt")
+            train = d / "train.jsonl"
+            train.write_text(json.dumps({"prompt": "User: What is 7 plus 5?\nFCT:", "response": "12"}), encoding="utf-8")
+            argv = ["--checkpoint", str(d / "m.pt"), "--tokenizer", str(d / "tok.json"), "--max-new-tokens", "2"]
+            for extra, skipped in (([], 0), (["--train-data", str(train)], 1)):
+                report = d / "nested" / "report.json"
+                with mock.patch("builtins.print"), self.assertWarns(UserWarning):
+                    main(argv + extra + ["--report", str(report)])
+                saved = json.loads(report.read_text(encoding="utf-8"))
+                self.assertEqual(saved["leaked_and_skipped"], skipped)
+                self.assertIn("tokenizer_sha256", saved)
+            torch.save({**data, "tokenizer_sha256": "0" * 64}, d / "bad.pt")
+            with self.assertRaises(ValueError):
+                FCT14Chat.load(str(d / "bad.pt"), str(d / "tok.json"))
 
     def test_adapter_is_deterministic_and_bounded(self):
         with tempfile.TemporaryDirectory() as d:
