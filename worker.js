@@ -180,7 +180,7 @@ async function api(request,env,url){
   const assistantSystem=baseSystem+"\n\nFollow the user's request when it is safe and appropriate. If you are uncertain, explain the uncertainty.";
   let reply="",sources=[];
   try{
-   const result=await callChatModel(env,[{role:"system",content:assistantSystem+"\n\nIf current information is needed or you do not know an answer, reply exactly SEARCH: followed by a short search query. Otherwise answer normally."},...messages],{max_newTokens:selectedChatModel(env)==="deepseek"?256:48,temperature:selectedChatModel(env)==="deepseek"?0.6:0.8});
+   const result=await callChatModel(env,[{role:"system",content:assistantSystem+"\n\nIf current information is needed or you do not know an answer, reply exactly SEARCH: followed by a short search query. Otherwise answer normally."},...messages],{max_newTokens:selectedChatModel(env)==="deepseek"?512:256,temperature:selectedChatModel(env)==="deepseek"?0.6:0.8});
    reply=result.reply;
    const searchMatch=reply.match(/^SEARCH:\s*(.+)$/is);
    if(searchMatch){
