@@ -924,3 +924,4 @@ body.light-mode .code-block { border-color: #203128; }
 
 /* Flask brand anchor */
 .brand-link { text-decoration: none; }
+.msg-action-btn.is-speaking { color: var(--accent, #5cd692); }

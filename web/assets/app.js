@@ -818,6 +818,18 @@
     copyBtn.addEventListener("click", () => copyText(rawText, copyBtn));
     actions.appendChild(copyBtn);
 
+    const speakBtn = document.createElement("button");
+    speakBtn.type = "button";
+    speakBtn.className = "msg-action-btn";
+    speakBtn.setAttribute("aria-label", "Speak message");
+    speakBtn.title = "Speak message";
+    speakBtn.append(createIcon("icon-volume", "icon-xs"));
+    const speakLbl = document.createElement("span");
+    speakLbl.textContent = "Speak";
+    speakBtn.appendChild(speakLbl);
+    speakBtn.addEventListener("click", () => toggleSpeakMessage(rawText, speakBtn));
+    actions.appendChild(speakBtn);
+
     if (options.canRegenerate) {
       const regenBtn = document.createElement("button");
       regenBtn.type = "button";
@@ -838,6 +850,124 @@
     }
 
     row.appendChild(actions);
+  }
+
+  let activeAudio = null;
+  let activeAudioUrl = null;
+  let activeSpeakBtn = null;
+  let activeSpeakAbort = null;
+
+  function toSpeakableText(text) {
+    return String(text || "")
+      .replace(/```[\s\S]*?```/g, " Code block omitted. ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/[#*_~>]+/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 2000);
+  }
+
+  function resetSpeakButton(btn) {
+    if (!btn) return;
+    btn.classList.remove("is-speaking");
+    btn.setAttribute("aria-label", "Speak message");
+    btn.title = "Speak message";
+    const lbl = btn.querySelector("span");
+    if (lbl) lbl.textContent = "Speak";
+  }
+
+  function stopSpeaking() {
+    if (activeSpeakAbort) {
+      activeSpeakAbort.abort();
+      activeSpeakAbort = null;
+    }
+    if (activeAudio) {
+      activeAudio.pause();
+      activeAudio.currentTime = 0;
+      activeAudio = null;
+    }
+    if (activeAudioUrl) {
+      URL.revokeObjectURL(activeAudioUrl);
+      activeAudioUrl = null;
+    }
+    if (typeof window.speechSynthesis !== "undefined") {
+      window.speechSynthesis.cancel();
+    }
+    resetSpeakButton(activeSpeakBtn);
+    activeSpeakBtn = null;
+  }
+
+  function speakWithBrowser(text, btn) {
+    if (typeof window.speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
+      showToast("Speech playback is not supported in this browser.");
+      resetSpeakButton(btn);
+      activeSpeakBtn = null;
+      return;
+    }
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = "en-US";
+    utter.onend = () => {
+      if (activeSpeakBtn === btn) stopSpeaking();
+    };
+    utter.onerror = () => {
+      if (activeSpeakBtn === btn) stopSpeaking();
+    };
+    const lbl = btn.querySelector("span");
+    if (lbl) lbl.textContent = "Stop";
+    btn.setAttribute("aria-label", "Stop speaking");
+    btn.title = "Stop speaking";
+    btn.classList.add("is-speaking");
+    window.speechSynthesis.speak(utter);
+  }
+
+  async function toggleSpeakMessage(rawText, btn) {
+    const wasSame = activeSpeakBtn === btn;
+    stopSpeaking();
+    if (wasSame) return;
+    const text = toSpeakableText(rawText);
+    if (!text) return;
+
+    activeSpeakBtn = btn;
+    const lbl = btn.querySelector("span");
+    if (lbl) lbl.textContent = "Loading…";
+    btn.classList.add("is-speaking");
+    btn.setAttribute("aria-label", "Stop speaking");
+    btn.title = "Stop speaking";
+
+    const ctrl = new AbortController();
+    activeSpeakAbort = ctrl;
+    try {
+      const response = await fetch("/api/voice/tts", {
+        method: "POST",
+        headers: authHeaders(),
+        signal: ctrl.signal,
+        body: JSON.stringify({ text, language: "en" }),
+      });
+      if (!response.ok) throw new Error("TTS endpoint unavailable");
+      const blob = await response.blob();
+      if (activeSpeakBtn !== btn) return;
+      activeSpeakAbort = null;
+      const url = URL.createObjectURL(blob);
+      activeAudioUrl = url;
+      const audio = new Audio(url);
+      activeAudio = audio;
+      audio.onended = () => { if (activeSpeakBtn === btn) stopSpeaking(); };
+      audio.onerror = () => {
+        if (activeSpeakBtn !== btn) return;
+        stopSpeaking();
+        activeSpeakBtn = btn;
+        speakWithBrowser(text, btn);
+      };
+      if (lbl) lbl.textContent = "Stop";
+      await audio.play();
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (activeSpeakBtn !== btn) return;
+      activeSpeakAbort = null;
+      speakWithBrowser(text, btn);
+    }
   }
 
   function renderAllMessages() {
@@ -960,7 +1090,7 @@
 
   async function sendMessage(text, options = {}) {
     if (state.isGenerating) return;
-    const trimmed = String(text || "").trim();
+    const trimmed = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim();
     const file = options.ignoreFile ? null : state.attachedFile;
     if (!trimmed && !file) return;
 

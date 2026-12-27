@@ -127,13 +127,51 @@ def chat():
     if not isinstance(messages, list) or not messages:
         return jsonify({"error": "Please send at least one message."}), 400
 
+    import re as _re
+
+    def _extract_text(content) -> str:
+        if isinstance(content, str):
+            return _re.sub(r"[\u200B-\u200D\u2060\uFEFF]", "", content).strip()
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, str):
+                    parts.append(part)
+                elif isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                    parts.append(part["text"])
+            return _re.sub(r"[\u200B-\u200D\u2060\uFEFF]", "", "\n".join(parts)).strip()
+        return ""
+
+    raw_last = messages[-1]
+    if not isinstance(raw_last, dict) or raw_last.get("role") != "user":
+        return jsonify({"error": "Your latest message must be a user message."}), 400
+    if not _extract_text(raw_last.get("content")):
+        return jsonify({"error": "Please send a non-empty message."}), 400
+
     safe_messages = []
     for item in messages[-20:]:
         if not isinstance(item, dict):
             continue
-        role, content = item.get("role"), item.get("content")
-        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-            safe_messages.append({"role": role, "content": content.strip()[:12000]})
+        role = item.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        text = _extract_text(item.get("content"))
+        if not text:
+            continue
+        max_len = 30000 if role == "user" else 8000
+        clipped = text[:max_len]
+        if safe_messages and safe_messages[-1]["role"] == role:
+            remaining = max_len - len(clipped) - 2
+            safe_messages[-1]["content"] = (
+                safe_messages[-1]["content"][:remaining] + "\n\n" + clipped
+                if remaining > 0
+                else clipped
+            )
+        else:
+            safe_messages.append({"role": role, "content": clipped})
+
+    while safe_messages and safe_messages[0]["role"] == "assistant":
+        safe_messages.pop(0)
 
     if not safe_messages or safe_messages[-1]["role"] != "user":
         return jsonify({"error": "Your latest message must be a user message."}), 400

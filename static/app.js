@@ -609,6 +609,17 @@
     copyBtn.appendChild(lbl);
     copyBtn.addEventListener("click", () => copyText(text, copyBtn));
     actions.appendChild(copyBtn);
+    const speakBtn = document.createElement("button");
+    speakBtn.type = "button";
+    speakBtn.className = "msg-action-btn";
+    speakBtn.setAttribute("aria-label", "Speak message");
+    speakBtn.title = "Speak message";
+    speakBtn.append(createIcon("icon-volume", "icon-xs"));
+    const sLbl = document.createElement("span");
+    sLbl.textContent = "Speak";
+    speakBtn.appendChild(sLbl);
+    speakBtn.addEventListener("click", () => toggleSpeak(text, speakBtn));
+    actions.appendChild(speakBtn);
     if (canRegenerate) {
       const regen = document.createElement("button");
       regen.type = "button";
@@ -621,6 +632,54 @@
       actions.appendChild(regen);
     }
     row.appendChild(actions);
+  }
+
+  let activeSpeakBtn = null;
+
+  function toSpeakableText(text) {
+    return String(text || "")
+      .replace(/```[\s\S]*?```/g, " Code block omitted. ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/[#*_~>]+/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 2000);
+  }
+
+  function stopSpeaking() {
+    if (typeof window.speechSynthesis !== "undefined") window.speechSynthesis.cancel();
+    if (activeSpeakBtn) {
+      activeSpeakBtn.classList.remove("is-speaking");
+      activeSpeakBtn.setAttribute("aria-label", "Speak message");
+      activeSpeakBtn.title = "Speak message";
+      const lbl = activeSpeakBtn.querySelector("span");
+      if (lbl) lbl.textContent = "Speak";
+      activeSpeakBtn = null;
+    }
+  }
+
+  function toggleSpeak(rawText, btn) {
+    const wasSame = activeSpeakBtn === btn;
+    stopSpeaking();
+    if (wasSame) return;
+    if (typeof window.speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
+      showToast("Speech playback is not supported in this browser.");
+      return;
+    }
+    const clean = toSpeakableText(rawText);
+    if (!clean) return;
+    activeSpeakBtn = btn;
+    btn.classList.add("is-speaking");
+    btn.setAttribute("aria-label", "Stop speaking");
+    btn.title = "Stop speaking";
+    const lbl = btn.querySelector("span");
+    if (lbl) lbl.textContent = "Stop";
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = "en-US";
+    utter.onend = () => { if (activeSpeakBtn === btn) stopSpeaking(); };
+    utter.onerror = () => { if (activeSpeakBtn === btn) stopSpeaking(); };
+    window.speechSynthesis.speak(utter);
   }
 
   function renderAllMessages() {
@@ -688,7 +747,7 @@
 
   async function sendMessage(text, options = {}) {
     if (state.isGenerating) return;
-    const trimmed = String(text || "").trim();
+    const trimmed = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim();
     if (!trimmed) return;
     const input = $("#message-input");
     if (!options.keepPrompt) { input.value = ""; resizePrompt(); }
