@@ -720,7 +720,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({ messages: state.history }),
+        body: JSON.stringify({ messages: state.history, thinkingMode: Boolean($("#thinking-mode-toggle")?.checked) }),
       });
       const data = await response.json().catch(() => ({ error: "Unexpected response." }));
       if (!response.ok) throw new Error(data.error || "Something went wrong.");
@@ -960,6 +960,15 @@
     .then((r) => r.json())
     .then((d) => {
       const ok = Boolean(d.configured);
+      const thinkingControl = $("#thinking-mode-control");
+      const thinkingToggle = $("#thinking-mode-toggle");
+      if (thinkingControl && thinkingToggle) {
+        thinkingControl.classList.toggle("hidden", !d.thinkingSupported);
+        thinkingToggle.checked = Boolean(d.thinkingSupported) && localStorage.getItem("froggy_gemma_thinking") === "true";
+        thinkingToggle.addEventListener("change", () => {
+          localStorage.setItem("froggy_gemma_thinking", thinkingToggle.checked ? "true" : "false");
+        });
+      }
       $("#status-configured").textContent = ok ? "Configured" : "Setup needed (.env)";
       $("#backend-status-dot").className = "status-dot " + (ok ? "online" : "warning");
       if (!ok) $("#status").textContent = "Setup needed: add your AI API key and model to .env to start chatting.";
