@@ -45,6 +45,10 @@ Only notes explicitly saved in the Memory Store are persisted. Chat transcripts 
 
 The original Flask prototype remains in `app.py`. To run it locally, install dependencies from `requirements.txt`, copy `.env.example` to `.env`, configure a compatible AI provider, and run `python app.py`.
 
+## Web Search connector
+
+FroggyAI exposes authenticated web search through `GET /api/search?q=...` and a portable JavaScript client in `web-search-client.js`. The connector can be shared by web, desktop, and mobile clients. Configure the optional `BRAVE_SEARCH_API_KEY` Worker secret for general web results; Wikipedia is the fallback when no configured provider returns results. Keep search-provider credentials on the Worker, never in public client code. See [docs/web-search.md](docs/web-search.md) for setup, API usage, and examples.
+
 ## Portable voice API
 
 FroggyAI includes reusable text-to-speech and speech-to-text endpoints in `voice_api.js`, plus a dependency-free JavaScript client in `voice-client.js`. These APIs can be called by web, mobile, desktop, or other clients; they are not tied to the FroggyAI website UI. See [docs/voice-api.md](docs/voice-api.md) for Cloudflare Workers AI setup, authentication, endpoints, and examples. A Workers AI binding named `AI` is required for voice processing.
