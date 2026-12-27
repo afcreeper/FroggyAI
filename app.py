@@ -40,8 +40,10 @@ def home():
 @app.get("/api/status")
 def status():
     configured = bool(os.getenv("AI_API_KEY") and os.getenv("AI_MODEL"))
+    model_name = os.getenv("AI_MODEL", "").strip().lower()
     return jsonify({
         "configured": configured,
+        "thinkingSupported": "gemma" in model_name,
         "searchEnabled": True,
         "searchProviders": list(SEARCH_ENGINE.providers),
         "searchIndex": SEARCH_ENGINE.index.stats(),
@@ -157,6 +159,7 @@ def chat():
     if not api_key or not model:
         return jsonify({"error": "Setup needed: add AI_API_KEY and AI_MODEL to your .env file."}), 503
 
+    thinking_mode = bool(data.get("thinkingMode", False)) and "gemma" in model.lower()
     sources = []
     search_providers = []
     try:
@@ -174,10 +177,15 @@ def chat():
             )
 
         def _call_provider(sys_prompt: str) -> str:
+            payload = {"model": model, "messages": [{"role": "system", "content": sys_prompt}] + safe_messages}
+            # Gemma 4 MaaS exposes native thinking through this chat-template option.
+            # Keep it opt-in and return only normal message content to the client.
+            if thinking_mode:
+                payload["chat_template_kwargs"] = {"enable_thinking": True}
             response = requests.post(
                 f"{base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={"model": model, "messages": [{"role": "system", "content": sys_prompt}] + safe_messages},
+                json=payload,
                 timeout=90,
             )
             response.raise_for_status()
