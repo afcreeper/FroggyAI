@@ -225,8 +225,19 @@ async function api(request,env,url){
   const data=await request.json().catch(()=>({}));if(!Array.isArray(data.messages)||!data.messages.length)return json({error:"Please send a message."},400);
   const messages=data.messages.slice(-16).filter(m=>m&&(m.role==="user"||m.role==="assistant")&&typeof m.content==="string"&&m.content.trim()).map(m=>({role:m.role,content:m.content.trim().slice(0,8000)}));
   if(!messages.length||messages[messages.length-1].role!=="user")return json({error:"Your latest message must be a user message."},400);
-  const latestUserMessage=messages[messages.length-1].content;
-  const thinkingMode=data.thinkingMode===true;
+  // /think is a portable per-message command for every API client.
+  // Remove the command before sending conversation content to the model.
+  let slashThink=false;
+  const latestIndex=messages.length-1;
+  const latestContent=messages[latestIndex].content;
+  if(/^\/think(?:\s|$)/i.test(latestContent)){
+   const promptWithoutCommand=latestContent.replace(/^\/think\s*/i,"").trim();
+   if(!promptWithoutCommand)return json({error:"Add a message after /think, for example: /think explain how neural networks learn."},400);
+   messages[latestIndex].content=promptWithoutCommand;
+   slashThink=true;
+  }
+  const latestUserMessage=messages[latestIndex].content;
+  const thinkingMode=data.thinkingMode===true||slashThink;
   const memorySaved=await saveAutomaticMemories(env,latestUserMessage,data.autoSaveMemories!==false);
   if(isRestrictedSearchRequest(messages))return json({reply:"I can't help search for or access that kind of content. I can help with safe, educational information instead.",memorySaved});
   const cannedReply=greetingReply(latestUserMessage);
