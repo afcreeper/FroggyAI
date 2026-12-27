@@ -33,7 +33,7 @@ export async function handleVoiceRequest(request, env, url) {
 
     const language = typeof data.language === "string" ? data.language.slice(0, 12) : "en";
     try {
-      const audio = await env.AI.run("@cf/myshell-ai/melotts", { text, language });
+      const audio = await env.AI.run("@cf/myshell-ai/melotts", { prompt: text, lang: language });
       const payload = audio instanceof Uint8Array || audio instanceof ArrayBuffer
         ? audio
         : audio?.audio;
@@ -64,8 +64,13 @@ export async function handleVoiceRequest(request, env, url) {
     }
 
     try {
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
       const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
-        audio: Array.from(new Uint8Array(buffer)),
+        audio: btoa(binary),
       });
       const transcript = typeof result?.text === "string" ? result.text.trim() : "";
       if (!transcript) return json({ error: "No speech could be recognized." }, 422);
