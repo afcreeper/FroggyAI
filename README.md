@@ -47,7 +47,7 @@ The original Flask prototype remains in `app.py`. To run it locally, install dep
 
 ## Web Search connector
 
-FroggyAI exposes authenticated web search through `GET /api/search?q=...` and a portable JavaScript client in `web-search-client.js`. The connector can be shared by web, desktop, and mobile clients. Configure the optional `BRAVE_SEARCH_API_KEY` Worker secret for general web results; Wikipedia is the fallback when no configured provider returns results. Keep search-provider credentials on the Worker, never in public client code. See [docs/web-search.md](docs/web-search.md) for setup, API usage, and examples.
+FroggyAI exposes authenticated web search through `GET /api/search?q=...` and a portable JavaScript client in `web-search-client.js`. Choose the built-in keyless provider or configure a custom Search API with your own endpoint and credentials. Search retrieval runs separately from FCT/DeepSeek inference. See [docs/web-search.md](docs/web-search.md) for provider setup and response mapping.
 
 ## Portable voice API
 
