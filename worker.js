@@ -121,7 +121,7 @@ function readSearchPath(value,path){
  return String(path||"").split(".").filter(Boolean).reduce((current,key)=>current&&current[key]!==undefined?current[key]:undefined,value);
 }
 function decodeSearchHtml(value){
- return String(value||"").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&#(\\d+);/g,(_,n)=>String.fromCharCode(Number(n)));
+ return String(value||"").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(Number(n)));
 }
 function normalizeSearchResults(items,provider,fields={}){
  if(!Array.isArray(items))return [];
@@ -130,11 +130,12 @@ function normalizeSearchResults(items,provider,fields={}){
   url:String(readSearchPath(item,fields.url||"url")||""),
   description:String(readSearchPath(item,fields.description||"description")||readSearchPath(item,fields.snippet||"snippet")||"").slice(0,900),
   provider:String(readSearchPath(item,fields.provider||"provider")||provider)
- })).filter(item=>/^https?:\\/\\//i.test(item.url));
+ })).filter(item=>/^https?:\/\//i.test(item.url));
 }
 async function runCustomSearch(env,query){
  if(!env.CUSTOM_SEARCH_URL)throw new Error("CUSTOM_SEARCH_URL is not configured.");
  const endpoint=new URL(env.CUSTOM_SEARCH_URL);
+ if(endpoint.protocol!=="https:")throw new Error("Custom search endpoint must use HTTPS.");
  const method=String(env.CUSTOM_SEARCH_METHOD||"GET").toUpperCase()==="POST"?"POST":"GET";
  const queryParam=String(env.CUSTOM_SEARCH_QUERY_PARAM||"q");
  const headers={"Accept":"application/json"};
@@ -163,28 +164,27 @@ async function runBuiltinSearch(query){
  // DuckDuckGo's public HTML results endpoint requires no search API key.
  const searchUrl=new URL("https://html.duckduckgo.com/html/");
  searchUrl.searchParams.set("q",query);
- const response=await fetch(searchUrl.toString(),{headers:{"Accept":"text/html","User-Agent":"Mozilla/5.0 (compatible; FroggyAI/1.0)"} ,signal:AbortSignal.timeout(12000)});
+ const response=await fetch(searchUrl.toString(),{headers:{"Accept":"text/html","User-Agent":"Mozilla/5.0 (compatible; FroggyAI/1.0)"},signal:AbortSignal.timeout(12000)});
  if(response.ok){
   const html=await response.text();
   const blocks=html.split(/<div[^>]+class="result[^"]*"[^>]*>/i).slice(1,8);
   const results=blocks.map(block=>{
-   const link=block.match(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\\s\\S]*?)<\\/a>/i);
-   const snippet=block.match(/<a[^>]+class="result__snippet"[^>]*>([\\s\\S]*?)<\\/a>|<div[^>]+class="result__snippet"[^>]*>([\\s\\S]*?)<\\/div>/i);
+   const link=block.match(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+   const snippet=block.match(/<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/div>/i);
    if(!link)return null;
    let target=decodeSearchHtml(link[1]);
    try{const parsed=new URL(target,"https://duckduckgo.com");target=parsed.searchParams.get("uddg")||target;}catch(_e){}
-   return {title:decodeSearchHtml(link[2].replace(/<[^>]+>/g," ")).replace(/\\s+/g," ").trim(),url:target,description:decodeSearchHtml((snippet?.[1]||snippet?.[2]||"").replace(/<[^>]+>/g," ")).replace(/\\s+/g," ").trim(),provider:"duckduckgo"};
+   return {title:decodeSearchHtml(link[2].replace(/<[^>]+>/g," ")).replace(/\s+/g," ").trim(),url:target,description:decodeSearchHtml((snippet?.[1]||snippet?.[2]||"").replace(/<[^>]+>/g," ")).replace(/\s+/g," ").trim(),provider:"duckduckgo"};
   }).filter(Boolean);
   const valid=normalizeSearchResults(results,"duckduckgo");
   if(valid.length)return valid;
  }
- // A keyless encyclopedia fallback remains available if general results are unavailable.
  const wikiUrl=new URL("https://en.wikipedia.org/w/api.php");
  wikiUrl.searchParams.set("action","query");wikiUrl.searchParams.set("list","search");wikiUrl.searchParams.set("srsearch",query);wikiUrl.searchParams.set("srlimit","5");wikiUrl.searchParams.set("utf8","1");wikiUrl.searchParams.set("format","json");
  const wikiResp=await fetch(wikiUrl.toString(),{headers:{"Accept":"application/json","User-Agent":"FroggyAI-Search/1.0"}});
  if(!wikiResp.ok)return [];
  const wikiData=await wikiResp.json();
- return (wikiData.query?.search||[]).slice(0,5).map(item=>{const title=String(item.title||"").trim();const snippet=String(item.snippet||"").replace(/<[^>]+>/g," ").replace(/\\s+/g," ").trim();return {title:title.slice(0,180),url:"https://en.wikipedia.org/wiki/"+encodeURIComponent(title.replace(/\\s+/g,"_")),description:snippet.slice(0,900),provider:"wikipedia"};}).filter(item=>item.title);
+ return (wikiData.query?.search||[]).slice(0,5).map(item=>{const title=String(item.title||"").trim();const snippet=String(item.snippet||"").replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim();return {title:title.slice(0,180),url:"https://en.wikipedia.org/wiki/"+encodeURIComponent(title.replace(/\s+/g,"_")),description:snippet.slice(0,900),provider:"wikipedia"};}).filter(item=>item.title);
 }
 async function runWebSearch(env,query){
  const cleanQuery=String(query||"").trim().slice(0,500);
