@@ -9,7 +9,7 @@
     constructor(options) {
       const config = options || {};
       if (!config.baseUrl) throw new Error("FroggyAI baseUrl is required.");
-      this.baseUrl = String(config.baseUrl).replace(/\\/$/, "");
+      this.baseUrl = String(config.baseUrl).replace(/\/$/, "");
       this.password = config.password || "";
       this.fetch = config.fetch || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
       if (!this.fetch) throw new Error("Fetch is not available in this environment.");
