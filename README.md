@@ -33,6 +33,7 @@ Do not put the password in GitHub or share it publicly.
 ## Features
 
 - General chat and programming help
+- Per-message `/think` command to enable Gemma Thinking Mode from any API client (also available via the website checkbox)
 - Saved memories stored persistently in D1
 - Memories are included in future AI prompts
 - Add, view, and delete memories
