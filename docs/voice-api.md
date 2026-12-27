@@ -6,7 +6,7 @@ Portable voice services for web, mobile, desktop, and other clients. The API liv
 
 Add a Cloudflare Workers AI binding named `AI` to the Worker running `worker.js`. The implementation uses:
 
-- `@cf/myshell-ai/melotts` for text-to-speech.
+- `@cf/myshell-ai/melotts` for text-to-speech (MeloTTS expects `prompt` and `lang` inputs).
 - `@cf/openai/whisper-large-v3-turbo` for speech recognition.
 
 Keep the existing `APP_PASSWORD` Worker secret configured. Voice endpoints use the same `X-App-Password` header as the other private FroggyAI APIs. Never put this password in a public client app; use a trusted app backend to protect it.
