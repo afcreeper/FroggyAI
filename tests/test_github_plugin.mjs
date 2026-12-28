@@ -794,11 +794,11 @@ test("callback rejects missing, invalid/tampered, and expired states, and handle
   };
 
   // Missing state
-  const missing = await apiReq(env, "/api/plugins/github/callback?installation_id=42", "GET", undefined, null);
+  const missing = await apiReq(env, "/api/plugins/github/callback?installation_id=42", "GET", undefined, null, "test-owner-session");
   assert.equal(missing.status, 400);
 
   // Tampered / invalid state
-  const invalid = await apiReq(env, "/api/plugins/github/callback?installation_id=42&state=bad.sig", "GET", undefined, null);
+  const invalid = await apiReq(env, "/api/plugins/github/callback?installation_id=42&state=bad.sig", "GET", undefined, null, "test-owner-session");
   assert.equal(invalid.status, 400);
 
   // Expired state in D1
@@ -811,7 +811,8 @@ test("callback rejects missing, invalid/tampered, and expired states, and handle
     `/api/plugins/github/callback?installation_id=42&state=${encodeURIComponent(connectExp.data.state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(expired.status, 400);
   assert.match(expired.data.error, /expired/i);
@@ -822,7 +823,8 @@ test("callback rejects missing, invalid/tampered, and expired states, and handle
     "/api/plugins/github/callback?error=access_denied&error_description=User+denied+access",
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(denied.status, 400);
   assert.match(denied.data.error, /denied/i);
@@ -834,7 +836,8 @@ test("callback rejects missing, invalid/tampered, and expired states, and handle
     `/api/plugins/github/callback?code=bad_code&installation_id=42&state=${encodeURIComponent(connectFail.data.state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(badCode.status, 400, JSON.stringify(badCode.data));
   assert.match(badCode.data.error, /incorrect or expired/i);
