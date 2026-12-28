@@ -230,7 +230,7 @@ export async function handleConnectedAppsRequest(request, env, url) {
         .bind(auth.row.user_id).all();
       return json({ conversations: results }, 200, request, env);
     }
-    const detail = path.match(/^\\/api\\/connections\\/v1\\/conversations\\/([A-Za-z0-9_-]+)$/);
+    const detail = path.match(/^\/api\/connections\/v1\/conversations\/([A-Za-z0-9_-]+)$/);
     if (detail && method === "GET") {
       if (!scopes.has("chats:read")) return json({ error: "Permission required: chats:read." }, 403, request, env);
       const chat = await env.DB.prepare("SELECT id,title,messages_json,created_at,updated_at FROM user_chats WHERE id=? AND user_id=? LIMIT 1")
