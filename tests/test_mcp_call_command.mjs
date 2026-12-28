@@ -101,6 +101,13 @@ test("parses the documented github_list_files console command", () => {
   );
 });
 
+test("parses only the first command from a multi-command model response", () => {
+  assert.deepEqual(
+    parseMcpCallRequest('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.py")\\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="memory_store.py")'),
+    { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "app.py" } }
+  );
+});
+
 test("parses path, ref, single-quoted strings, and scalar values", () => {
   assert.deepEqual(
     parseMcpCallRequest("mcp_call: github_list_files(owner='afcreeper', repo='FroggyAI', path='web/assets', ref='main')"),
