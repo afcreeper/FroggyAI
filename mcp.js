@@ -46,12 +46,6 @@ function toolDefinitions() {
       inputSchema: { type: "object", properties: { arguments: { type: "object", additionalProperties: true } }, additionalProperties: false },
     })),
     {
-      name: "github_invoke",
-      title: "Invoke an authorized GitHub tool",
-      description: "Invoke one named GitHub plugin tool. Requires github:read for read actions or github:write for write actions. Repository allowlists and per-action approval policies are still enforced by FroggyAI.",
-      inputSchema: { type: "object", properties: { tool_name: { type: "string", minLength: 1, maxLength: 100 }, arguments: { type: "object", additionalProperties: true } }, required: ["tool_name"], additionalProperties: false },
-    },
-    {
       name: "froggyai_status",
       title: "FroggyAI service status",
       description: "Check FroggyAI service availability and configured chat backend. Does not reveal account data.",
@@ -265,17 +259,6 @@ export async function handleMcpRequest(request, env, handlers = {}) {
       if (typeof handlers.github !== "function") return response(jsonRpc(id, textResult("GitHub tools are unavailable.", { error: "github_unavailable" }, true)));
       try {
         const result = await handlers.github(request, { tool_name: name, arguments: args.arguments || args });
-        if (!result || result.ok === false) return response(jsonRpc(id, textResult(result?.error || "GitHub tool request failed.", result || { error: "github_request_failed" }, true)));
-        return response(jsonRpc(id, textResult(result.message || "GitHub tool request completed.", result)));
-      } catch (_error) {
-        return response(jsonRpc(id, textResult("GitHub tool request failed.", { error: "github_request_failed" }, true)));
-      }
-    }
-
-    if (name === "github_invoke") {
-      if (typeof handlers.github !== "function") return response(jsonRpc(id, textResult("GitHub tools are unavailable.", { error: "github_unavailable" }, true)));
-      try {
-        const result = await handlers.github(request, args);
         if (!result || result.ok === false) return response(jsonRpc(id, textResult(result?.error || "GitHub tool request failed.", result || { error: "github_request_failed" }, true)));
         return response(jsonRpc(id, textResult(result.message || "GitHub tool request completed.", result)));
       } catch (_error) {
