@@ -71,6 +71,17 @@ async function schema(db) {
   ];
   await db.batch(statements.map((sql) => db.prepare(sql)));
 }
+async function enforceRateLimit(db, bucket, limit, windowMs) {
+  const now = Date.now();
+  const hash = await sha256Hex(bucket);
+  const row = await db.prepare(`INSERT INTO auth_rate_limits(bucket_key,count,window_start_ms,expires_at_ms)
+    VALUES(?,1,?,?) ON CONFLICT(bucket_key) DO UPDATE SET
+    count=CASE WHEN auth_rate_limits.expires_at_ms<=? THEN 1 ELSE auth_rate_limits.count+1 END,
+    window_start_ms=CASE WHEN auth_rate_limits.expires_at_ms<=? THEN ? ELSE auth_rate_limits.window_start_ms END,
+    expires_at_ms=CASE WHEN auth_rate_limits.expires_at_ms<=? THEN ? ELSE auth_rate_limits.expires_at_ms END
+    RETURNING count,expires_at_ms`).bind(hash,now,now+windowMs,now,now,now,now,now+windowMs).first();
+  return Number(row?.count || 1) <= limit;
+}
 async function audit(db, userId, clientId, appName, event, scopes = []) {
   await db.prepare("INSERT INTO connected_app_audit(user_id,client_id,app_name,event,scopes_json) VALUES(?,?,?,?,?)")
     .bind(userId, clientId, appName, event, JSON.stringify(scopes)).run();
@@ -105,6 +116,8 @@ export async function handleConnectedAppsRequest(request, env, url) {
 
   // Public OAuth client registration/authorization request. Account IDs are never credentials.
   if (path === "/api/connections/requests" && method === "POST") {
+    const ip = request.headers.get("cf-connecting-ip") || "unknown";
+    if (!(await enforceRateLimit(env.DB, "connected-request:" + ip, 20, 15 * 60 * 1000))) return json({ error: "Too many app authorization requests. Try again later." }, 429, request, env);
     const body = await request.json().catch(() => ({}));
     const client = clientsFromEnv(env).find((c) => c.client_id === String(body.client_id || ""));
     const redirectUri = String(body.redirect_uri || "");
@@ -126,6 +139,8 @@ export async function handleConnectedAppsRequest(request, env, url) {
 
   // Authorization-code exchange. Codes are single-use and PKCE-bound.
   if (path === "/api/connections/token" && method === "POST") {
+    const ip = request.headers.get("cf-connecting-ip") || "unknown";
+    if (!(await enforceRateLimit(env.DB, "connected-token:" + ip, 30, 15 * 60 * 1000))) return json({ error: "Too many token requests. Try again later." }, 429, request, env);
     const body = await request.json().catch(() => ({}));
     const client = clientsFromEnv(env).find((c) => c.client_id === String(body.client_id || ""));
     const code = String(body.code || "");
@@ -167,6 +182,16 @@ export async function handleConnectedAppsRequest(request, env, url) {
       const { results = [] } = await env.DB.prepare("SELECT id,title,created_at,updated_at FROM user_chats WHERE user_id=? ORDER BY updated_at DESC LIMIT 100")
         .bind(auth.row.user_id).all();
       return json({ conversations: results }, 200, request, env);
+    }
+    const detail = path.match(/^\\/api\\/connections\\/v1\\/conversations\\/([A-Za-z0-9_-]+)$/);
+    if (detail && method === "GET") {
+      if (!scopes.has("chats:read")) return json({ error: "Permission required: chats:read." }, 403, request, env);
+      const chat = await env.DB.prepare("SELECT id,title,messages_json,created_at,updated_at FROM user_chats WHERE id=? AND user_id=? LIMIT 1")
+        .bind(detail[1], auth.row.user_id).first();
+      if (!chat) return json({ error: "Conversation not found." }, 404, request, env);
+      let messages = [];
+      try { messages = JSON.parse(chat.messages_json || "[]"); } catch { messages = []; }
+      return json({ conversation: { id:chat.id,title:chat.title,messages:Array.isArray(messages) ? messages.slice(-200) : [],createdAt:chat.created_at,updatedAt:chat.updated_at } }, 200, request, env);
     }
     if (path === "/api/connections/v1/conversations" && method === "POST") {
       if (!scopes.has("chats:write")) return json({ error: "Permission required: chats:write." }, 403, request, env);
