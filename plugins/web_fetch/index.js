@@ -22,6 +22,9 @@ export async function invokeWebFetchTool(env,{toolName,params={}}={}) {
   catch(err){return {ok:false,status:400,error:err.message||"Invalid URL."};}
   const requested=params.max_chars===undefined?20000:Number(params.max_chars);
   if(!Number.isInteger(requested)||requested<1) return {ok:false,status:400,error:"max_chars must be a positive integer."};
+  const requestedTimeout=params.timeout_ms===undefined?12000:Number(params.timeout_ms);
+  if(!Number.isFinite(requestedTimeout)) return {ok:false,status:400,error:"timeout_ms must be a number."};
+  const timeoutMs=Math.min(30000,Math.max(1000,Math.trunc(requestedTimeout)));
   const endpoint=String(env.WEB_FETCH_PROXY_URL||"").replace(/\/$/,"");
   const token=env.WEB_FETCH_PROXY_TOKEN;
   if(!endpoint||!token) return {ok:false,status:503,error:"Secure Web Fetch proxy is not configured; direct fetching is disabled."};
@@ -33,7 +36,7 @@ export async function invokeWebFetchTool(env,{toolName,params={}}={}) {
       method:"POST",
       headers:{"authorization":"Bearer "+token,"content-type":"application/json"},
       body:JSON.stringify({url:url.toString(),max_chars:Math.min(requested,MAX_CHARS)}),
-      signal:AbortSignal.timeout(12000),
+      signal:AbortSignal.timeout(timeoutMs),
     });
     const payload=await response.json().catch(()=>({error:"Invalid proxy response."}));
     if(!response.ok||payload.ok!==true) return {ok:false,status:response.status||502,error:payload.error||"Secure fetch failed."};
