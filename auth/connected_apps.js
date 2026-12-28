@@ -1,7 +1,7 @@
 // FroggyAI Connected Apps authorization service.
 // OAuth-style authorization-code flow with PKCE S256, exact redirect allowlists,
 // hashed one-time codes/access tokens, short-lived access tokens, and revocation.
-import { authenticateRequest, ensureAuthSchema, sha256Hex, corsHeaders } from "./auth/service.js";
+import { authenticateRequest, ensureAuthSchema, sha256Hex, corsHeaders, verifyCsrfOrigin } from "./auth/service.js";
 
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 2 * 60 * 1000;
@@ -219,6 +219,7 @@ export async function handleConnectedAppsRequest(request, env, url) {
   const auth = await authenticateRequest(request, env);
   if (!auth.ok) return auth.response;
   if (auth.mode !== "user") return json({ error: "Sign in to manage Connected Apps." }, 403, request, env);
+  if (method !== "GET" && method !== "HEAD") { const csrf = verifyCsrfOrigin(request, env); if (!csrf.ok) return csrf.response; }
 
   if (path === "/api/connections/requests/pending" && method === "GET") {
     const { results = [] } = await env.DB.prepare(
