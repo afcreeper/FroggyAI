@@ -43,7 +43,7 @@ function toolDefinitions() {
       name: tool.name,
       title: tool.name.replace(/_/g, " "),
       description: tool.description + " Requires an authorized Connected Apps token with the appropriate GitHub scope. Repository allowlists and action approval policies are enforced.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: true },
+      inputSchema: tool.inputSchema || { type: "object", properties: {}, additionalProperties: false },
     })),
     {
       name: "froggyai_status",
