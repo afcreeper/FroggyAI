@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - "auth/connected_apps.js"
+      - "mcp.js"
+      - "worker.js"
+      - "tests/test_mcp.mjs"
+      - "docs/mcp.md"
       - "plugins/github/**"
       - "tests/test_connected_apps_security.mjs"
       - "tests/test_github_plugin.mjs"
@@ -33,3 +37,5 @@ jobs:
         run: node --test tests/test_github_plugin.mjs
       - name: Run Web Fetch regression suite
         run: node --test tests/test_web_fetch.mjs
+      - name: Run MCP regression suite
+        run: node --test tests/test_mcp.mjs
