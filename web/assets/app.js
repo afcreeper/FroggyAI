@@ -1937,6 +1937,16 @@
     }
   });
 
+  // Open the Connected Apps tab when returning from an authorization request.
+  const settingsTarget = new URLSearchParams(window.location.search).get("settings");
+  if (settingsTarget === "connected-apps") {
+    openSettings();
+    switchTab("connected-apps");
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete("settings");
+    window.history.replaceState({}, "", cleanUrl.toString());
+  }
+
   // Boot
   resizePrompt();
   checkStatus();
