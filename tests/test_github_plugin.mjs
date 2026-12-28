@@ -449,9 +449,9 @@ function makeMockGithubFetch(state = {}) {
     if (u.includes("/installation/repositories") && method === "GET") {
       return new Response(
         JSON.stringify({
-          repositories: [
+          repositories: state.repositories || [
             { full_name: "afcreeper/FroggyAI", name: "FroggyAI", private: false, default_branch: "main" },
-            { full_name: "afcreeper/secret-repo", name: "secret-repo", private: true, default_branch: "main" },
+            
           ],
         }),
         { status: 200, headers: { "content-type": "application/json" } }
@@ -950,8 +950,12 @@ test("regression #2: PUT /api/plugins/github/repositories enforces selectedRepos
     password: "test-password",
     fetch: (url, init) => worker.fetch(new Request(url, init), env),
   });
-  const updated = await client.updateRepositories(["afcreeper/FroggyAI", "afcreeper/secret-repo"]);
-  assert.deepEqual(updated.selectedRepos, ["afcreeper/FroggyAI", "afcreeper/secret-repo"]);
+  await assert.rejects(
+    () => client.updateRepositories(["afcreeper/FroggyAI", "afcreeper/secret-repo"]),
+    /Only afcreeper\/FroggyAI may be selected/
+  );
+  const updated = await client.updateRepositories(["afcreeper/FroggyAI"]);
+  assert.deepEqual(updated.selectedRepos, ["afcreeper/FroggyAI"]);
 
   // UI script uses `selectedRepos`, not `repositories: checked`
   const uiJs = readFileSync(new URL("../web/assets/plugins.js", import.meta.url), "utf8");
@@ -1101,7 +1105,11 @@ test("regression #6: ensureGithubSchema batches once per DB isolate and retries 
 
   const flakyDb = {
     prepare(sql) {
-      return { sql, run: async () => ({ meta: { changes: 0 } }) };
+      return {
+        sql,
+        run: async () => ({ meta: { changes: 0 } }),
+        all: async () => ({ results: [{ name: "user_id" }] }),
+      };
     },
     async batch(stmts) {
       batchCalls++;
@@ -1541,7 +1549,7 @@ test("review fix #17: installation repository listing paginates beyond 100 repos
   const baseGh = makeMockGithubFetch();
   const page1 = Array.from({ length: 100 }, (_, i) => ({ full_name: `afcreeper/repo-${i + 1}`, name: `repo-${i + 1}` }));
   const page2 = [
-    { full_name: "afcreeper/repo-101", name: "repo-101" },
+    { full_name: "afcreeper/FroggyAI", name: "FroggyAI" },
     { full_name: "afcreeper/repo-102", name: "repo-102" },
   ];
   const pagedGh = async (url, init = {}) => {
@@ -1558,7 +1566,7 @@ test("review fix #17: installation repository listing paginates beyond 100 repos
   const env = makeEnv(db, pagedGh);
   await apiReq(env, "/api/plugins/github/connection", "POST", {
     installationId: 42,
-    selectedRepos: ["afcreeper/repo-102"],
+    selectedRepos: ["afcreeper/FroggyAI"],
   });
   const statusRes = await apiReq(env, "/api/plugins/github/status", "GET");
   assert.equal(statusRes.status, 200);
@@ -1577,7 +1585,7 @@ test("review fix #19: GET /api/plugins/github/permissions accepts agentId query 
 
 test("connection recovery: GET /api/plugins/github/connect requires D1 binding (fails fast with 503)", async () => {
   const env = makeEnv(null, makeMockGithubFetch().fn);
-  const res = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
+  const res = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, "test-password", null);
   assert.equal(res.status, 503);
   assert.match(res.data.error, /D1/i);
 });
