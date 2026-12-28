@@ -1421,3 +1421,20 @@ body.light-mode .perm-seg-btn.is-ask.active { background: rgba(143, 96, 0, 0.14)
 }
 .message-row.user .message-read-toggle { margin-left: 0; }
 .message-read-toggle:hover { text-decoration: underline; }
+
+
+/* Gemma neuron usage meter */
+.gemma-usage {
+  width: min(var(--content-max), 100%);
+  margin: 0 auto 8px;
+  padding: 10px 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+.gemma-usage-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+.gemma-usage-title { color: var(--text-secondary); font-size: 11.5px; font-weight: 650; }
+.gemma-usage-value { color: var(--text-primary); font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right; }
+.gemma-usage-track { height: 7px; overflow: hidden; border-radius: 999px; background: var(--bg-hover); }
+.gemma-usage-fill { width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width 180ms ease; }
+.gemma-usage-foot { margin-top: 7px; color: var(--text-muted); font-size: 10.5px; line-height: 1.4; }
