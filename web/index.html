@@ -421,6 +421,18 @@
           </div>
         </section>
 
+        <!-- Gemma neuron usage: displays only usage metadata reported by Workers AI. -->
+        <section class="gemma-usage" id="gemma-usage" aria-label="Gemma neuron usage">
+          <div class="gemma-usage-head">
+            <span class="gemma-usage-title">Gemma neuron usage</span>
+            <span class="gemma-usage-value" id="gemma-usage-value">Waiting for usage data</span>
+          </div>
+          <div class="gemma-usage-track" role="progressbar" aria-label="FroggyAI tracked Gemma neuron usage" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="0" id="gemma-usage-track">
+            <div class="gemma-usage-fill" id="gemma-usage-fill"></div>
+          </div>
+          <div class="gemma-usage-foot" id="gemma-usage-foot">Only usage reported to this browser is tracked; other Cloudflare AI apps are not included.</div>
+        </section>
+
         <!-- Conversation messages -->
         <div class="messages" id="messages" aria-live="polite" aria-relevant="additions text"></div>
       </div>
