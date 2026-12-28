@@ -1464,6 +1464,88 @@
     else dialog.removeAttribute("open");
   }
 
+  async function loadConnectedApps() {
+    const status = $("#connected-apps-status");
+    const message = $("#connected-apps-message");
+    const pendingBox = $("#connected-apps-pending");
+    const appsBox = $("#connected-apps-list");
+    const historyBox = $("#connected-apps-history");
+    if (!pendingBox || !appsBox || !historyBox) return;
+    [pendingBox, appsBox, historyBox].forEach((box) => box.replaceChildren());
+    if (message) message.textContent = "Loading Connected Apps…";
+    try {
+      const [pendingData, appsData, historyData] = await Promise.all([
+        api("/api/connections/requests/pending"),
+        api("/api/connections/apps"),
+        api("/api/connections/history"),
+      ]);
+      if (status) { status.textContent = "Authorization active"; status.classList.remove("is-warn"); status.classList.add("is-success"); }
+      const makeText = (tag, value, className) => {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        el.textContent = value;
+        return el;
+      };
+      if (!pendingData.requests.length) pendingBox.append(makeText("p", "No pending permission requests.", "panel-desc"));
+      pendingData.requests.forEach((request) => {
+        const card = document.createElement("div");
+        card.className = "account-profile-card";
+        const meta = document.createElement("div");
+        meta.className = "account-profile-meta";
+        meta.append(makeText("strong", request.appName), makeText("small", "Requests: " + request.scopes.join(", ")));
+        const actions = document.createElement("div");
+        actions.className = "account-session-actions";
+        const addAction = (label, decision, style) => {
+          const button = document.createElement("button");
+          button.type = "button"; button.className = style; button.textContent = label;
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            try {
+              const result = await api("/api/connections/requests/" + encodeURIComponent(request.id) + "/decision", {
+                method: "POST", body: JSON.stringify({ decision }),
+              });
+              if (result.redirect_url) window.location.assign(result.redirect_url);
+              else await loadConnectedApps();
+            } catch (error) {
+              if (message) message.textContent = error.message;
+              button.disabled = false;
+            }
+          });
+          actions.append(button);
+        };
+        addAction("Allow Read", "approve_read", "btn btn-secondary btn-sm");
+        addAction("Allow Read & Write", "approve_read_write", "btn btn-primary btn-sm");
+        addAction("Deny", "deny", "btn btn-danger-outline btn-sm");
+        card.append(meta, actions); pendingBox.append(card);
+      });
+      const activeApps = appsData.apps.filter((app) => !app.revoked);
+      if (!activeApps.length) appsBox.append(makeText("p", "No active connected applications.", "panel-desc"));
+      activeApps.forEach((app) => {
+        const card = document.createElement("div"); card.className = "account-profile-card";
+        const meta = document.createElement("div"); meta.className = "account-profile-meta";
+        meta.append(makeText("strong", app.appName), makeText("small", app.scopes.join(", ") + " · Expires " + new Date(app.expiresAt).toLocaleString()));
+        const revoke = document.createElement("button"); revoke.type = "button"; revoke.className = "btn btn-danger-outline btn-sm"; revoke.textContent = "Revoke";
+        revoke.addEventListener("click", async () => {
+          if (!window.confirm("Revoke access for " + app.appName + "?")) return;
+          revoke.disabled = true;
+          try { await api("/api/connections/apps/" + encodeURIComponent(app.id), { method: "DELETE" }); await loadConnectedApps(); }
+          catch (error) { if (message) message.textContent = error.message; revoke.disabled = false; }
+        });
+        card.append(meta, revoke); appsBox.append(card);
+      });
+      if (!historyData.history.length) historyBox.append(makeText("p", "No permission activity yet.", "panel-desc"));
+      historyData.history.forEach((event) => {
+        const label = event.event.replaceAll("_", " ");
+        historyBox.append(makeText("p", event.appName + " · " + label + " · " + new Date(event.createdAt).toLocaleString(), "panel-desc"));
+      });
+      if (message) message.textContent = "You control which registered applications can access your account.";
+    } catch (error) {
+      if (status) { status.textContent = "Sign-in required"; status.classList.add("is-warn"); }
+      if (message) message.textContent = error.message || "Unable to load Connected Apps.";
+      pendingBox.append(makeText("p", "Sign in with your FroggyAI account to review permission requests.", "panel-desc"));
+    }
+  }
+
   function switchTab(name) {
     $$("#settings-dialog .modal-tab").forEach((tab) => {
       const active = tab.dataset.tab === name;
@@ -1473,6 +1555,7 @@
     $$("#settings-dialog .modal-panel").forEach((panel) => {
       panel.classList.toggle("hidden", panel.id !== `panel-${name}`);
     });
+    if (name === "connected-apps") loadConnectedApps();
     if (name === "memories" && state.key) {
       loadMemories().catch(() => {});
     }
