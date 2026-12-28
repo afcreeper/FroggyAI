@@ -543,6 +543,7 @@
       content.classList.add("error");
       content.textContent = text;
     } else {
+      if (Array.isArray(options.activities) && options.activities.length) renderCommandActivity(content, options.activities);
       renderMarkdown(content, text);
       if (options.sources) renderSources(content, options.sources);
     }
@@ -550,6 +551,47 @@
     row.appendChild(layout);
     if (!options.pending && !options.error) appendActions(row, text, options.canRegenerate);
     return { row, content };
+  }
+
+  function renderCommandActivity(parent, activities) {
+    const items = activities.filter((item) => item && typeof item === "object");
+    if (!items.length) return;
+    const wrap = document.createElement("details");
+    wrap.className = "command-activity";
+    const summary = document.createElement("summary");
+    const icon = createIcon("icon-terminal", "icon-xs");
+    const label = document.createElement("span");
+    const completed = items.filter((item) => item.status === "done").length;
+    const failed = items.filter((item) => item.status === "error").length;
+    label.textContent = failed
+      ? `Ran ${items.length} commands · ${failed} failed`
+      : `Used ${items.length} tool${items.length === 1 ? "" : "s"}`;
+    const caret = createIcon("icon-chevron-down", "icon-xs command-activity-caret");
+    summary.append(icon, label, caret);
+    const list = document.createElement("ol");
+    list.className = "command-activity-list";
+    items.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = `command-activity-item is-${["done", "error", "waiting", "running"].includes(item.status) ? item.status : "done"}`;
+      const mark = document.createElement("span");
+      mark.className = "command-activity-mark";
+      mark.setAttribute("aria-hidden", "true");
+      mark.textContent = item.status === "error" ? "!" : item.status === "waiting" ? "…" : item.status === "running" ? "◌" : "✓";
+      const body = document.createElement("span");
+      body.className = "command-activity-body";
+      const title = document.createElement("strong");
+      title.textContent = String(item.action || item.tool || "Tool call");
+      body.appendChild(title);
+      if (item.detail) {
+        const detail = document.createElement("span");
+        detail.textContent = String(item.detail);
+        body.appendChild(detail);
+      }
+      li.append(mark, body);
+      list.appendChild(li);
+    });
+    wrap.append(summary, list);
+    parent.appendChild(wrap);
   }
 
   function renderSources(parent, sources) {
@@ -689,6 +731,7 @@
       const { row } = createMessageRow(m.role, m.content, {
         index: idx,
         canRegenerate: m.role === "assistant" && idx === state.history.length - 1,
+        activities: m.activities,
       });
       box.appendChild(row);
     });
@@ -785,6 +828,7 @@
       if (!response.ok) throw new Error(data.error || "Something went wrong.");
       const entry = { role: "assistant", content: data.reply };
       if (Array.isArray(data.sources) && data.sources.length) entry.sources = data.sources;
+      if (Array.isArray(data.githubActivities) && data.githubActivities.length) entry.activities = data.githubActivities;
       state.history.push(entry);
       saveActiveConversation();
       renderAllMessages();
