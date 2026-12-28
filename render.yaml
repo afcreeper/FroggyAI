@@ -12,3 +12,14 @@ services:
         value: cpu
       - key: FCT_API_TOKEN
         sync: false
+
+  - type: web
+    name: froggyai-web-fetch-proxy
+    runtime: node
+    plan: free
+    buildCommand: node --version
+    startCommand: node web-fetch-proxy/server.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: WEB_FETCH_PROXY_TOKEN
+        sync: false
