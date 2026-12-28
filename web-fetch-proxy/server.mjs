@@ -122,7 +122,8 @@ function send(res,status,payload) {
 }
 
 const server=http.createServer(async(req,res)=>{
-  if(req.method==="GET" && req.url==="/healthz"){send(res,200,{ok:true});return;}\n  if(req.method!=="POST" || req.url!=="/v1/fetch"){send(res,404,{error:"Not found"});return;}
+  if(req.method==="GET" && req.url==="/healthz"){send(res,200,{ok:true});return;}
+  if(req.method!=="POST" || req.url!=="/v1/fetch"){send(res,404,{error:"Not found"});return;}
   if(!TOKEN){send(res,503,{error:"Proxy authentication is not configured."});return;}
   const supplied=String(req.headers.authorization||"").replace(/^Bearer\s+/i,"");
   const a=Buffer.from(supplied), b=Buffer.from(TOKEN);
