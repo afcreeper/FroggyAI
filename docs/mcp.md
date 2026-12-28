@@ -59,14 +59,16 @@ The script checks initialization, tool discovery, account identity, and conversa
 - Do not test against a production account until the owner has reviewed the scopes and intended operations.
 
 
-## GitHub console commands in Froggy chat
+## MCP console commands in Froggy chat
 
-In the FroggyAI chat UI, a message beginning with `mcp_call:` is routed to the connected GitHub tool flow automatically. For example:
+In the FroggyAI chat console, a message beginning with `mcp_call:` is routed directly through FroggyAI's MCP server (`tools/list` dynamic discovery → JSON Schema argument validation → JSON-RPC `tools/call` execution) without relying on an LLM rewrite to display the output. For example:
 
 ```text
 mcp_call: github_list_files(owner="afcreeper", repo="FroggyAI")
 ```
 
-The command form accepts named scalar arguments (quoted strings, numbers, booleans, and `null`). The owner/repository pair is normalized to `afcreeper/FroggyAI`. The chat integration is intentionally restricted to that repository and to its existing read/write tool allowlists; write operations continue through the GitHub approval policy. The parser never evaluates JavaScript or arbitrary expressions.
-
-The same command format can be emitted by Froggy as its tool-call response. FroggyAI executes the tool, adds the returned data to the model context as untrusted repository data, and then asks Froggy to produce the user-facing answer.
+- **Dynamic discovery:** Any tool published by `/mcp` (`froggyai_*`, `get_me`, `list_conversations`, `get_conversation`, `create_conversation`, `rename_conversation`, and `github_*`) can be invoked by name as long as the caller is authorized for it.
+- **Safe parsing:** Accepts named scalar arguments (quoted strings, numbers, booleans, and `null`). For `github_*` tools, `owner` + `repo` is normalized to `owner/repo`. Expressions, duplicate keys, malformed syntax, and shell commands are rejected—never evaluated.
+- **Authorization & approvals:** If an `Authorization: Bearer` Connected Apps token is supplied, its scopes (`chats:read`, `chats:write`, `github:read`, `github:write`) are strictly enforced. Under a console session without a bearer token, GitHub tools remain restricted to the workspace owner and `afcreeper/FroggyAI`, account tools stay bound to the signed-in user, and write tools continue through the GitHub approval policy (`github_approvals` queue) without modifying the repository until approved.
+- **Output & errors:** Returns the actual redacted MCP JSON result (never leaking tokens/keys) or a clear error for malformed syntax, unknown tools, invalid arguments, authorization failures, or MCP/GitHub server errors.
+- **Model-emitted calls:** In `/github` chat mode, tool calls emitted by Froggy (`mcp_call:` or `FROGGYAI_GITHUB_TOOL:`) also execute through `/mcp` `tools/list` + `tools/call`, and returned data is passed back to the model marked as untrusted reference data.

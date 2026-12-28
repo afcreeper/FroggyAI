@@ -1,5 +1,6 @@
 // FroggyAI MCP server — Streamable HTTP transport for public, account, and authorized GitHub tools.
 
+import { redactSecrets } from "./plugins/github/client.js";
 import { GITHUB_TOOLS, GITHUB_TOOL_SCHEMAS } from "./plugins/github/tools.js";
 
 const SERVER_INFO = { name: "froggyai-mcp", version: "1.1.0" };
@@ -258,11 +259,19 @@ export async function handleMcpRequest(request, env, handlers = {}) {
     if (name.startsWith("github_")) {
       if (typeof handlers.github !== "function") return response(jsonRpc(id, textResult("GitHub tools are unavailable.", { error: "github_unavailable" }, true)));
       try {
-        const result = await handlers.github(request, { tool_name: name, arguments: args.arguments || args });
-        if (!result || result.ok === false) return response(jsonRpc(id, textResult(result?.error || "GitHub tool request failed.", result || { error: "github_request_failed" }, true)));
-        return response(jsonRpc(id, textResult(result.message || "GitHub tool request completed.", result)));
-      } catch (_error) {
-        return response(jsonRpc(id, textResult("GitHub tool request failed.", { error: "github_request_failed" }, true)));
+        const result = await handlers.github(request, { tool_name: name, arguments: args });
+        const safeResult = redactSecrets(result || {});
+        if (!result || result.ok === false) {
+          return response(jsonRpc(id, textResult(
+            safeResult.message || safeResult.error || "GitHub tool request failed.",
+            Object.keys(safeResult).length ? safeResult : { error: "github_request_failed" },
+            true
+          )));
+        }
+        return response(jsonRpc(id, textResult(safeResult.message || "GitHub tool request completed.", safeResult)));
+      } catch (err) {
+        const safeMessage = redactSecrets(err?.message || "GitHub tool request failed.");
+        return response(jsonRpc(id, textResult(safeMessage, { error: "github_request_failed" }, true)));
       }
     }
 
@@ -273,12 +282,14 @@ export async function handleMcpRequest(request, env, handlers = {}) {
       }
       try {
         const result = await handlers.account(request, name, args);
+        const safeResult = redactSecrets(result || {});
         if (!result || result.ok === false) {
-          return response(jsonRpc(id, textResult(result?.message || "The account request could not be completed.", { error: result?.error || "account_request_failed" }, true)));
+          return response(jsonRpc(id, textResult(safeResult.message || safeResult.error || "The account request could not be completed.", { error: safeResult.error || "account_request_failed" }, true)));
         }
-        return response(jsonRpc(id, textResult(result.message || "Account operation completed.", result.data || {})));
-      } catch (_error) {
-        return response(jsonRpc(id, textResult("The account request could not be completed.", { error: "account_request_failed" }, true)));
+        return response(jsonRpc(id, textResult(safeResult.message || "Account operation completed.", safeResult.data || {})));
+      } catch (err) {
+        const safeMessage = redactSecrets(err?.message || "The account request could not be completed.");
+        return response(jsonRpc(id, textResult(safeMessage, { error: "account_request_failed" }, true)));
       }
     }
 
