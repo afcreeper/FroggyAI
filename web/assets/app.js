@@ -734,6 +734,23 @@
     if (assistants.length) assistants[assistants.length - 1].classList.add("is-latest");
   }
 
+  function addReadMoreToggle(row, content, rawText, threshold) {
+    if (String(rawText || "").length <= threshold) return;
+    content.classList.add("message-content-collapsed");
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "message-read-toggle";
+    toggle.textContent = "Read more";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => {
+      const expanded = content.classList.toggle("message-content-expanded");
+      content.classList.toggle("message-content-collapsed", !expanded);
+      toggle.textContent = expanded ? "Read less" : "Read more";
+      toggle.setAttribute("aria-expanded", String(expanded));
+    });
+    row.appendChild(toggle);
+  }
+
   function createMessageRow(role, text, options = {}) {
     const row = document.createElement("article");
     row.className = `message-row ${role}`;
@@ -744,6 +761,7 @@
       bubble.className = "user-bubble";
       bubble.textContent = text;
       row.appendChild(bubble);
+      addReadMoreToggle(row, bubble, text, 420);
 
       const actions = document.createElement("div");
       actions.className = "message-actions";
@@ -798,6 +816,9 @@
     }
     layout.append(avatar, content);
     row.appendChild(layout);
+    if (!options.pending && !options.error) {
+      addReadMoreToggle(row, content, text, 1100);
+    }
 
     if (!options.pending && !options.error) {
       appendAssistantActions(row, text, options);
