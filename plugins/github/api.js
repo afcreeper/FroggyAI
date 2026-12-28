@@ -30,7 +30,7 @@ import {
   registerPlugin,
   setPluginEnabled,
 } from "../manager.js";
-import { corsHeaders } from "../../auth/service.js";
+import { authenticateRequest, corsHeaders } from "../../auth/service.js";
 
 const APPROVAL_TTL_MS = 30 * 60 * 1000;
 const ALLOWED_REPOS = new Set(["afcreeper/froggyai"]);
@@ -126,6 +126,7 @@ const GITHUB_SCHEMA_STATEMENTS = [
     ON github_audit_log (created_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS github_oauth_states (
     nonce TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -146,6 +147,11 @@ export async function ensureGithubSchema(db) {
       for (const sql of GITHUB_SCHEMA_STATEMENTS) {
         await db.prepare(sql).run();
       }
+    }
+    const stateColumns = await db.prepare("PRAGMA table_info(github_oauth_states)").all();
+    if (!(stateColumns.results || []).some((column) => column.name === "user_id")) {
+      // Existing unbound states receive an empty owner and are rejected by callback validation.
+      await db.prepare("ALTER TABLE github_oauth_states ADD COLUMN user_id TEXT NOT NULL DEFAULT ''").run();
     }
   })();
 
@@ -507,13 +513,13 @@ export async function getGithubPluginStatus(env, options = {}) {
   };
 }
 
-async function consumeOAuthState(env, stateToken) {
+async function consumeOAuthState(env, stateToken, expectedUserId) {
   const stateSecret = env.GITHUB_WEBHOOK_SECRET || env.APP_PASSWORD;
   if (!stateSecret) {
     return { ok: false, status: 503, error: "State signing secret is not configured." };
   }
   const verified = await verifyInstallState(stateSecret, String(stateToken || ""));
-  if (!verified || !verified.nonce) {
+  if (!verified || !verified.nonce || verified.userId !== expectedUserId) {
     return { ok: false, status: 400, error: "Invalid or expired GitHub authorization state token." };
   }
   if (!env.DB) {
@@ -522,9 +528,9 @@ async function consumeOAuthState(env, stateToken) {
   await ensureGithubSchema(env.DB);
   const nonce = String(verified.nonce);
   const row = await env.DB.prepare(
-    "SELECT nonce, expires_at, used_at FROM github_oauth_states WHERE nonce = ? LIMIT 1"
+    "SELECT nonce, user_id, expires_at, used_at FROM github_oauth_states WHERE nonce = ? AND user_id = ? LIMIT 1"
   )
-    .bind(nonce)
+    .bind(nonce, expectedUserId)
     .first();
   if (!row) {
     return { ok: false, status: 400, error: "Unknown or unrecognized GitHub authorization state." };
@@ -536,9 +542,9 @@ async function consumeOAuthState(env, stateToken) {
     return { ok: false, status: 400, error: "GitHub authorization state has expired." };
   }
   const updated = await env.DB.prepare(
-    "UPDATE github_oauth_states SET used_at = CURRENT_TIMESTAMP WHERE nonce = ? AND used_at IS NULL"
+    "UPDATE github_oauth_states SET used_at = CURRENT_TIMESTAMP WHERE nonce = ? AND user_id = ? AND used_at IS NULL"
   )
-    .bind(nonce)
+    .bind(nonce, expectedUserId)
     .run();
   if (!updated?.meta?.changes) {
     return { ok: false, status: 400, error: "GitHub authorization state has already been used." };
@@ -659,6 +665,11 @@ function buildCallbackResponse(request, payload, status, appOrigin, env = null) 
 export async function handleGithubCallback(request, env, url) {
   const callbackResponse = (req, payload, status, origin) =>
     buildCallbackResponse(req, payload, status, origin, env);
+  const sessionAuth = await authenticateRequest(request, env);
+  if (!sessionAuth.ok) return sessionAuth.response;
+  if (sessionAuth.mode !== "user" || !sessionAuth.user?.id) {
+    return buildJsonResponse({ ok: false, error: "Sign in to the same FroggyAI account that started GitHub authorization." }, 401, request, env);
+  }
   const appOrigin = String(env.FROGGY_APP_URL || "https://froggyai.pages.dev").replace(/\/$/, "");
   const oauthError = url.searchParams.get("error");
   if (oauthError) {
@@ -685,7 +696,7 @@ export async function handleGithubCallback(request, env, url) {
     }
     return callbackResponse(request, { ok: false, error: msg }, 400, appOrigin);
   }
-  const stateCheck = await consumeOAuthState(env, stateParam);
+  const stateCheck = await consumeOAuthState(env, stateParam, sessionAuth.user.id);
   if (!stateCheck.ok) {
     if (env.DB) {
       await recordAudit(env.DB, {
@@ -887,17 +898,18 @@ export async function handlePluginsRequest(request, env, url, auth = null) {
     if (!stateSecret) {
       return jsonResponse({ error: "APP_PASSWORD or GITHUB_WEBHOOK_SECRET must be configured to sign GitHub state." }, 503);
     }
+    if (!auth || auth.mode !== "user" || !auth.user?.id) return jsonResponse({ error: "Sign in with a personal account to connect GitHub." }, 403);
     const now = Date.now();
     const nonce = makeApprovalId();
     const expiresAt = new Date(now + 15 * 60 * 1000).toISOString();
     await ensureGithubSchema(env.DB);
     await cleanupExpiredOAuthStates(env.DB).catch(() => {});
     await env.DB.prepare(
-      "INSERT INTO github_oauth_states (nonce, expires_at) VALUES (?, ?)"
+      "INSERT INTO github_oauth_states (nonce, user_id, expires_at) VALUES (?, ?, ?)"
     )
-      .bind(nonce, expiresAt)
+      .bind(nonce, auth.user.id, expiresAt)
       .run();
-    const state = await signInstallState(stateSecret, { ts: now, nonce });
+    const state = await signInstallState(stateSecret, { ts: now, nonce, userId: auth.user.id });
     const installUrl = `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG)}/installations/new?state=${encodeURIComponent(state)}`;
     return jsonResponse({ installUrl, state, expiresAt });
   }
