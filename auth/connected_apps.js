@@ -272,7 +272,7 @@ export async function handleConnectedAppsRequest(request, env, url) {
     const { results = [] } = await env.DB.prepare(
       "SELECT id,client_id,app_name,scopes_json,expires_at,created_at FROM connected_app_requests WHERE user_id=? AND status='pending' AND expires_at>? ORDER BY created_at DESC LIMIT 50"
     ).bind(auth.user.id, new Date().toISOString()).all();
-    return json({ requests: results.map((r) => ({ id:r.id, clientId:r.client_id, appName:r.app_name, scopes:JSON.parse(r.scopes_json), expiresAt:r.expires_at, createdAt:r.created_at })) }, 200, request, env);
+    return json({ accountEmail: auth.user.email || "", requests: results.map((r) => ({ id:r.id, clientId:r.client_id, appName:r.app_name, scopes:JSON.parse(r.scopes_json), expiresAt:r.expires_at, createdAt:r.created_at })) }, 200, request, env);
   }
   const decision = path.match(/^\/api\/connections\/requests\/([A-Za-z0-9_-]+)\/decision$/);
   if (decision && method === "POST") {
