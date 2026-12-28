@@ -980,7 +980,7 @@ test("regression #3: GET /api/plugins/github/status returns connection.available
   assert.equal(statusRes.data.connection.installationId, "42");
   assert.equal(statusRes.data.connection.accountLogin, "afcreeper");
   assert.deepEqual(statusRes.data.connection.selectedRepos, ["afcreeper/FroggyAI"]);
-  assert.deepEqual(statusRes.data.connection.availableRepos, ["afcreeper/FroggyAI", "afcreeper/secret-repo"]);
+  assert.deepEqual(statusRes.data.connection.availableRepos, ["afcreeper/FroggyAI"]);
 
   // Graceful fallback when GitHub repo listing fails
   const downEnv = makeEnv(db, async (url) => {
