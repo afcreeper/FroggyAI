@@ -1,7 +1,7 @@
 // FroggyAI Connected Apps authorization service.
 // OAuth-style authorization-code flow with PKCE S256, exact redirect allowlists,
 // hashed one-time codes/access tokens, short-lived access tokens, and revocation.
-import { authenticateRequest, ensureAuthSchema, sha256Hex, corsHeaders, verifyCsrfOrigin } from "./auth/service.js";
+import { authenticateRequest, ensureAuthSchema, sha256Hex, corsHeaders, verifyCsrfOrigin } from "./service.js";
 
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 2 * 60 * 1000;
