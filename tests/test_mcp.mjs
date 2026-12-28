@@ -43,12 +43,15 @@ import { authenticateConnectedAppToken } from "../auth/connected_apps.js";
 
 function tokenDb(row) {
   const statements = [];
+  const bindings = [];
   return {
     statements,
+    bindings,
     prepare(sql) {
       statements.push(sql);
       return {
         bind(...values) {
+          bindings.push(values);
           return {
             async first() { return row; },
             async run() { return { meta: { changes: 1 } }; },
