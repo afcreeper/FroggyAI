@@ -68,9 +68,9 @@ function requestOnce(url, pinned, signal) {
   return new Promise((resolve,reject) => {
     const transport = url.protocol === "https:" ? https : http;
     const req = transport.request({
-      protocol: url.protocol, hostname: url.hostname, port: url.port || undefined,
+      protocol: url.protocol, hostname: url.hostname.replace(/^\\[|\\]$/g,""), port: url.port || undefined,
       path: url.pathname + url.search, method: "GET",
-      servername: net.isIP(url.hostname) ? undefined : url.hostname,
+      servername: net.isIP(url.hostname.replace(/^\\[|\\]$/g,"")) ? undefined : url.hostname.replace(/^\\[|\\]$/g,""),
       headers: { accept: "text/html,text/plain,application/xhtml+xml,application/json;q=0.9,*/*;q=0.5", "user-agent": "FroggyAI-WebFetch/1.0" },
       lookup: (_hostname, options, callback) => {
         if (options && options.all) callback(null, [pinned]);
@@ -102,9 +102,9 @@ async function fetchBounded(raw, maxChars) {
       const chunks=[]; let size=0, truncated=false;
       for await (const chunk of response) {
         const room=BODY_LIMIT-size;
-        if (chunk.length>room) { if(room>0) chunks.push(chunk.subarray(0,room)); size=BODY_LIMIT; truncated=true; response.destroy(); break; }
+        if (chunk.length>room) { if(room>0) chunks.push(chunk.subarray(0,room)); size=BODY_LIMIT; truncated=true; break; }
         chunks.push(chunk); size+=chunk.length;
-        if(size>=BODY_LIMIT){truncated=true;response.destroy();break;}
+        if(size>=BODY_LIMIT){truncated=true;break;}
       }
       const body=Buffer.concat(chunks).toString("utf8");
       return { finalUrl:url.toString(), status:response.statusCode || 502,
