@@ -861,10 +861,6 @@
     layout.append(avatar, content);
     row.appendChild(layout);
     if (!options.pending && !options.error) {
-      addReadMoreToggle(row, content, text, 1100);
-    }
-
-    if (!options.pending && !options.error) {
       appendAssistantActions(row, text, options);
     }
     return { row, content };
