@@ -13,6 +13,17 @@ function blockedV4(host) {
     (a === 100 && b >= 64 && b <= 127) || a >= 224;
 }
 
+function blockedV6(host) {
+  if (host === "::" || host === "::1" || /^(fc|fd)/.test(host) || /^fe[89ab]/.test(host)) return true;
+  if (!host.startsWith("::ffff:")) return false;
+  const tail = host.slice(7);
+  if (tail.includes(".")) return blockedV4(tail);
+  const groups = tail.split(":");
+  if (groups.length !== 2 || groups.some(part => !/^[0-9a-f]{1,4}$/i.test(part))) return false;
+  const value = (parseInt(groups[0], 16) << 16) | parseInt(groups[1], 16);
+  return blockedV4([value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join("."));
+}
+
 export function validatePublicHttpUrl(input) {
   if (typeof input !== "string" || !input.trim() || input.length > 4096) throw new Error("Provide a valid public HTTP(S) URL.");
   let url;
@@ -25,8 +36,7 @@ export function validatePublicHttpUrl(input) {
       host === "metadata.google.internal" || host.endsWith(".metadata.google.internal")) {
     throw new Error("Local and metadata hosts are not allowed.");
   }
-  if (blockedV4(host) || host === "::" || host === "::1" || /^(fc|fd)/.test(host) || /^fe[89ab]/.test(host) ||
-      /^::ffff:(?:\d+\.\d+\.\d+\.\d+)$/.test(host) && blockedV4(host.slice(7))) {
+  if (blockedV4(host) || blockedV6(host)) {
     throw new Error("Private, loopback, link-local and reserved IP addresses are not allowed.");
   }
   return url;
