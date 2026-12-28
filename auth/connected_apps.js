@@ -147,6 +147,11 @@ async function authenticateAccessToken(request, env) {
   await env.DB.prepare("UPDATE connected_app_grants SET last_used_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.id).run();
   return { row, scopes };
 }
+export async function authenticateConnectedAppToken(request, env) {
+  if (!env?.DB) return null;
+  return authenticateAccessToken(request, env);
+}
+
 export async function handleConnectedAppsRequest(request, env, url) {
   if (!env?.DB) return json({ error: "Connected Apps storage is unavailable." }, 503, request, env);
   await schema(env.DB);
