@@ -30,18 +30,17 @@ import {
   registerPlugin,
   setPluginEnabled,
 } from "../manager.js";
+import { corsHeaders } from "../../auth/service.js";
 
 const APPROVAL_TTL_MS = 30 * 60 * 1000;
 
-function jsonResponse(data, status = 200) {
+function buildJsonResponse(data, status = 200, request = null, env = null) {
   return new Response(JSON.stringify(redactSecrets(data)), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
-      "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-      "access-control-allow-headers": "Content-Type, X-App-Password",
+      ...corsHeaders(request, env),
     },
   });
 }
@@ -612,7 +611,7 @@ function sanitizeCallbackError(raw) {
     .slice(0, 240);
 }
 
-function callbackResponse(request, payload, status, appOrigin) {
+function buildCallbackResponse(request, payload, status, appOrigin, env = null) {
   const accept = String(request.headers.get("accept") || "");
   if (accept.includes("text/html") && appOrigin) {
     const target = new URL("/", appOrigin);
@@ -626,12 +625,14 @@ function callbackResponse(request, payload, status, appOrigin) {
     }
     return Response.redirect(target.toString(), 302);
   }
-  return jsonResponse(payload, status);
+  return buildJsonResponse(payload, status, request, env);
 }
 
 // Public browser redirect handler for GitHub App installation & optional OAuth user authorization.
 // Validates signed single-use state (CSRF + replay protection) and never leaks secrets or tokens.
 export async function handleGithubCallback(request, env, url) {
+  const callbackResponse = (req, payload, status, origin) =>
+    buildCallbackResponse(req, payload, status, origin, env);
   const appOrigin = String(env.FROGGY_APP_URL || "https://froggyai.pages.dev").replace(/\/$/, "");
   const oauthError = url.searchParams.get("error");
   if (oauthError) {
@@ -648,7 +649,15 @@ export async function handleGithubCallback(request, env, url) {
 
   const stateParam = url.searchParams.get("state") || "";
   if (!stateParam) {
-    return callbackResponse(request, { ok: false, error: "Missing GitHub authorization state parameter." }, 400, appOrigin);
+    const msg = "Missing GitHub authorization state parameter.";
+    if (env.DB) {
+      await recordAudit(env.DB, {
+        event_type: "github_callback_rejected",
+        status: "error",
+        summary: msg,
+      });
+    }
+    return callbackResponse(request, { ok: false, error: msg }, 400, appOrigin);
   }
   const stateCheck = await consumeOAuthState(env, stateParam);
   if (!stateCheck.ok) {
@@ -670,12 +679,15 @@ export async function handleGithubCallback(request, env, url) {
   if (code) {
     if (!isGithubOAuthConfigured(env)) {
       if (!installationId) {
-        return callbackResponse(
-          request,
-          { ok: false, error: "GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are required to exchange OAuth codes." },
-          503,
-          appOrigin
-        );
+        const msg = "GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are required to exchange OAuth codes.";
+        if (env.DB) {
+          await recordAudit(env.DB, {
+            event_type: "github_callback_failed",
+            status: "error",
+            summary: msg,
+          });
+        }
+        return callbackResponse(request, { ok: false, error: msg }, 503, appOrigin);
       }
       oauthWarning = "OAuth code was not exchanged because GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET are not configured; connected via installation_id only.";
     } else {
@@ -707,15 +719,26 @@ export async function handleGithubCallback(request, env, url) {
 
   if (installationId) {
     if (!/^\d+$/.test(installationId)) {
-      return callbackResponse(request, { ok: false, error: "Invalid numeric GitHub installation_id." }, 400, appOrigin);
+      const msg = "Invalid numeric GitHub installation_id.";
+      if (env.DB) {
+        await recordAudit(env.DB, {
+          event_type: "github_callback_rejected",
+          status: "error",
+          summary: msg,
+        });
+      }
+      return callbackResponse(request, { ok: false, error: msg }, 400, appOrigin);
     }
     if (!isGithubAppConfigured(env)) {
-      return callbackResponse(
-        request,
-        { ok: false, error: "GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be configured in Cloudflare secrets." },
-        503,
-        appOrigin
-      );
+      const msg = "GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be configured in Cloudflare secrets.";
+      if (env.DB) {
+        await recordAudit(env.DB, {
+          event_type: "github_callback_failed",
+          status: "error",
+          summary: msg,
+        });
+      }
+      return callbackResponse(request, { ok: false, error: msg }, 503, appOrigin);
     }
     try {
       const bound = await bindInstallationConnection(env, installationId, null);
@@ -735,6 +758,13 @@ export async function handleGithubCallback(request, env, url) {
       );
     } catch (err) {
       const msg = redactSecrets(err.message || "Could not verify GitHub installation.");
+      if (env.DB) {
+        await recordAudit(env.DB, {
+          event_type: "github_callback_failed",
+          status: "error",
+          summary: `Failed to bind installation ${installationId}: ${msg}`,
+        });
+      }
       return callbackResponse(request, { ok: false, error: msg }, err.status || 502, appOrigin);
     }
   }
@@ -742,12 +772,15 @@ export async function handleGithubCallback(request, env, url) {
   if (oauthVerified) {
     return callbackResponse(request, { ok: true, connected: false, oauthVerified: true }, 200, appOrigin);
   }
-  return callbackResponse(
-    request,
-    { ok: false, error: "Callback did not include an installation_id or authorization code." },
-    400,
-    appOrigin
-  );
+  const missingMsg = "Callback did not include an installation_id or authorization code.";
+  if (env.DB) {
+    await recordAudit(env.DB, {
+      event_type: "github_callback_rejected",
+      status: "error",
+      summary: missingMsg,
+    });
+  }
+  return callbackResponse(request, { ok: false, error: missingMsg }, 400, appOrigin);
 }
 
 // Register GitHub inside FroggyAI's generic Plugin Manager.
@@ -762,7 +795,14 @@ export const GITHUB_PLUGIN = registerPlugin({
   invokeTool: invokeGithubTool,
 });
 
-export async function handlePluginsRequest(request, env, url) {
+export async function handlePluginsRequest(request, env, url, auth = null) {
+  const jsonResponse = (data, status = 200) => buildJsonResponse(data, status, request, env);
+  if (auth && auth.mode === "user") {
+    const role = String(auth.user?.role || "").toLowerCase();
+    if (role !== "owner" && role !== "admin") {
+      return jsonResponse({ error: "Forbidden: GitHub Plugin Manager requires workspace owner or admin access." }, 403);
+    }
+  }
   const path = url.pathname;
 
   // --- Generic Plugin Manager routes ---
@@ -802,6 +842,9 @@ export async function handlePluginsRequest(request, env, url) {
   }
 
   if (path === "/api/plugins/github/connect" && request.method === "GET") {
+    if (!env.DB) {
+      return jsonResponse({ error: "D1 database binding (DB) is missing." }, 503);
+    }
     if (!env.GITHUB_APP_SLUG) {
       return jsonResponse({ error: "GITHUB_APP_SLUG is not configured in Worker secrets/variables." }, 503);
     }
@@ -812,18 +855,40 @@ export async function handlePluginsRequest(request, env, url) {
     const now = Date.now();
     const nonce = makeApprovalId();
     const expiresAt = new Date(now + 15 * 60 * 1000).toISOString();
-    if (env.DB) {
-      await ensureGithubSchema(env.DB);
-      await cleanupExpiredOAuthStates(env.DB).catch(() => {});
-      await env.DB.prepare(
-        "INSERT INTO github_oauth_states (nonce, expires_at) VALUES (?, ?)"
-      )
-        .bind(nonce, expiresAt)
-        .run();
-    }
+    await ensureGithubSchema(env.DB);
+    await cleanupExpiredOAuthStates(env.DB).catch(() => {});
+    await env.DB.prepare(
+      "INSERT INTO github_oauth_states (nonce, expires_at) VALUES (?, ?)"
+    )
+      .bind(nonce, expiresAt)
+      .run();
     const state = await signInstallState(stateSecret, { ts: now, nonce });
     const installUrl = `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG)}/installations/new?state=${encodeURIComponent(state)}`;
     return jsonResponse({ installUrl, state, expiresAt });
+  }
+
+  if (path === "/api/plugins/github/installations" && request.method === "GET") {
+    if (!isGithubAppConfigured(env)) {
+      return jsonResponse({ error: "GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be configured in Cloudflare secrets." }, 503);
+    }
+    try {
+      const raw = await githubAppRequest(env, "/app/installations?per_page=100");
+      const items = Array.isArray(raw) ? raw : [];
+      const installations = items
+        .filter((inst) => inst && inst.id !== undefined && inst.id !== null)
+        .map((inst) => ({
+          installationId: String(inst.id),
+          accountLogin: String(inst.account?.login || ""),
+          accountType: String(inst.account?.type || "User"),
+          appSlug: String(inst.app_slug || env.GITHUB_APP_SLUG || ""),
+          repositorySelection: String(inst.repository_selection || "selected"),
+          suspended: Boolean(inst.suspended_at),
+          permissions: inst.permissions || {},
+        }));
+      return jsonResponse({ installations });
+    } catch (err) {
+      return jsonResponse({ error: redactSecrets(err.message || "Could not list GitHub App installations.") }, err.status || 502);
+    }
   }
 
   if (path === "/api/plugins/github/connection" && request.method === "POST") {

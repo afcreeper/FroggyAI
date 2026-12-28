@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const API_BASE = "https://froggyai.pratheepraj263.workers.dev";
+  const API_BASE = "";
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -108,7 +108,7 @@
 
   function isAppUnlocked() {
     const app = $("#app");
-    return Boolean(getKey()) && Boolean(app && !app.classList.contains("hidden"));
+    return Boolean(app && !app.classList.contains("hidden"));
   }
 
   function getPluginClient() {
@@ -127,12 +127,14 @@
       return client._request(path, options);
     }
     const headers = Object.assign(
-      { Accept: "application/json", "X-App-Password": getKey() },
+      { Accept: "application/json" },
+      getKey() ? { "X-App-Password": getKey() } : {},
       options.body !== undefined ? { "Content-Type": "application/json" } : {},
       options.headers || {}
     );
     const res = await fetch(API_BASE + path, {
       method: options.method || "GET",
+      credentials: "include",
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined
     });
@@ -340,6 +342,13 @@
     const reposWrap = $("#github-repos-section");
     const reposList = $("#github-repos-list");
     const disconnectBtn = $("#github-disconnect-btn");
+    const syncBtn = $("#github-sync-btn");
+    const picker = $("#github-installations-picker");
+    if (syncBtn) syncBtn.hidden = !s.appConfigured || Boolean(s.connected);
+    if (picker && s.connected) {
+      picker.classList.add("hidden");
+      picker.replaceChildren();
+    }
     if (disconnectBtn) disconnectBtn.hidden = !s.connected;
     if (reposWrap) reposWrap.classList.toggle("hidden", !s.connected);
 
@@ -960,31 +969,116 @@
     $("#summary-approvals-btn")?.addEventListener("click", () => switchTab("approvals"));
     $("#github-open-perms-btn")?.addEventListener("click", () => switchTab("permissions"));
 
+    async function connectExistingInstallation(installationId, label) {
+      setStatus("plugins-overview-status", "Connecting GitHub installation…");
+      try {
+        await api("/api/plugins/github/connection", {
+          method: "POST",
+          body: { installationId: Number(installationId) }
+        });
+        const picker = $("#github-installations-picker");
+        if (picker) {
+          picker.classList.add("hidden");
+          picker.replaceChildren();
+        }
+        const msg = label
+          ? "GitHub App connected (" + label + ")."
+          : "GitHub App installation connected.";
+        setStatus("plugins-overview-status", msg);
+        showToast(msg, false);
+        await loadOverview();
+      } catch (err) {
+        setStatus("plugins-overview-status", err.message, true);
+        showToast(err.message, true);
+      }
+    }
+
     $("#github-install-btn")?.addEventListener("click", async () => {
       try {
         const data = await api("/api/plugins/github/connect");
         if (data.installUrl) window.open(data.installUrl, "_blank", "noopener,noreferrer");
-        setStatus("plugins-overview-status", "Opened GitHub App installation page.");
+        setStatus("plugins-overview-status", "Opened GitHub App installation page. Return here after installing — status refreshes automatically or click Sync existing.");
       } catch (err) {
         setStatus("plugins-overview-status", err.message, true);
       }
+    });
+
+    $("#github-sync-btn")?.addEventListener("click", async () => {
+      const btn = $("#github-sync-btn");
+      const picker = $("#github-installations-picker");
+      if (btn) btn.disabled = true;
+      setStatus("plugins-overview-status", "Checking GitHub for existing App installations…");
+      try {
+        const data = await api("/api/plugins/github/installations");
+        const all = Array.isArray(data.installations) ? data.installations : [];
+        const active = all.filter((i) => !i.suspended);
+        if (!active.length) {
+          if (picker) {
+            picker.classList.add("hidden");
+            picker.replaceChildren();
+          }
+          const msg = all.length
+            ? "Found only suspended GitHub App installation(s). Unsuspend the App on GitHub first."
+            : "No existing GitHub App installations found. Click Install GitHub App to install it.";
+          setStatus("plugins-overview-status", msg, true);
+          return;
+        }
+        if (active.length === 1) {
+          const single = active[0];
+          await connectExistingInstallation(single.installationId, single.accountLogin || ("installation " + single.installationId));
+          return;
+        }
+        if (picker) {
+          picker.replaceChildren(
+            el("p", { class: "inline-note", text: "Multiple GitHub App installations found. Choose which account to connect:" })
+          );
+          active.forEach((inst) => {
+            const label = inst.accountLogin || ("Installation " + inst.installationId);
+            picker.appendChild(
+              el("div", { class: "github-installation-row" }, [
+                el("div", { class: "github-installation-info" }, [
+                  el("strong", { text: label }),
+                  el("small", { text: (inst.accountType || "Account") + " · ID " + inst.installationId + " · " + (inst.repositorySelection === "all" ? "All repos" : "Selected repos") })
+                ]),
+                el("button", {
+                  type: "button",
+                  class: "btn btn-primary btn-sm",
+                  text: "Connect",
+                  onClick: () => connectExistingInstallation(inst.installationId, label)
+                })
+              ])
+            );
+          });
+          picker.classList.remove("hidden");
+        }
+        setStatus("plugins-overview-status", "Select an installation below to connect.");
+      } catch (err) {
+        setStatus("plugins-overview-status", err.message, true);
+        showToast(err.message, true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    let lastFocusRefreshMs = 0;
+    function refreshOnReturn() {
+      if (!dialog.open || !isAppUnlocked()) return;
+      const now = Date.now();
+      if (now - lastFocusRefreshMs < 3000) return;
+      lastFocusRefreshMs = now;
+      loadOverview();
+    }
+    window.addEventListener("focus", refreshOnReturn);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") refreshOnReturn();
     });
 
     $("#github-connect-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const id = Number($("#github-installation-id")?.value);
       if (!id) return;
-      try {
-        await api("/api/plugins/github/connection", {
-          method: "POST",
-          body: { installationId: id }
-        });
-        $("#github-installation-id").value = "";
-        setStatus("plugins-overview-status", "GitHub App installation connected.");
-        await loadOverview();
-      } catch (err) {
-        setStatus("plugins-overview-status", err.message, true);
-      }
+      $("#github-installation-id").value = "";
+      await connectExistingInstallation(id);
     });
 
     $("#github-repos-all-btn")?.addEventListener("click", () => {

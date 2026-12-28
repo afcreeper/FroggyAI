@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const API_BASE = "https://froggyai.pratheepraj263.workers.dev";
+  const API_BASE = "";
   const CHAT_STORAGE_KEY = "froggy_chats_v1";
   const THEME_STORAGE_KEY = "froggy_theme";
   const FONT_SIZE_KEY = "froggy_font_size";
@@ -102,12 +102,15 @@
   }
 
   function authHeaders() {
-    return { "Content-Type": "application/json", "X-App-Password": state.key };
+    const h = { "Content-Type": "application/json" };
+    if (state.key) h["X-App-Password"] = state.key;
+    return h;
   }
 
   async function api(path, options = {}) {
     const target = path.startsWith("/api/") ? API_BASE + path : path;
     const response = await fetch(target, {
+      credentials: "include",
       ...options,
       headers: { ...authHeaders(), ...(options.headers || {}) },
     });
@@ -1411,6 +1414,10 @@
     try {
       sessionStorage.removeItem("froggy_access");
     } catch (_e) {}
+    fetch(API_BASE + "/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+    }).catch(() => {});
     closeSettings();
     $("#app").classList.add("hidden");
     $("#login").classList.remove("hidden");
@@ -1418,6 +1425,13 @@
     $("#login-status").textContent = "";
     $("#password").focus();
   }
+
+  window.addEventListener("froggy:authenticated", () => {
+    loadMemories().catch(() => {});
+    renderAllMessages();
+    const promptEl = $("#prompt");
+    if (promptEl) promptEl.focus();
+  });
 
   async function unlock() {
     const pwdInput = $("#password");
