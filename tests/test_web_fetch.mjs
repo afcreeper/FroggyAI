@@ -9,7 +9,7 @@ test("rejects unsafe schemes, hosts, credentials and ports", () => {
   for (const url of ["file:///etc/passwd","ftp://example.com","http://u:p@example.com","http://localhost",
     "http://x.local","http://metadata.google.internal","http://169.254.169.254","http://127.0.0.1",
     "http://10.0.0.1","http://172.16.0.1","http://192.168.1.1","http://[::1]","http://[fc00::1]",
-    "http://[fe80::1]","https://example.com:8443"]) assert.throws(() => validatePublicHttpUrl(url), undefined, url);
+    "http://[fe80::1]","http://[::ffff:7f00:1]","https://example.com:8443"]) assert.throws(() => validatePublicHttpUrl(url), undefined, url);
 });
 test("returns untrusted text and omits response headers", async t => {
   const original = globalThis.fetch;
