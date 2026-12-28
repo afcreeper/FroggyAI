@@ -51,6 +51,10 @@ The original Flask prototype remains in `app.py`. To run it locally, install dep
 
 FroggyAI exposes authenticated web search through `GET /api/search?q=...` and a portable JavaScript client in `web-search-client.js`. Choose the built-in keyless provider or configure a custom Search API with your own endpoint and credentials. Search retrieval runs separately from FCT/DeepSeek inference. See [docs/web-search.md](docs/web-search.md) for provider setup and response mapping.
 
+## Model Context Protocol (MCP)
+
+FroggyAI exposes a remote Streamable HTTP MCP server at `/mcp`. The first version provides public service status and stateless chat tools; it does not expose private memories or account data. See [docs/mcp.md](docs/mcp.md) for connection instructions, rate limits, and the OAuth security roadmap.
+
 ## Portable voice API
 
 FroggyAI includes reusable text-to-speech and speech-to-text endpoints in `voice_api.js`, plus a dependency-free JavaScript client in `voice-client.js`. These APIs can be called by web, mobile, desktop, or other clients; they are not tied to the FroggyAI website UI. See [docs/voice-api.md](docs/voice-api.md) for Cloudflare Workers AI setup, authentication, endpoints, and examples. A Workers AI binding named `AI` is required for voice processing.
