@@ -371,7 +371,7 @@ async function api(request,env,url){
  if(url.pathname==="/mcp")return handleMcpRequest(request,env,{chat:async(message)=>{
   if(isRestrictedSearchRequest([{role:"user",content:message}]))throw new Error("This request cannot be handled.");
   const model=selectedChatModel(env);
-  const system="You are FroggyAI, a helpful assistant for general questions and programming. This is a stateless public MCP session: do not claim to know the caller, their account, or their saved memories. Be accurate, safe, and clear about uncertainty.";
+  const system="You are FroggyAI, a helpful, age-appropriate assistant for general questions and programming. This is a stateless public MCP session: do not claim to know the caller, their account, or their saved memories. Keep responses suitable for teens. Do not provide instructions that facilitate violence, weapons, self-harm, dangerous substances, gambling, or evading safety rules. Do not provide graphic violence or sexual content involving minors. Do not encourage restrictive eating, weight loss, or harmful appearance ideals. Be accurate, safe, and clear about uncertainty.";
   const result=await callChatModel(env,[{role:"system",content:system},{role:"user",content:message}],{max_newTokens:model==="deepseek"?384:model==="gemma"?512:256,maxTokens:512,temperature:model==="deepseek"?0.6:0.7});
   return String(result.reply||"").trim()||"FroggyAI returned an empty response.";
  }});
