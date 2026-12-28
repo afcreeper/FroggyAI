@@ -33,6 +33,11 @@ import {
 import { corsHeaders } from "../../auth/service.js";
 
 const APPROVAL_TTL_MS = 30 * 60 * 1000;
+const ALLOWED_REPOS = new Set(["afcreeper/froggyai"]);
+
+function isAllowedRepo(repoFullName) {
+  return ALLOWED_REPOS.has(String(repoFullName || "").trim().toLowerCase());
+}
 
 function buildJsonResponse(data, status = 200, request = null, env = null) {
   return new Response(JSON.stringify(redactSecrets(data)), {
@@ -285,6 +290,20 @@ export async function invokeGithubTool(env, { toolName, agentId = "default", par
   }
 
   const repoFullName = tool.getRepo(cleanParams);
+  if (repoFullName && !isAllowedRepo(repoFullName)) {
+    await recordAudit(env.DB, {
+      event_type: "tool_denied",
+      agent_id: agentId,
+      action_id: tool.requiredAction,
+      tool_name: tool.name,
+      repo_full_name: repoFullName,
+      decision: "deny",
+      status: "denied",
+      summary: `Repository is outside the FroggyAI allowlist: ${repoFullName}`,
+      details: { allowedRepos: Array.from(ALLOWED_REPOS) },
+    });
+    return { ok: false, status: 403, error: "Repository is not in the FroggyAI allowlist.", decision: "deny" };
+  }
   const rules = await loadPermissionRules(env.DB);
   const policy = resolvePermissionDecision({
     actionId: tool.requiredAction,
@@ -565,6 +584,13 @@ async function bindInstallationConnection(env, installationId, selectedReposOver
     }
   }
 
+  const disallowedRepos = requestedRepos.filter((repo) => !isAllowedRepo(repo));
+  if (disallowedRepos.length) {
+    const err = new Error(`GitHub installation includes repositories outside the allowlist: ${disallowedRepos.join(", ")}`);
+    err.status = 403;
+    throw err;
+  }
+
   await env.DB.prepare(
     `INSERT INTO github_connections
       (installation_id, account_login, account_type, app_slug, selected_repos_json, granted_permissions_json, status, connected_at, updated_at, disconnected_at)
@@ -798,21 +824,17 @@ export const GITHUB_PLUGIN = registerPlugin({
 export async function handlePluginsRequest(request, env, url, auth = null) {
   const jsonResponse = (data, status = 200) => buildJsonResponse(data, status, request, env);
   if (auth && auth.mode === "user") {
+    const role = String(auth.user?.role || "").toLowerCase();
+    const configuredOwnerEmail = String(env?.WORKSPACE_OWNER_EMAIL || "").trim().toLowerCase();
     const authenticatedEmail = String(auth.user?.email || "").trim().toLowerCase();
-    const isVerifiedAccount = auth.user?.emailVerified === true;
-    const allowedEmails = new Set(
-      [
-        env?.WORKSPACE_OWNER_EMAIL,
-        ...(String(env?.PLUGIN_MANAGER_ALLOWED_EMAILS || "").split(",")),
-      ]
-        .map((email) => String(email || "").trim().toLowerCase())
-        .filter(Boolean)
+    const isConfiguredWorkspaceOwner = Boolean(
+      configuredOwnerEmail && authenticatedEmail && authenticatedEmail === configuredOwnerEmail
     );
-    // Access is granted only to verified email addresses explicitly configured
-    // by the workspace owner. An admin role alone does not grant access.
-    if (!isVerifiedAccount || !authenticatedEmail || !allowedEmails.has(authenticatedEmail)) {
+    // Only the owner role or the explicitly configured owner email may manage plugins.
+    // Admin role alone and additional user allowlists do not grant access.
+    if (role !== "owner" && !isConfiguredWorkspaceOwner) {
       return jsonResponse({
-        error: "Forbidden: This account is not authorized to access the GitHub Plugin Manager. Ask the workspace owner to add its verified Gmail address to PLUGIN_MANAGER_ALLOWED_EMAILS.",
+        error: "Forbidden: GitHub Plugin Manager requires workspace owner access. Configure WORKSPACE_OWNER_EMAIL with the owner's account email.",
       }, 403);
     }
   }
@@ -936,6 +958,14 @@ export async function handlePluginsRequest(request, env, url, auth = null) {
         accessibleRepos: bound.accessibleRepos,
       });
     } catch (err) {
+      if (err.status === 403) {
+        await recordAudit(env.DB, {
+          event_type: "repository_selection_denied",
+          decision: "deny",
+          status: "denied",
+          summary: redactSecrets(err.message || "Repository selection is outside the allowlist."),
+        });
+      }
       return jsonResponse({ error: redactSecrets(err.message || "Could not verify GitHub installation.") }, err.status || 502);
     }
   }
@@ -951,11 +981,28 @@ export async function handlePluginsRequest(request, env, url, auth = null) {
     try {
       const accessibleList = await fetchAllInstallationRepos(env, connection.installation_id);
       const accessible = new Set(accessibleList.map((r) => String(r).toLowerCase()));
-      const invalid = data.selectedRepos.filter((r) => !accessible.has(String(r || "").toLowerCase()));
+      const clean = Array.from(new Set(data.selectedRepos.map((r) => String(r || "").trim())));
+      const disallowed = clean.filter((repo) => !isAllowedRepo(repo));
+      if (disallowed.length) {
+        await recordAudit(env.DB, {
+          event_type: "repository_selection_denied",
+          decision: "deny",
+          status: "denied",
+          summary: `Rejected repositories outside the FroggyAI allowlist: ${disallowed.join(", ")}`,
+          details: { allowedRepos: Array.from(ALLOWED_REPOS) },
+        });
+        return jsonResponse({ error: "Only afcreeper/FroggyAI may be selected for the GitHub plugin." }, 403);
+      }
+      const invalid = clean.filter((r) => !accessible.has(r.toLowerCase()));
       if (invalid.length) {
+        await recordAudit(env.DB, {
+          event_type: "repository_selection_denied",
+          decision: "deny",
+          status: "denied",
+          summary: `Rejected inaccessible repositories: ${invalid.join(", ")}`,
+        });
         return jsonResponse({ error: `Unauthorized repository selection: ${invalid.join(", ")}` }, 403);
       }
-      const clean = Array.from(new Set(data.selectedRepos.map((r) => String(r).trim())));
       await env.DB.prepare(
         "UPDATE github_connections SET selected_repos_json = ?, updated_at = CURRENT_TIMESTAMP WHERE installation_id = ?"
       )
