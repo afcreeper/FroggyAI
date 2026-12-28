@@ -1492,7 +1492,7 @@
         card.className = "account-profile-card";
         const meta = document.createElement("div");
         meta.className = "account-profile-meta";
-        meta.append(makeText("strong", request.appName), makeText("small", "Requests: " + request.scopes.join(", ")));
+        meta.append(makeText("strong", request.appName), makeText("small", "Requests: " + request.scopes.join(", ")), makeText("small", "Account: " + (pendingData.accountEmail || "signed-in account")));
         const actions = document.createElement("div");
         actions.className = "account-session-actions";
         const addAction = (label, decision, style) => {
@@ -1538,7 +1538,7 @@
         const label = event.event.replaceAll("_", " ");
         historyBox.append(makeText("p", event.appName + " · " + label + " · " + new Date(event.createdAt).toLocaleString(), "panel-desc"));
       });
-      if (message) message.textContent = "You control which registered applications can access your account.";
+      if (message) message.textContent = "You control which registered applications can access " + (pendingData.accountEmail || "your signed-in account") + ".";
     } catch (error) {
       if (status) { status.textContent = "Sign-in required"; status.classList.add("is-warn"); }
       if (message) message.textContent = error.message || "Unable to load Connected Apps.";
