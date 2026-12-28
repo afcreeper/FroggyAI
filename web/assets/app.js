@@ -1353,12 +1353,12 @@
   }
 
   function switchTab(name) {
-    $$(".modal-tab").forEach((tab) => {
+    $$("#settings-dialog .modal-tab").forEach((tab) => {
       const active = tab.dataset.tab === name;
       tab.classList.toggle("active", active);
       tab.setAttribute("aria-selected", String(active));
     });
-    $$(".modal-panel").forEach((panel) => {
+    $$("#settings-dialog .modal-panel").forEach((panel) => {
       panel.classList.toggle("hidden", panel.id !== `panel-${name}`);
     });
     if (name === "memories" && state.key) {
@@ -1548,7 +1548,7 @@
   $("#settings-dialog").addEventListener("click", (e) => {
     if (e.target === $("#settings-dialog")) closeSettings();
   });
-  $$(".modal-tab").forEach((tab) => {
+  $$("#settings-dialog .modal-tab").forEach((tab) => {
     tab.addEventListener("click", () => switchTab(tab.dataset.tab));
   });
 
