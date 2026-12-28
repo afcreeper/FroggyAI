@@ -68,9 +68,9 @@ function requestOnce(url, pinned, signal) {
   return new Promise((resolve,reject) => {
     const transport = url.protocol === "https:" ? https : http;
     const req = transport.request({
-      protocol: url.protocol, hostname: url.hostname.replace(/^\\[|\\]$/g,""), port: url.port || undefined,
+      protocol: url.protocol, hostname: url.hostname.replaceAll("[","").replaceAll("]",""), port: url.port || undefined,
       path: url.pathname + url.search, method: "GET",
-      servername: net.isIP(url.hostname.replace(/^\\[|\\]$/g,"")) ? undefined : url.hostname.replace(/^\\[|\\]$/g,""),
+      servername: net.isIP(url.hostname.replaceAll("[","").replaceAll("]","")) ? undefined : url.hostname.replaceAll("[","").replaceAll("]",""),
       headers: { accept: "text/html,text/plain,application/xhtml+xml,application/json;q=0.9,*/*;q=0.5", "user-agent": "FroggyAI-WebFetch/1.0" },
       lookup: (_hostname, options, callback) => {
         if (options && options.all) callback(null, [pinned]);
