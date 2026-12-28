@@ -39,6 +39,7 @@ function createMockD1() {
       },
       async run() {
         if (/^CREATE (TABLE|INDEX)/i.test(q)) return { meta: { changes: 0 } };
+        if (/^ALTER TABLE github_oauth_states/i.test(q)) return { meta: { changes: 0 } };
         if (/^INSERT INTO plugins/i.test(q)) {
           const [id, name, description, enabled] = params;
           if (!plugins.has(id)) {
@@ -213,14 +214,14 @@ function createMockD1() {
           return { meta: { changes: 1 } };
         }
         if (/^INSERT INTO github_oauth_states/i.test(q)) {
-          const [nonce, expires_at] = params;
-          oauthStates.set(nonce, { nonce, expires_at, used_at: null, created_at: new Date().toISOString() });
+          const [nonce, user_id, expires_at] = params;
+          oauthStates.set(nonce, { nonce, user_id, expires_at, used_at: null, created_at: new Date().toISOString() });
           return { meta: { changes: 1 } };
         }
         if (/^UPDATE github_oauth_states SET used_at/i.test(q)) {
-          const [nonce] = params;
+          const [nonce, user_id] = params;
           const row = oauthStates.get(nonce);
-          if (row && !row.used_at) {
+          if (row && row.user_id === user_id && !row.used_at) {
             row.used_at = new Date().toISOString();
             return { meta: { changes: 1 } };
           }
@@ -251,11 +252,24 @@ function createMockD1() {
           return approvals.get(params[0]) || null;
         }
         if (/FROM github_oauth_states WHERE nonce =/i.test(q)) {
-          return oauthStates.get(params[0]) || null;
+          const row = oauthStates.get(params[0]);
+          return row && row.user_id === params[1] ? row : null;
+        }
+        if (/FROM user_sessions s/i.test(q)) {
+          return {
+            session_id: "ses_test_owner", expires_at: new Date(Date.now() + 86400000).toISOString(),
+            revoked_at: null, auth_method: "password", id: "user_test_owner",
+            email: "owner@example.com", display_name: "Test Owner", avatar_url: "",
+            password_hash: null, role: "owner", email_verified: 1, status: "active",
+            created_at: new Date().toISOString(), last_login_at: new Date().toISOString(),
+          };
         }
         return null;
       },
       async all() {
+        if (/PRAGMA table_info\(github_oauth_states\)/i.test(q)) {
+          return { results: [{ name: "nonce" }, { name: "user_id" }, { name: "expires_at" }, { name: "used_at" }] };
+        }
         if (/FROM plugins/i.test(q)) {
           return { results: Array.from(plugins.values()) };
         }
@@ -315,6 +329,7 @@ test.before(async () => {
 function makeEnv(db, githubFetch) {
   return {
     APP_PASSWORD: "test-password",
+    WORKSPACE_OWNER_EMAIL: "owner@example.com",
     DB: db,
     GITHUB_APP_ID: "12345",
     GITHUB_APP_SLUG: "froggyai-test-app",
@@ -323,9 +338,10 @@ function makeEnv(db, githubFetch) {
   };
 }
 
-async function apiReq(env, path, method = "GET", body = undefined, password = "test-password") {
+async function apiReq(env, path, method = "GET", body = undefined, password = "test-password", cookieToken = null) {
   const headers = { Accept: "application/json" };
   if (password !== null) headers["X-App-Password"] = password;
+  if (cookieToken) headers.Cookie = "froggy_session=" + encodeURIComponent(cookieToken);
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const req = new Request("https://froggy.example" + path, {
     method,
@@ -704,7 +720,7 @@ test("callback succeeds with signed single-use state and installation_id (no X-A
   const gh = makeMockGithubFetch();
   const env = makeEnv(db, gh.fn);
 
-  const connect = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const connect = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   assert.equal(connect.status, 200, JSON.stringify(connect.data));
   const state = connect.data.state;
   assert.ok(state);
@@ -715,7 +731,8 @@ test("callback succeeds with signed single-use state and installation_id (no X-A
     `/api/plugins/github/callback?installation_id=42&setup_action=install&state=${encodeURIComponent(state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(cb.status, 200, JSON.stringify(cb.data));
   assert.equal(cb.data.connected, true);
@@ -728,7 +745,8 @@ test("callback succeeds with signed single-use state and installation_id (no X-A
     `/api/plugins/github/callback?installation_id=42&setup_action=install&state=${encodeURIComponent(state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(replay.status, 400, JSON.stringify(replay.data));
   assert.match(replay.data.error, /already been used|replay/i);
@@ -744,7 +762,7 @@ test("callback exchanges OAuth code server-side without leaking client secret or
     GITHUB_CLIENT_SECRET: "super_secret_client_secret_value",
   };
 
-  const connect = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const connect = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   const state = connect.data.state;
 
   const cb = await apiReq(
@@ -752,7 +770,8 @@ test("callback exchanges OAuth code server-side without leaking client secret or
     `/api/plugins/github/callback?code=valid_code&installation_id=42&state=${encodeURIComponent(state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(cb.status, 200, JSON.stringify(cb.data));
   assert.equal(cb.data.connected, true);
@@ -783,7 +802,7 @@ test("callback rejects missing, invalid/tampered, and expired states, and handle
   assert.equal(invalid.status, 400);
 
   // Expired state in D1
-  const connectExp = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const connectExp = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   for (const row of db._state.oauthStates.values()) {
     row.expires_at = new Date(Date.now() - 60_000).toISOString();
   }
@@ -809,7 +828,7 @@ test("callback rejects missing, invalid/tampered, and expired states, and handle
   assert.match(denied.data.error, /denied/i);
 
   // Failed OAuth code exchange
-  const connectFail = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const connectFail = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   const badCode = await apiReq(
     env,
     `/api/plugins/github/callback?code=bad_code&installation_id=42&state=${encodeURIComponent(connectFail.data.state)}`,
@@ -1246,13 +1265,14 @@ test("review fix #4: callback and reconnect preserve existing restricted selecte
   assert.deepEqual(reconn.data.status.connection.selectedRepos, ["afcreeper/FroggyAI"]);
 
   // Reconnect via callback -> must STILL preserve restricted selection
-  const connect = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const connect = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   const cb = await apiReq(
     env,
     `/api/plugins/github/callback?installation_id=42&setup_action=update&state=${encodeURIComponent(connect.data.state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(cb.status, 200);
   const stored = JSON.parse(db._state.connections[0].selected_repos_json);
@@ -1414,13 +1434,14 @@ test("review fix #8: POST /api/plugins/github/connection validates state strictl
   assert.equal(nonStringState.status, 400);
 
   // Callback with code + installation_id but no OAuth secrets includes oauthWarning
-  const connect = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const connect = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   const cb = await apiReq(
     env,
     `/api/plugins/github/callback?code=some_code&installation_id=42&state=${encodeURIComponent(connect.data.state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(cb.status, 200);
   assert.ok(cb.data.oauthWarning, "Expected oauthWarning when OAuth client secrets are absent");
@@ -1530,7 +1551,7 @@ test("review fix #19: GET /api/plugins/github/permissions accepts agentId query 
 
 test("connection recovery: GET /api/plugins/github/connect requires D1 binding (fails fast with 503)", async () => {
   const env = makeEnv(null, makeMockGithubFetch().fn);
-  const res = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const res = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   assert.equal(res.status, 503);
   assert.match(res.data.error, /D1/i);
 });
@@ -1601,7 +1622,7 @@ test("connection recovery: callback errors for missing/invalid installation_id a
   const env = makeEnv(db, gh.fn);
 
   // Invalid non-numeric installation_id
-  const c1 = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const c1 = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   const badId = await apiReq(
     env,
     `/api/plugins/github/callback?installation_id=abc&state=${encodeURIComponent(c1.data.state)}`,
@@ -1613,7 +1634,7 @@ test("connection recovery: callback errors for missing/invalid installation_id a
   assert.equal(db._state.connections.length, 0);
 
   // Missing installation_id and code
-  const c2 = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const c2 = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   const missingBoth = await apiReq(
     env,
     `/api/plugins/github/callback?state=${encodeURIComponent(c2.data.state)}`,
@@ -1629,7 +1650,7 @@ test("connection recovery: callback errors for missing/invalid installation_id a
   assert.ok(rejected.length >= 2, JSON.stringify(rejected));
 
   // Valid callback creates connection row and status reports connected: true
-  const c3 = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const c3 = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
   const ok = await apiReq(
     env,
     `/api/plugins/github/callback?installation_id=42&setup_action=install&state=${encodeURIComponent(c3.data.state)}`,
