@@ -1,6 +1,8 @@
 // FroggyAI MCP server — Streamable HTTP transport for public, account, and authorized GitHub tools.
 
-const SERVER_INFO = { name: "froggyai-mcp", version: "1.0.0" };
+import { GITHUB_TOOLS } from "./plugins/github/tools.js";
+
+const SERVER_INFO = { name: "froggyai-mcp", version: "1.1.0" };
 const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"];
 const CHAT_LIMIT = 5;
 const CHAT_WINDOW_MS = 10 * 60 * 1000;
@@ -37,6 +39,12 @@ function textResult(text, structuredContent, isError = false) {
 
 function toolDefinitions() {
   return [
+    ...GITHUB_TOOLS.map((tool) => ({
+      name: tool.name,
+      title: tool.name.replace(/_/g, " "),
+      description: tool.description + " Requires an authorized Connected Apps token with the appropriate GitHub scope. Repository allowlists and action approval policies are enforced.",
+      inputSchema: { type: "object", properties: { arguments: { type: "object", additionalProperties: true } }, additionalProperties: false },
+    })),
     {
       name: "github_invoke",
       title: "Invoke an authorized GitHub tool",
@@ -250,6 +258,17 @@ export async function handleMcpRequest(request, env, handlers = {}) {
           { error: "chat_failed" },
           true
         )));
+      }
+    }
+
+    if (name.startsWith("github_")) {
+      if (typeof handlers.github !== "function") return response(jsonRpc(id, textResult("GitHub tools are unavailable.", { error: "github_unavailable" }, true)));
+      try {
+        const result = await handlers.github(request, { tool_name: name, arguments: args.arguments || args });
+        if (!result || result.ok === false) return response(jsonRpc(id, textResult(result?.error || "GitHub tool request failed.", result || { error: "github_request_failed" }, true)));
+        return response(jsonRpc(id, textResult(result.message || "GitHub tool request completed.", result)));
+      } catch (_error) {
+        return response(jsonRpc(id, textResult("GitHub tool request failed.", { error: "github_request_failed" }, true)));
       }
     }
 
