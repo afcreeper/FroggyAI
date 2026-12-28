@@ -23,7 +23,7 @@ The client ID is public metadata, not a secret. Do not put client secrets, acces
 
 ## Supported permissions
 
-- `chats:read`: list the signed-in owner's saved conversation IDs, titles, and timestamps.
+- `chats:read`: list the signed-in owner's saved conversations and read an individual conversation's message history.
 - `chats:write`: create a conversation and rename an existing conversation owned by the signed-in account.
 
 The current API does **not** grant permission to read message contents, send messages, delete conversations, access memories, change account settings, or manage sessions. The Read & Write consent button grants only the scopes actually requested by the registered client. Access tokens expire after one hour and can be revoked from Settings → Connected Apps.
@@ -40,7 +40,8 @@ The current API does **not** grant permission to read message contents, send mes
 ## API
 
 - `GET /api/connections/v1/me`
-- `GET /api/connections/v1/conversations` — requires `chats:read`
+- `GET /api/connections/v1/conversations` — list conversations; requires `chats:read`
+- `GET /api/connections/v1/conversations/:id` — read up to the latest 200 messages from a conversation owned by the approving user; requires `chats:read`
 - `POST /api/connections/v1/conversations` with `{"title":"..." }` — requires `chats:write`
 - `PATCH /api/connections/v1/conversations/:id` with `{"title":"..." }` — requires `chats:write`
 - `GET /api/connections/apps`, `DELETE /api/connections/apps/:grantId`, and `GET /api/connections/history` — owner session only
