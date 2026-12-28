@@ -45,6 +45,8 @@ Set these secrets on your Worker (never commit them to git):
 - `GITHUB_WEBHOOK_SECRET` *(optional)*: Dedicated HMAC secret for signing callback `state` tokens (falls back to `APP_PASSWORD` if unset)
 - `GITHUB_CLIENT_ID` *(optional)*: Only needed if **Request user authorization (OAuth) during installation** is enabled
 - `GITHUB_CLIENT_SECRET` *(optional)*: Only needed if **Request user authorization (OAuth) during installation** is enabled
+- `WORKSPACE_OWNER_EMAIL`: Verified email address of the personal-workspace owner. This account is always allowed to manage plugins.
+- `PLUGIN_MANAGER_ALLOWED_EMAILS` *(optional)*: Comma-separated list of additional verified email addresses explicitly allowed to manage the Plugin Manager. Admin role by itself does not grant access.
 - `FROGGY_APP_URL` *(optional)*: Frontend origin for callback redirects (defaults to `https://froggyai.pages.dev`)
 
 Example with `wrangler`:
