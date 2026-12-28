@@ -7,6 +7,8 @@ on:
       - "plugins/github/**"
       - "tests/test_connected_apps_security.mjs"
       - "tests/test_github_plugin.mjs"
+      - "plugins/web_fetch/index.js"
+      - "tests/test_web_fetch.mjs"
       - ".github/workflows/oauth-security-tests.yml"
   pull_request:
     paths:
@@ -29,3 +31,5 @@ jobs:
         run: node --test tests/test_connected_apps_security.mjs
       - name: Run GitHub plugin regression suite
         run: node --test tests/test_github_plugin.mjs
+      - name: Run Web Fetch regression suite
+        run: node --test tests/test_web_fetch.mjs
