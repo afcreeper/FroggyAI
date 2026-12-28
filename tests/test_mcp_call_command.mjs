@@ -260,6 +260,43 @@ test("enforces write approval policy and Connected Apps scopes on write tools", 
   assert.match(deniedRepo.reply, /restricted to afcreeper\/FroggyAI/);
 });
 
+
+test("executes a model-generated mcp_call instead of displaying the command, then resumes the model", async () => {
+  const d1 = createSqliteD1();
+  const modelInputs = [];
+  const env = {
+    DB: d1,
+    APP_PASSWORD: "test-password",
+    CHAT_BACKEND: "gemma",
+    AI: {
+      async run(_model, input) {
+        modelInputs.push(input);
+        if (modelInputs.length === 1) {
+          return { choices: [{ message: { content: "mcp_call: froggyai_status()" } }] };
+        }
+        return { choices: [{ message: { content: "FroggyAI is online and its status tool ran successfully." } }] };
+      },
+    },
+  };
+  const req = new Request("https://froggyai.example/api/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-app-password": "test-password" },
+    body: JSON.stringify({
+      autoSaveMemories: false,
+      messages: [{ role: "user", content: "Check FroggyAI status using MCP and explain the result." }],
+    }),
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(modelInputs.length, 2, "the model should be called again with the tool result");
+  assert.match(data.reply, /status tool ran successfully/i);
+  assert.doesNotMatch(data.reply, /^mcp_call:/i);
+  assert.ok(data.githubActivities.some((item) => item.action === "Discovering MCP tools" && item.status === "done"));
+  assert.match(modelInputs[1].messages.at(-1).content, /FroggyAI/);
+  assert.match(modelInputs[1].messages.at(-1).content, /online/);
+});
+
 test("mcp.js forwards top-level arguments directly and redacts secrets on error", async () => {
   const req = new Request("https://froggyai.example/mcp", {
     method: "POST",
