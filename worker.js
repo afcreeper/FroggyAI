@@ -455,9 +455,15 @@ function parseGithubToolRequest(reply){
 function parseMcpCallCommand(reply){
  const source=String(reply||"").trim();
  if(!/^\s*mcp_call\s*:/i.test(source))return null;
- const match=source.match(/^mcp_call\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/i);
+ // Models sometimes emit several commands at once. Execute the first complete
+ // line, return its result to the model, and let it decide the next call.
+ const commandLine=source.split(/\r?\n/).map((line)=>line.trim()).find((line)=>/^mcp_call\s*:/i.test(line));
+ if(!commandLine)return {invalid:true,error:"Malformed mcp_call syntax. Use: mcp_call: tool_name(arg1=\"value\", arg2=123)"};
+ const match=commandLine.match(/^mcp_call\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/i);
  if(!match)return {invalid:true,error:"Malformed mcp_call syntax. Use: mcp_call: tool_name(arg1=\"value\", arg2=123)"};
- const toolName=match[1],input=match[2],params={};
+ // Accept the common GitHub MCP alias used by some model responses.
+ const toolAliases={github_get_file_contents:"github_read_file"};
+ const toolName=toolAliases[match[1]]||match[1],input=match[2],params={};
  let pos=0;
  const skipSpace=()=>{while(pos<input.length&&/\s/.test(input[pos]))pos++;};
  try{
