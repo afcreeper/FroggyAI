@@ -1614,7 +1614,12 @@
     { name: "/think", description: "Think harder about your next message", insertText: "/think " },
     { name: "/new", description: "Start a new conversation", run: () => startNewChat() },
     { name: "/export", description: "Export this conversation", run: () => exportCurrentChat() },
-    { name: "/help", description: "Show available slash commands", run: () => showToast("/think — think harder · /new — new chat · /export — export chat · /help — show commands") }
+    { name: "/github", description: "Open the GitHub Plugin Manager", run: () => {
+      const openButton = $("#open-plugins");
+      if (openButton) openButton.click();
+      else showToast("GitHub Plugin Manager is unavailable.");
+    } },
+    { name: "/help", description: "Show available slash commands", run: () => showToast("/think — think harder · /new — new chat · /export — export chat · /github — GitHub Plugin Manager · /help — show commands") }
   ];
   let slashMatches = [];
   let slashIndex = 0;
