@@ -175,6 +175,7 @@ export async function handleConnectedAppsRequest(request, env, url) {
     if (!auth) return json({ error: "Invalid or revoked Connected Apps token." }, 401, request, env, { "www-authenticate": "Bearer" });
     const scopes = new Set(auth.scopes);
     if (path === "/api/connections/v1/me" && method === "GET") {
+      if (!scopes.has("chats:read")) return json({ error: "Permission required: chats:read." }, 403, request, env);
       return json({ id: auth.row.owner_id, email: auth.row.email, displayName: auth.row.display_name }, 200, request, env);
     }
     if (path === "/api/connections/v1/conversations" && method === "GET") {
