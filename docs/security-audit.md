@@ -33,7 +33,7 @@
 
 **Finding:** `github_oauth_states` stored a nonce and expiry but no owner ID. The HMAC payload also omitted the initiating user. The callback validated signature and single-use status, but not the browser session that initiated the flow.
 
-**Change:** The state row and signed payload now include the initiating user ID. The connect route stores the authenticated owner's ID. The callback requires a personal signed-in session and checks that the session user matches both the signed payload and database row before consuming the nonce. Existing rows receive an empty owner ID through a safe additive schema update and are rejected rather than trusted.
+**Change:** The state row and signed payload now include the initiating user ID. The connect route stores the authenticated owner's ID. The callback requires a personal signed-in session and checks that the session user matches both the signed payload and database row before consuming the nonce. Existing rows receive an empty owner ID through a safe additive schema update and are rejected rather than trusted. The Connected Apps consent UI also displays the email address of the signed-in account being authorized.
 
 ### 6. Schema review
 
@@ -44,7 +44,7 @@
 
 ## Regression checks
 
-A source-level regression suite was added at `tests/test_connected_apps_security.mjs`. It checks SQL owner filters, session binding, HMAC/constant-time state verification, PKCE, token exchange ownership, and GitHub callback session binding.
+A source-level regression suite was added at `tests/test_connected_apps_security.mjs`. It checks SQL owner filters, session binding, HMAC/constant-time state verification, PKCE, token exchange ownership, and GitHub callback session binding. The existing `tests/test_github_plugin.mjs` mock was updated for owner-bound state rows, and a cross-account callback rejection test was added.
 
 Run locally with:
 
@@ -66,6 +66,6 @@ node --test tests/test_connected_apps_security.mjs
 ## Limitations / not performed
 
 - No production deployment or D1 mutation was performed from this audit.
-- The two-account integration tests require a staging D1 database and real authenticated browser sessions; they were documented but not executed here.
+- The two-account Connected Apps integration scenario requires a staging D1 database and real authenticated browser sessions; it is documented but not executed here. The GitHub callback test suite now simulates a second account and asserts that its callback is rejected.
 - Existing one-hour access tokens have no refresh-token rotation mechanism; reauthorization is required after expiry.
 - This audit did not add MCP account tools, change the public stateless MCP endpoint, alter web_fetch, or refactor the general authentication service.
