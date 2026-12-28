@@ -1,0 +1,226 @@
+// FroggyAI MCP server — stateless Streamable HTTP transport.
+// Public tools are deliberately limited to service status and stateless chat.
+// No account memories, user records, or administrative actions are exposed.
+
+const SERVER_INFO = { name: "froggyai-mcp", version: "1.0.0" };
+const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"];
+const CHAT_LIMIT = 5;
+const CHAT_WINDOW_MS = 10 * 60 * 1000;
+const MAX_BODY_BYTES = 32 * 1024;
+
+function jsonRpc(id, result) {
+  return { jsonrpc: "2.0", id, result };
+}
+
+function jsonRpcError(id, code, message, data) {
+  const error = { code, message };
+  if (data !== undefined) error.data = data;
+  return { jsonrpc: "2.0", id, error };
+}
+
+function response(payload, status = 200) {
+  return new Response(payload === null ? null : JSON.stringify(payload), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+function textResult(text, structuredContent, isError = false) {
+  return {
+    content: [{ type: "text", text: String(text) }],
+    ...(structuredContent ? { structuredContent } : {}),
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+function toolDefinitions() {
+  return [
+    {
+      name: "froggyai_status",
+      title: "FroggyAI service status",
+      description: "Check FroggyAI service availability and configured chat backend. Does not reveal account data.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    },
+    {
+      name: "froggyai_chat",
+      title: "Chat with FroggyAI",
+      description: "Send a message to FroggyAI and receive a reply. This is stateless public chat: it does not read or save account memories or chat history. Requests are rate-limited.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          message: {
+            type: "string",
+            minLength: 1,
+            maxLength: 2000,
+            description: "The message to send to FroggyAI.",
+          },
+        },
+        required: ["message"],
+        additionalProperties: false,
+      },
+    },
+  ];
+}
+
+async function allowChatRequest(db, request) {
+  if (!db) return { ok: false, status: 503, message: "FroggyAI chat is temporarily unavailable." };
+  const ip = request.headers.get("cf-connecting-ip") ||
+    (request.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
+    "unknown";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip));
+  const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const now = Date.now();
+  const resetAt = now + CHAT_WINDOW_MS;
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS mcp_rate_limits (
+      ip_hash TEXT PRIMARY KEY,
+      request_count INTEGER NOT NULL DEFAULT 0,
+      reset_at_ms INTEGER NOT NULL
+    )
+  `).run();
+  const row = await db.prepare(`
+    INSERT INTO mcp_rate_limits (ip_hash, request_count, reset_at_ms)
+    VALUES (?, 1, ?)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      request_count = CASE WHEN mcp_rate_limits.reset_at_ms <= ? THEN 1 ELSE mcp_rate_limits.request_count + 1 END,
+      reset_at_ms = CASE WHEN mcp_rate_limits.reset_at_ms <= ? THEN ? ELSE mcp_rate_limits.reset_at_ms END
+    RETURNING request_count, reset_at_ms
+  `).bind(key, resetAt, now, now, resetAt).first();
+  if (Number(row?.request_count || 0) > CHAT_LIMIT) {
+    return {
+      ok: false,
+      status: 429,
+      message: "Chat rate limit reached. Please wait before trying again.",
+      retryAfter: Math.max(1, Math.ceil((Number(row.reset_at_ms) - now) / 1000)),
+    };
+  }
+  return { ok: true };
+}
+
+export async function handleMcpRequest(request, env, handlers = {}) {
+  if (request.method !== "POST") {
+    return new Response("Method not allowed", {
+      status: 405,
+      headers: { allow: "POST", "cache-control": "no-store" },
+    });
+  }
+
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    return response(jsonRpcError(null, -32700, "Content-Type must be application/json."), 415);
+  }
+
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (declaredLength > MAX_BODY_BYTES) {
+    return response(jsonRpcError(null, -32600, "Request body is too large."), 413);
+  }
+
+  let body;
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+      return response(jsonRpcError(null, -32600, "Request body is too large."), 413);
+    }
+    body = JSON.parse(raw);
+  } catch (_error) {
+    return response(jsonRpcError(null, -32700, "Parse error."), 400);
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body) || body.jsonrpc !== "2.0" ||
+      typeof body.method !== "string" || (body.id !== undefined &&
+      !(typeof body.id === "string" || (typeof body.id === "number" && Number.isFinite(body.id))))) {
+    return response(jsonRpcError(body?.id ?? null, -32600, "Invalid Request."), 400);
+  }
+
+  const hasId = Object.prototype.hasOwnProperty.call(body, "id");
+  const id = hasId ? body.id : null;
+  const params = body.params && typeof body.params === "object" && !Array.isArray(body.params)
+    ? body.params : {};
+
+  // MCP notifications do not receive JSON-RPC responses.
+  if (!hasId) {
+    if (body.method === "notifications/initialized" || body.method.startsWith("notifications/")) {
+      return new Response(null, { status: 202, headers: { "cache-control": "no-store" } });
+    }
+    return response(jsonRpcError(null, -32600, "A request ID is required."), 400);
+  }
+
+  if (body.method === "initialize") {
+    const requested = String(params.protocolVersion || "");
+    const protocolVersion = PROTOCOL_VERSIONS.includes(requested) ? requested : "2025-03-26";
+    return response(jsonRpc(id, {
+      protocolVersion,
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: SERVER_INFO,
+      instructions: "FroggyAI exposes public service status and stateless chat only. Never expect private account memory or chat history from these tools.",
+    }));
+  }
+
+  if (body.method === "ping") return response(jsonRpc(id, {}));
+
+  if (body.method === "tools/list") {
+    return response(jsonRpc(id, { tools: toolDefinitions() }));
+  }
+
+  if (body.method === "tools/call") {
+    const name = String(params.name || "");
+    const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+      ? params.arguments : {};
+
+    if (name === "froggyai_status") {
+      const status = {
+        online: true,
+        service: "FroggyAI",
+        chatBackendConfigured: Boolean(env.FCT_API_URL || env.DEEPSEEK_INFERENCE_URL || env.AI),
+        memoryDatabaseConfigured: Boolean(env.DB),
+        chatMode: "stateless-public",
+      };
+      return response(jsonRpc(id, textResult(
+        "FroggyAI is online. Chat backend configured: " + (status.chatBackendConfigured ? "yes" : "no") + ".",
+        status
+      )));
+    }
+
+    if (name === "froggyai_chat") {
+      const message = typeof args.message === "string" ? args.message.trim() : "";
+      if (!message || message.length > 2000 || Object.keys(args).some((key) => key !== "message")) {
+        return response(jsonRpc(id, jsonRpcError(id, -32602, "Provide one message between 1 and 2,000 characters.")));
+      }
+      if (typeof handlers.chat !== "function") {
+        return response(jsonRpc(id, textResult("FroggyAI chat is not available right now.", { error: "chat_unavailable" }, true)));
+      }
+
+      try {
+        const limit = await allowChatRequest(env.DB, request);
+        if (!limit.ok) {
+          const result = textResult(limit.message, {
+            error: limit.status === 429 ? "rate_limited" : "unavailable",
+            ...(limit.retryAfter ? { retryAfterSeconds: limit.retryAfter } : {}),
+          }, true);
+          const headers = limit.retryAfter ? { "retry-after": String(limit.retryAfter) } : {};
+          return new Response(JSON.stringify(jsonRpc(id, result)), {
+            status: 200,
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+          });
+        }
+
+        const reply = await handlers.chat(message);
+        return response(jsonRpc(id, textResult(reply, { reply })));
+      } catch (_error) {
+        return response(jsonRpc(id, textResult(
+          "FroggyAI could not complete that message. Please try again later.",
+          { error: "chat_failed" },
+          true
+        )));
+      }
+    }
+
+    return response(jsonRpc(id, jsonRpcError(id, -32602, "Unknown tool: " + name)));
+  }
+
+  return response(jsonRpcError(id, -32601, "Method not found: " + body.method));
+}
