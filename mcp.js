@@ -188,7 +188,7 @@ export async function handleMcpRequest(request, env, handlers = {}) {
     if (name === "froggyai_chat") {
       const message = typeof args.message === "string" ? args.message.trim() : "";
       if (!message || message.length > 2000 || Object.keys(args).some((key) => key !== "message")) {
-        return response(jsonRpc(id, jsonRpcError(id, -32602, "Provide one message between 1 and 2,000 characters.")));
+        return response(jsonRpcError(id, -32602, "Provide one message between 1 and 2,000 characters."));
       }
       if (typeof handlers.chat !== "function") {
         return response(jsonRpc(id, textResult("FroggyAI chat is not available right now.", { error: "chat_unavailable" }, true)));
@@ -219,7 +219,7 @@ export async function handleMcpRequest(request, env, handlers = {}) {
       }
     }
 
-    return response(jsonRpc(id, jsonRpcError(id, -32602, "Unknown tool: " + name)));
+    return response(jsonRpcError(id, -32602, "Unknown tool: " + name));
   }
 
   return response(jsonRpcError(id, -32601, "Method not found: " + body.method));
