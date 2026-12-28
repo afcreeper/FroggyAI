@@ -579,23 +579,21 @@
                 <h3>Connected applications</h3>
                 <p class="panel-desc">Review applications that have been authorized to access your FroggyAI account. You stay in control of every permission.</p>
               </div>
-              <span class="plugin-pill is-warn" id="connected-apps-status">Authorization not enabled</span>
+              <span class="plugin-pill is-warn" id="connected-apps-status">Checking…</span>
             </div>
 
-            <div class="account-profile-card">
-              <div class="account-avatar" aria-hidden="true">
-                <svg class="icon" aria-hidden="true"><use href="#icon-shield-check"/></svg>
-              </div>
-              <div class="account-profile-meta">
-                <strong>No connected applications</strong>
-                <small>No third-party app access is currently listed for this account.</small>
-              </div>
-            </div>
-
+            <p class="inline-note" id="connected-apps-message" role="status">Loading Connected Apps…</p>
+            <h4>Pending permission requests</h4>
+            <div class="account-sessions-list" id="connected-apps-pending"></div>
             <div class="setting-divider"></div>
-
+            <h4>Authorized applications</h4>
+            <div class="account-sessions-list" id="connected-apps-list"></div>
+            <div class="setting-divider"></div>
+            <h4>Permission history</h4>
+            <div class="account-sessions-list" id="connected-apps-history"></div>
+            <div class="setting-divider"></div>
             <h4>Permission controls</h4>
-            <p class="panel-desc">When app authorization is available, each request will identify the app and explain what it wants to do before you approve it.</p>
+            <p class="panel-desc">Read allows viewing conversations. Read &amp; Write allows viewing, creating, and renaming conversations. Sending messages and deleting conversations are not included.</p>
             <div class="status-grid">
               <div class="status-item">
                 <dt>Read</dt>
@@ -611,7 +609,7 @@
               </div>
             </div>
 
-            <p class="inline-note" role="status">Connected-app authorization and revocation are not active yet. No application is granted access by this screen.</p>
+            <p class="inline-note" role="status">Only apps registered by FroggyAI can request access. You can revoke an authorization at any time.</p>
           </section>
 
           <!-- Memories panel -->
