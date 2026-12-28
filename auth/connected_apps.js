@@ -8,7 +8,7 @@ const CODE_TTL_MS = 2 * 60 * 1000;
 const ACCESS_TTL_MS = 60 * 60 * 1000;
 const SCOPES = new Set(["chats:read", "chats:write"]);
 
-function stateSecret(env) { return String(env.CONNECTED_APPS_STATE_SECRET || env.GITHUB_WEBHOOK_SECRET || ""); }
+function stateSecret(env) { return String(env.CONNECTED_APPS_STATE_SECRET || env.AUTH_STATE_SECRET || env.GITHUB_WEBHOOK_SECRET || ""); }
 function constantTimeEqual(a, b) {
   const left = String(a || ""), right = String(b || "");
   if (left.length !== right.length) return false;
