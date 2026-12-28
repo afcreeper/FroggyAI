@@ -1612,7 +1612,7 @@
     $("#prompt").focus();
   }
   function updateSlashMenu() {
-    const match = $("#prompt").value.match(/^\\/([a-z]*)$/i);
+    const match = $("#prompt").value.match(/^\/([a-z]*)$/i);
     slashMatches = match ? slashCommands.filter((command) => command.name.slice(1).startsWith(match[1].toLowerCase())) : [];
     if (!slashMatches.length) {
       closeSlashMenu();
