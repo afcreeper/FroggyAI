@@ -614,6 +614,38 @@ body.light-mode .code-block { border-color: #203128; }
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
+/* Tool / command activity */
+.command-activity {
+  width: fit-content; max-width: min(100%, 560px);
+  margin: 0 0 12px 41px; border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md); background: var(--bg-surface);
+  color: var(--text-secondary); overflow: hidden; font-size: 12.5px;
+}
+.command-activity > summary {
+  display: flex; align-items: center; gap: 8px; min-height: 38px;
+  padding: 0 11px; cursor: pointer; list-style: none; user-select: none;
+}
+.command-activity > summary::-webkit-details-marker { display: none; }
+.command-activity > summary:hover { background: var(--bg-hover); }
+.command-activity > summary > span { flex: 1; font-weight: 600; }
+.command-activity-caret { transition: transform 160ms ease; color: var(--text-muted); }
+.command-activity[open] .command-activity-caret { transform: rotate(180deg); }
+.command-activity-list {
+  display: grid; gap: 0; margin: 0; padding: 2px 11px 8px;
+  list-style: none; border-top: 1px solid var(--border-subtle);
+}
+.command-activity-item { display: flex; align-items: flex-start; gap: 9px; padding: 8px 0 2px; }
+.command-activity-mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; flex: 0 0 17px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700;
+}
+.command-activity-item.is-error .command-activity-mark { background: var(--danger-bg); color: var(--danger); }
+.command-activity-item.is-waiting .command-activity-mark { color: var(--text-secondary); }
+.command-activity-body { display: grid; gap: 2px; min-width: 0; }
+.command-activity-body strong { color: var(--text-primary); font-weight: 600; }
+.command-activity-body > span { color: var(--text-muted); overflow-wrap: anywhere; }
+
 /* Message actions */
 .message-actions {
   display: flex; align-items: center; gap: 4px;
