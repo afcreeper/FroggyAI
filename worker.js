@@ -70,7 +70,7 @@ function normalizeChatMessages(rawMessages){
   slashGithub=true;
  }
  // Explicit MCP-style commands enter the authorized GitHub tool flow.
- if(/^mcp_call\\s*:/i.test(rawLastText))slashGithub=true;
+ if(/^mcp_call\s*:/i.test(rawLastText))slashGithub=true;
  const windowSlice=rawMessages.slice(-16);
  const normalized=[];
  for(let i=0;i<windowSlice.length;i++){
@@ -391,7 +391,7 @@ async function runWebFetchChat(env,messages,options={}){
 }
 
 function parseGithubToolRequest(reply){
- const match=String(reply||"").trim().match(/^FROGGYAI_GITHUB_TOOL:\\s*(\\{[\\s\\S]*\\})$/i);
+ const match=String(reply||"").trim().match(/^FROGGYAI_GITHUB_TOOL:\s*(\{[\s\S]*\})$/i);
  if(!match)return null;
  try{return JSON.parse(match[1]);}catch(_e){return {invalid:true};}
 }
@@ -399,11 +399,11 @@ function parseGithubToolRequest(reply){
 // Parse readable MCP console commands without eval or Function.
 export function parseMcpCallRequest(reply){
  const source=String(reply||"").trim();
- const match=source.match(/^mcp_call\\s*:\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([\\s\\S]*)\\)$/i);
+ const match=source.match(/^mcp_call\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/i);
  if(!match)return null;
  const toolName=match[1],input=match[2],params={};
  let pos=0;
- const skipSpace=()=>{while(pos<input.length&&/\\s/.test(input[pos]))pos++;};
+ const skipSpace=()=>{while(pos<input.length&&/\s/.test(input[pos]))pos++;};
  try{
   while(pos<input.length){
    skipSpace();if(pos>=input.length)break;
@@ -420,17 +420,17 @@ export function parseMcpCallRequest(reply){
     while(pos<input.length){
      const ch=input[pos++];
      if(ch===quote){closed=true;break;}
-     if(ch==="\\\\"){
+     if(ch==="\\"){
       if(pos>=input.length)return {invalid:true};
       const escaped=input[pos++];
-      const escapes={n:"\\n",r:"\\r",t:"\\t"};
+      const escapes={n:"\n",r:"\r",t:"\t"};
       out+=Object.prototype.hasOwnProperty.call(escapes,escaped)?escapes[escaped]:escaped;
      }else out+=ch;
     }
     if(!closed)return {invalid:true};
     value=out;
    }else{
-    const scalar=input.slice(pos).match(/^(true|false|null|-?(?:0|[1-9]\\d*)(?:\\.\\d+)?)/);
+    const scalar=input.slice(pos).match(/^(true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?)/);
     if(!scalar)return {invalid:true};
     const token=scalar[0];pos+=token.length;
     value=token==="true"?true:token==="false"?false:token==="null"?null:Number(token);
@@ -484,7 +484,7 @@ async function runGithubChat(env,messages,options,auth){
  const working=[{role:"system",content:guide},...messages];
  const latestUserText=[...messages].reverse().find((message)=>message?.role==="user")?.content||"";
  let pendingCall=parseMcpCallRequest(latestUserText);
- if(/^mcp_call\\s*:/i.test(String(latestUserText).trim())&&!pendingCall)return {reply:"I couldn't parse that MCP command. Use mcp_call: github_list_files(owner=\\"afcreeper\\", repo=\\"FroggyAI\\").",activities};
+ if(/^mcp_call\s*:/i.test(String(latestUserText).trim())&&!pendingCall)return {reply:"I couldn't parse that MCP command. Use mcp_call: github_list_files(owner=\\"afcreeper\\", repo=\\"FroggyAI\\").",activities};
  for(let attempt=0;attempt<4;attempt++){
   const result=pendingCall?null:await callChatModel(env,working,{...options,thinkingMode:false,maxTokens:1200,max_newTokens:1200});
   const call=pendingCall||parseGithubToolRequest(result.reply)||parseMcpCallRequest(result.reply);
