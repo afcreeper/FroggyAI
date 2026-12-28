@@ -6,7 +6,7 @@ import { authenticateRequest, ensureAuthSchema, sha256Hex, corsHeaders, verifyCs
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 2 * 60 * 1000;
 const ACCESS_TTL_MS = 60 * 60 * 1000;
-const SCOPES = new Set(["chats:read", "chats:write"]);
+const SCOPES = new Set(["chats:read", "chats:write", "github:read", "github:write"]);
 
 function stateSecret(env) { return String(env.CONNECTED_APPS_STATE_SECRET || env.AUTH_STATE_SECRET || env.GITHUB_WEBHOOK_SECRET || ""); }
 function constantTimeEqual(a, b) {
@@ -289,7 +289,7 @@ export async function handleConnectedAppsRequest(request, env, url) {
     const signedPayload = await verifyRequestState(env, req.state, auth.user.id, req.id);
     if (!signedPayload || req.user_id !== auth.user.id || !req.client_state) return json({ error: "This authorization request is not bound to your signed-in account or has invalid state." }, 403, request, env);
     const requested = JSON.parse(req.scopes_json);
-    const allowed = choice === "approve_read" ? ["chats:read"] : choice === "approve_read_write" ? ["chats:read","chats:write"] : [];
+    const allowed = choice === "approve_read" ? ["chats:read","github:read"] : choice === "approve_read_write" ? ["chats:read","chats:write","github:read","github:write"] : [];
     const granted = requested.filter((s) => allowed.includes(s));
     const status = choice === "deny" ? "denied" : "approved";
     const update = await env.DB.prepare("UPDATE connected_app_requests SET status=?,decided_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND status='pending'")
