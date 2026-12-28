@@ -1380,3 +1380,7 @@ body.light-mode .perm-seg-btn.is-ask.active { background: rgba(143, 96, 0, 0.14)
 .slash-app-details{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
 .slash-option-app .slash-name{min-width:0;color:var(--text-primary);font-size:13px}
 .slash-option-app .slash-description{font-size:11.5px}
+
+
+/* GitHub activity timeline */
+.github-activity{margin-top:14px;padding:12px;border:1px solid var(--border-subtle,var(--border));border-radius:12px;background:var(--bg-surface,var(--surface));}.github-activity-heading{font-size:12px;font-weight:700;margin-bottom:9px;color:var(--text-primary)}.github-activity-list{display:grid;gap:8px}.github-activity-item{display:flex;align-items:flex-start;gap:9px;font-size:12px;color:var(--text-secondary)}.github-activity-mark{display:grid;place-items:center;width:18px;height:18px;flex:0 0 18px;border-radius:50%;background:var(--bg-hover);color:var(--text-secondary);font-size:11px;font-weight:700}.github-activity-item.done .github-activity-mark{color:var(--color-success,#36b37e)}.github-activity-item.running .github-activity-mark{color:var(--accent,#68d391)}.github-activity-item.error .github-activity-mark{color:var(--color-danger,#e06c75)}.github-activity-copy{display:flex;flex-direction:column;gap:2px;min-width:0}.github-activity-copy strong{font-size:12px;font-weight:650;color:var(--text-primary)}.github-activity-copy small{font-size:11px;overflow-wrap:anywhere;color:var(--text-muted,var(--text-secondary))}
