@@ -38,6 +38,7 @@ Do not put the password in GitHub or share it publicly.
 - Memories are included in future AI prompts
 - Add, view, and delete memories
 - Password-protected chat and memory APIs
+- Guest accounts with isolated chat memory and a 30-day session
 - File upload UI (file analysis is temporarily disabled until FCT supports a sufficiently long context window)
 
 Only notes explicitly saved in the Memory Store are persisted. Chat transcripts are not automatically saved.
