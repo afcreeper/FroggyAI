@@ -253,7 +253,7 @@ export async function handleConnectedAppsRequest(request, env, url) {
       .bind(await sha256Hex(authCode), req.id, req.client_id, auth.user.id, req.redirect_uri, req.code_challenge, codeExpiry).run();
     await env.DB.prepare("UPDATE connected_app_requests SET scopes_json=? WHERE id=?").bind(JSON.stringify(granted),req.id).run();
     await audit(env.DB, auth.user.id, req.client_id, req.app_name, "access_approved", granted);
-    const target = new URL(req.redirect_uri); target.searchParams.set("code",authCode); target.searchParams.set("state",req.state);
+    const target = new URL(req.redirect_uri); target.searchParams.set("code",authCode); target.searchParams.set("state",req.client_state);
     return json({ ok:true, decision:"approved", redirect_url:target.toString(), scopes:granted }, 200, request, env);
   }
   if (path === "/api/connections/apps" && method === "GET") {
