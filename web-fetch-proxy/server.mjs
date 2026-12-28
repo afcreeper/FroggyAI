@@ -15,14 +15,22 @@ function ipv4Blocked(ip) {
   return a === 0 || a === 10 || a === 127 || a >= 224 ||
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && (b === 0 || b === 168)) ||
-    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||\n    (a === 192 && b === 88 && c === 99) ||
+    (a === 192 && (b === 0 || b === 168 || (b === 88 && c === 99))) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
     (a === 203 && b === 0 && c === 113);
 }
 
 function ipv6Blocked(ip) {
-  const lower = ip.toLowerCase().split("%")[0];
+  let lower = ip.toLowerCase().split("%")[0];
   if (!net.isIP(lower)) return true;
+  if (lower.includes(".")) {
+    const at = lower.lastIndexOf(":");
+    const tail = lower.slice(at + 1).split(".").map(Number);
+    if (tail.length !== 4 || tail.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const high = ((tail[0] << 8) | tail[1]).toString(16);
+    const low = ((tail[2] << 8) | tail[3]).toString(16);
+    lower = lower.slice(0, at + 1) + high + ":" + low;
+  }
   const parts = lower.split("::");
   const left = parts[0] ? parts[0].split(":") : [];
   const right = parts.length > 1 && parts[1] ? parts[1].split(":") : [];
