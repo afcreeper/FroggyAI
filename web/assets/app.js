@@ -1095,6 +1095,7 @@
     if (state.isGenerating) return;
     const trimmed = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim();
     const file = options.ignoreFile ? null : state.attachedFile;
+    const isThinkRequest = /^\/think(?:\s|$)/i.test(trimmed);
     if (!trimmed && !file) return;
 
     const promptEl = $("#prompt");
@@ -1162,6 +1163,25 @@
       pending.content.replaceChildren();
       renderMarkdown(pending.content, replyText);
       renderSources(pending.content, data.sources);
+      if (isThinkRequest) {
+        const elapsedSeconds = Math.max(1, Math.round((Date.now() - startMs) / 1000));
+        let durationText;
+        if (elapsedSeconds < 60) {
+          durationText = `${elapsedSeconds} ${elapsedSeconds === 1 ? "second" : "seconds"}`;
+        } else if (elapsedSeconds < 3600) {
+          const minutes = Math.floor(elapsedSeconds / 60);
+          const seconds = elapsedSeconds % 60;
+          durationText = `${minutes} ${minutes === 1 ? "minute" : "minutes"}${seconds ? ` ${seconds} ${seconds === 1 ? "second" : "seconds"}` : ""}`;
+        } else {
+          const hours = Math.floor(elapsedSeconds / 3600);
+          const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+          durationText = `${hours} ${hours === 1 ? "hour" : "hours"}${minutes ? ` ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : ""}`;
+        }
+        const duration = document.createElement("div");
+        duration.className = "thinking-duration";
+        duration.textContent = `Thought for ${durationText}`;
+        pending.content.append(duration);
+      }
 
       const entry = { role: "assistant", content: replyText };
       if (Array.isArray(data.sources) && data.sources.length) entry.sources = data.sources;
