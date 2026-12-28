@@ -1162,6 +1162,33 @@
       const replyText = String(data.reply || "");
       pending.content.replaceChildren();
       renderMarkdown(pending.content, replyText);
+      if (Array.isArray(data.githubActivities) && data.githubActivities.length) {
+        const activity = document.createElement("section");
+        activity.className = "github-activity";
+        const heading = document.createElement("div");
+        heading.className = "github-activity-heading";
+        heading.textContent = "GitHub activity";
+        const list = document.createElement("div");
+        list.className = "github-activity-list";
+        data.githubActivities.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "github-activity-item " + (item.status || "done");
+          const mark = document.createElement("span");
+          mark.className = "github-activity-mark";
+          mark.textContent = item.status === "error" ? "!" : item.status === "running" ? "◌" : item.status === "waiting" ? "…" : "✓";
+          const copy = document.createElement("span");
+          copy.className = "github-activity-copy";
+          const action = document.createElement("strong");
+          action.textContent = item.action || "GitHub action";
+          const detail = document.createElement("small");
+          detail.textContent = item.detail || "";
+          copy.append(action, detail);
+          row.append(mark, copy);
+          list.appendChild(row);
+        });
+        activity.append(heading, list);
+        pending.content.appendChild(activity);
+      }
       renderSources(pending.content, data.sources);
       if (isThinkRequest) {
         const elapsedSeconds = Math.max(1, Math.round((Date.now() - startMs) / 1000));
