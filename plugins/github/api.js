@@ -799,8 +799,16 @@ export async function handlePluginsRequest(request, env, url, auth = null) {
   const jsonResponse = (data, status = 200) => buildJsonResponse(data, status, request, env);
   if (auth && auth.mode === "user") {
     const role = String(auth.user?.role || "").toLowerCase();
-    if (role !== "owner" && role !== "admin") {
-      return jsonResponse({ error: "Forbidden: GitHub Plugin Manager requires workspace owner or admin access." }, 403);
+    // FroggyAI can run as a single-owner personal workspace without a separate
+    // workspace-membership UI. Explicitly configured owner email grants manager
+    // access to that one account; ordinary registered users remain restricted.
+    const configuredOwnerEmail = String(env?.WORKSPACE_OWNER_EMAIL || "").trim().toLowerCase();
+    const authenticatedEmail = String(auth.user?.email || "").trim().toLowerCase();
+    const isConfiguredWorkspaceOwner = Boolean(
+      configuredOwnerEmail && authenticatedEmail && authenticatedEmail === configuredOwnerEmail
+    );
+    if (role !== "owner" && role !== "admin" && !isConfiguredWorkspaceOwner) {
+      return jsonResponse({ error: "Forbidden: GitHub Plugin Manager requires workspace owner or admin access. Configure WORKSPACE_OWNER_EMAIL for the personal workspace owner." }, 403);
     }
   }
   const path = url.pathname;
