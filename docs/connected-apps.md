@@ -2,7 +2,7 @@
 
 Connected Apps uses a server-side allowlist and an OAuth-style authorization-code flow with PKCE (S256). An Account ID is an identifier only; it never grants access. Starting an authorization request requires an authenticated personal FroggyAI session; the request is bound to that account when created, and only that account can view or decide it. Every authorization decision is made explicitly while signed in to FroggyAI.
 
-Set `CONNECTED_APPS_STATE_SECRET` to a high-entropy random secret (or use the existing `GITHUB_WEBHOOK_SECRET`) before enabling this flow. Signed authorization state is HMAC-SHA256 protected, bound to the request ID and owner ID, and expires with the 10-minute request window. Do not use the shared legacy `APP_PASSWORD` as the state-signing secret.
+Apply `migrations/0003_oauth_owner_binding.sql` to the D1 database before deploying the updated Worker. The runtime schema initializer also performs guarded additive column checks for compatibility. Set `CONNECTED_APPS_STATE_SECRET` to a high-entropy random secret (or use the existing `GITHUB_WEBHOOK_SECRET`) before enabling this flow. Signed authorization state is HMAC-SHA256 protected, bound to the request ID and owner ID, and expires with the 10-minute request window. Do not use the shared legacy `APP_PASSWORD` as the state-signing secret.
 
 ## Configure trusted clients
 
