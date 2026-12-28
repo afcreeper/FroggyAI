@@ -129,23 +129,34 @@ function send(res,status,payload) {
   res.end(body);
 }
 
+let requestSequence = 0;
 const server=http.createServer(async(req,res)=>{
   if(req.method==="GET" && req.url==="/healthz"){send(res,200,{ok:true});return;}
   if(req.method!=="POST" || req.url!=="/v1/fetch"){send(res,404,{error:"Not found"});return;}
-  if(!TOKEN){send(res,503,{error:"Proxy authentication is not configured."});return;}
-  const supplied=String(req.headers.authorization||"").replace(/^Bearer\s+/i,"");
+  if(!TOKEN){console.warn("[web-fetch] rejected: proxy token is not configured");send(res,503,{error:"Proxy authentication is not configured."});return;}
+  const supplied=String(req.headers.authorization||"").replace(/^Bearer\\s+/i,"");
   const a=Buffer.from(supplied), b=Buffer.from(TOKEN);
-  if(a.length!==b.length || !timingSafeEqual(a,b)){send(res,401,{error:"Unauthorized"});return;}
+  if(a.length!==b.length || !timingSafeEqual(a,b)){console.warn("[web-fetch] rejected: unauthorized request");send(res,401,{error:"Unauthorized"});return;}
+  const requestId = ++requestSequence;
+  const startedAt = Date.now();
+  let host = "invalid-url";
   try {
     let raw=""; for await(const chunk of req){raw+=chunk;if(raw.length>8192)throw new Error("Request too large.");}
     const data=JSON.parse(raw);
+    try { host = new URL(data.url).hostname.toLowerCase(); } catch {}
+    console.info(`[web-fetch] #${requestId} start host=${host}`);
     const maxChars=Number(data.max_chars ?? 20000);
     if(!Number.isInteger(maxChars)||maxChars<1||maxChars>50000)throw new Error("max_chars must be between 1 and 50000.");
     const result=await fetchBounded(data.url,maxChars);
+    const durationMs = Date.now() - startedAt;
+    console.info(`[web-fetch] #${requestId} complete host=${host} upstream_status=${result.status} duration_ms=${durationMs}`);
     send(res,200,{ok:true,result});
   } catch(err) {
     const timeout=err?.name==="AbortError";
-    send(res,timeout?504:400,{ok:false,error:timeout?"Fetch timed out after 10 seconds.":(err.message||"Fetch failed.")});
+    const status=timeout?504:400;
+    const durationMs = Date.now() - startedAt;
+    console.warn(`[web-fetch] #${requestId} failed host=${host} status=${status} duration_ms=${durationMs} error=${timeout?"timeout":(err.message||"fetch failed").replace(/[\\r\\n]/g," ").slice(0,160)}`);
+    send(res,status,{ok:false,error:timeout?"Fetch timed out after 10 seconds.":(err.message||"Fetch failed.")});
   }
 });
-server.listen(PORT,"0.0.0.0");
+server.listen(PORT,"0.0.0.0",()=>console.info(`[web-fetch] proxy listening on port ${PORT}`));
