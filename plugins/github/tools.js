@@ -5,6 +5,78 @@
 
 import { githubApiRequest } from "./client.js";
 
+const str = (description) => ({ type: "string", description });
+const repo = str("Repository in owner/name format.");
+const optionalRef = str("Optional branch, tag, or commit ref.");
+const number = (description) => ({ type: "integer", minimum: 1, description });
+const enumString = (values, description) => ({ type: "string", enum: values, description });
+const obj = (properties, required = []) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+
+export const GITHUB_TOOL_SCHEMAS = {
+  github_list_repositories: obj({}),
+  github_get_repository: obj({ repo }, ["repo"]),
+  github_list_files: obj({ repo, path: str("Directory path; omit or use an empty string for the repository root."), ref: optionalRef }, ["repo"]),
+  github_read_file: obj({ repo, path: str("Path to the text file."), ref: optionalRef }, ["repo", "path"]),
+  github_search_code: obj({ repo, query: str("Text or code symbol to search for.") }, ["repo", "query"]),
+  github_list_branches: obj({ repo }, ["repo"]),
+  github_get_commit: obj({ repo, ref: str("Commit SHA or Git ref to inspect.") }, ["repo", "ref"]),
+  github_compare_branches: obj({ repo, base: str("Base branch or ref."), head: str("Head branch or ref.") }, ["repo", "base", "head"]),
+  github_list_pull_requests: obj({ repo, state: enumString(["open", "closed", "all"], "Pull request state; defaults to open.") }, ["repo"]),
+  github_get_pull_request: obj({ repo, number: number("Pull request number.") }, ["repo", "number"]),
+  github_create_file: obj({
+    repo, path: str("New file path."), content: str("Complete UTF-8 file content."),
+    message: str("Commit message."), branch: str("Optional target branch; defaults to the repository's default branch.")
+  }, ["repo", "path", "content", "message"]),
+  github_update_file: obj({
+    repo, path: str("Existing file path."), content: str("Complete replacement UTF-8 file content."),
+    sha: str("Current file blob SHA, required to prevent overwriting a changed file."),
+    message: str("Commit message."), branch: str("Optional target branch.")
+  }, ["repo", "path", "content", "sha", "message"]),
+  github_create_branch: obj({
+    repo, branch: str("New branch name."), sha: str("Base commit SHA (7-40 hexadecimal characters).")
+  }, ["repo", "branch", "sha"]),
+  github_create_commit: obj({
+    repo, branch: str("Branch whose ref will be updated."), message: str("Commit message."),
+    base_tree: str("Base Git tree SHA."), parents: { type: "array", minItems: 1, items: str("Parent commit SHA.") },
+    tree: {
+      type: "array", minItems: 1, description: "Git tree entries to create or update.",
+      items: {
+        type: "object",
+        properties: {
+          path: str("Repository-relative file path."),
+          mode: enumString(["100644", "100755", "040000", "160000", "120000"], "Git file mode; defaults to 100644."),
+          type: enumString(["blob", "tree", "commit"], "Git object type; defaults to blob."),
+          sha: { anyOf: [str("Existing Git object SHA."), { type: "null" }] },
+          content: str("Inline file content; use instead of sha to create a blob.")
+        },
+        required: ["path"],
+        additionalProperties: false
+      }
+    }
+  }, ["repo", "branch", "message", "base_tree", "parents", "tree"]),
+  github_create_pull_request: obj({
+    repo, title: str("Pull request title."), head: str("Source branch; may include owner:branch for a fork."),
+    base: str("Target branch."), body: str("Optional pull request description.")
+  }, ["repo", "title", "head", "base"]),
+  github_merge_pull_request: obj({
+    repo, number: number("Pull request number."),
+    merge_method: enumString(["merge", "squash", "rebase"], "Merge method; defaults to squash."),
+    commit_title: str("Optional merge commit title.")
+  }, ["repo", "number"]),
+  github_list_issues: obj({
+    repo, state: enumString(["open", "closed", "all"], "Issue state; defaults to open.")
+  }, ["repo"]),
+  github_create_issue: obj({
+    repo, title: str("Issue title."), body: str("Optional issue description."),
+    labels: { type: "array", maxItems: 10, items: str("Issue label name.") }
+  }, ["repo", "title"])
+};
+
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 function assertRepo(repo) {
