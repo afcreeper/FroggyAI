@@ -1657,13 +1657,29 @@
       button.className = "slash-option" + (index === 0 ? " active" : "");
       button.setAttribute("role", "option");
       button.setAttribute("aria-selected", index === 0 ? "true" : "false");
-      const name = document.createElement("span");
-      name.className = "slash-name";
-      name.textContent = command.name;
-      const description = document.createElement("span");
-      description.className = "slash-description";
-      description.textContent = command.description;
-      button.append(name, description);
+      if (command.name === "/github") {
+        const icon = createIcon("icon-github", "slash-app-icon");
+        icon.setAttribute("aria-hidden", "true");
+        const details = document.createElement("span");
+        details.className = "slash-app-details";
+        const name = document.createElement("span");
+        name.className = "slash-name";
+        name.textContent = "GitHub";
+        const description = document.createElement("span");
+        description.className = "slash-description";
+        description.textContent = "Use the connected GitHub app in this chat";
+        details.append(name, description);
+        button.append(icon, details);
+        button.classList.add("slash-option-app");
+      } else {
+        const name = document.createElement("span");
+        name.className = "slash-name";
+        name.textContent = command.name;
+        const description = document.createElement("span");
+        description.className = "slash-description";
+        description.textContent = command.description;
+        button.append(name, description);
+      }
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", () => chooseSlashCommand(command));
       slashMenu.append(button);
