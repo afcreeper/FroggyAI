@@ -1257,6 +1257,20 @@ body.light-mode .perm-seg-btn.is-ask.active { background: rgba(143, 96, 0, 0.14)
 
 .inline-note.is-error { color: var(--danger); }
 
+.github-installations-picker {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-default); background: var(--bg-surface);
+}
+.github-installation-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle); background: var(--bg-canvas);
+}
+.github-installation-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.github-installation-info strong { font-size: 13px; color: var(--text-primary); }
+.github-installation-info small { font-size: 11.5px; color: var(--text-muted); }
+
 @media (max-width: 760px) {
   .modal-wide .modal-body { grid-template-columns: 1fr; }
   .modal-wide .modal-tabs {
@@ -1278,5 +1292,72 @@ body.light-mode .perm-seg-btn.is-ask.active { background: rgba(143, 96, 0, 0.14)
   .approval-actions { width: 100%; }
   .approval-actions .btn { flex: 1; }
 }
+
+/* Authentication & Account UI */
+.btn-google {
+  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 11px 16px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-default); background: var(--bg-surface);
+  color: var(--text-primary); font-size: 14px; font-weight: 600;
+  cursor: pointer; transition: background 140ms ease, border-color 140ms ease;
+}
+.btn-google:hover { background: var(--bg-elevated, var(--bg-surface)); border-color: var(--accent); }
+.btn-google:disabled { opacity: 0.55; cursor: not-allowed; }
+.google-icon { width: 18px; height: 18px; flex-shrink: 0; }
+.auth-divider {
+  display: flex; align-items: center; gap: 12px; margin: 14px 0;
+  color: var(--text-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em;
+}
+.auth-divider::before, .auth-divider::after {
+  content: ""; flex: 1; height: 1px; background: var(--border-subtle);
+}
+.auth-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; text-align: left; }
+.field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.auth-link {
+  background: none; border: 0; padding: 0; font: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--accent); cursor: pointer; text-decoration: none;
+}
+.auth-link:hover { text-decoration: underline; }
+.auth-link.is-muted { color: var(--text-muted); font-weight: 500; font-size: 12px; }
+.auth-switch-row {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  margin-top: 14px; font-size: 13px; color: var(--text-muted);
+}
+.auth-secondary-links {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin-top: 8px; font-size: 12px; color: var(--text-muted);
+}
+.auth-alert {
+  margin: 0 0 14px; padding: 10px 12px; border-radius: var(--radius-sm);
+  font-size: 12.5px; line-height: 1.45; text-align: left;
+  border: 1px solid var(--border-default); background: var(--accent-soft); color: var(--text-primary);
+}
+.auth-alert.is-error {
+  border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.12); color: var(--danger);
+}
+.auth-alert.is-success {
+  border-color: rgba(92, 214, 146, 0.4); background: rgba(92, 214, 146, 0.12); color: var(--accent);
+}
+.account-profile-card {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border-radius: var(--radius-md); border: 1px solid var(--border-default);
+  background: var(--bg-surface); margin-bottom: 12px;
+}
+.account-avatar {
+  width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 16px;
+}
+.account-profile-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.account-profile-meta strong { font-size: 14px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; }
+.account-profile-meta small { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+.account-pwd-form { display: flex; flex-direction: column; gap: 8px; }
+.account-sessions-list { display: flex; flex-direction: column; gap: 8px; }
+.account-session-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle); background: var(--bg-surface);
+}
+.account-session-row small { display: block; color: var(--text-muted); font-size: 11.5px; }
 
 

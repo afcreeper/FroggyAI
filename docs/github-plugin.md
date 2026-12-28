@@ -95,6 +95,7 @@ All endpoints require `X-App-Password`, **except** `GET /api/plugins/github/call
 | `PATCH` | `/api/plugins/:id` | Enable or disable a plugin |
 | `GET` | `/api/plugins/github/status` | App config, connection, and selected repos (no secrets) |
 | `GET` | `/api/plugins/github/connect` | Signed GitHub App installation URL (issues single-use `state`) |
+| `GET` | `/api/plugins/github/installations` | List verified GitHub App installations (for recovery/sync) |
 | `GET` | `/api/plugins/github/callback` | Browser callback for installation completion & optional OAuth code exchange |
 | `POST` | `/api/plugins/github/connection` | Bind installation ID and sync repos/permissions |
 | `PUT` | `/api/plugins/github/repositories` | Update allowed repository subset |

@@ -57,6 +57,10 @@
       return this._request("/api/plugins/github/connect", options);
     }
 
+    listInstallations(options) {
+      return this._request("/api/plugins/github/installations", options);
+    }
+
     connectInstallation(payload, options) {
       return this._request("/api/plugins/github/connection", Object.assign({}, options, {
         method: "POST",

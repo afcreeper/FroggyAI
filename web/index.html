@@ -185,6 +185,14 @@
         <ellipse cx="12" cy="5" rx="8" ry="3"/>
         <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>
       </symbol>
+      <symbol id="icon-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+        <circle cx="12" cy="7" r="4"/>
+      </symbol>
+      <symbol id="icon-mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="4" width="20" height="16" rx="2"/>
+        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+      </symbol>
     </defs>
   </svg>
 
@@ -209,11 +217,63 @@
           <svg class="login-logo" aria-hidden="true"><use href="#icon-frog"/></svg>
         </div>
         <h1 id="login-title">Welcome back to FroggyAI</h1>
-        <p class="login-subtitle" id="login-help">Enter your private access password to open your conversations and memory store.</p>
-        <form id="login-form" class="login-form">
-          <label class="field-label" for="password">Access password</label>
+        <p class="login-subtitle" id="login-help">Sign in to continue to your conversations, memories, and plugins.</p>
+
+        <div class="auth-alert hidden" id="auth-alert" role="alert" aria-live="polite"></div>
+
+        <!-- Google OAuth button -->
+        <button type="button" class="btn-google" id="google-auth-btn">
+          <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+            <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </button>
+
+        <div class="auth-divider" id="auth-divider"><span>or</span></div>
+
+        <!-- Primary email/password login & registration form -->
+        <form id="auth-form" class="login-form">
+          <div class="auth-field hidden" id="auth-name-field">
+            <label class="field-label" for="auth-display-name">Display name</label>
+            <input class="input" id="auth-display-name" type="text" autocomplete="name" maxlength="80" placeholder="Your name">
+          </div>
+
+          <div class="auth-field" id="auth-email-field">
+            <label class="field-label" for="auth-email">Email address</label>
+            <input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          </div>
+
+          <div class="auth-field" id="auth-password-field">
+            <div class="field-label-row">
+              <label class="field-label" for="auth-password">Password</label>
+              <button type="button" class="auth-link" id="auth-forgot-link">Forgot password?</button>
+            </div>
+            <div class="password-wrap">
+              <input class="input" id="auth-password" type="password" autocomplete="current-password" minlength="8" placeholder="Enter your password" required>
+              <button type="button" class="icon-btn password-toggle" id="auth-toggle-password" aria-label="Show password" title="Show password">
+                <svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="auth-field hidden" id="auth-token-field">
+            <label class="field-label" for="auth-token" id="auth-token-label">Verification token</label>
+            <input class="input" id="auth-token" type="text" autocomplete="off" placeholder="Paste token from your email">
+          </div>
+
+          <button class="btn btn-primary btn-block" id="auth-submit-btn" type="submit">
+            <span>Sign in</span>
+          </button>
+        </form>
+
+        <!-- Legacy APP_PASSWORD unlock form (safe migration path) -->
+        <form id="login-form" class="login-form hidden">
+          <label class="field-label" for="password">Workspace access password</label>
           <div class="password-wrap">
-            <input class="input" id="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+            <input class="input" id="password" type="password" autocomplete="current-password" placeholder="Enter legacy access password" required>
             <button type="button" class="icon-btn password-toggle" id="toggle-password" aria-label="Show password" title="Show password">
               <svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg>
             </button>
@@ -223,9 +283,21 @@
             <span>Unlock FroggyAI</span>
           </button>
         </form>
+
+        <div class="auth-switch-row" id="auth-switch-row">
+          <span id="auth-switch-text">Don't have an account?</span>
+          <button type="button" class="auth-link" id="auth-switch-btn">Sign up</button>
+        </div>
+
+        <div class="auth-secondary-links">
+          <button type="button" class="auth-link is-muted" id="auth-verify-mode-btn">Verify email</button>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="auth-link is-muted" id="auth-legacy-mode-btn">Use workspace password</button>
+        </div>
+
         <p class="login-status" id="login-status" role="status" aria-live="polite"></p>
       </section>
-      <p class="login-footnote">Single-owner private workspace · Chats are saved in your browser · Memories sync securely via Cloudflare D1.</p>
+      <p class="login-footnote">Per-user isolated workspace · HttpOnly secure sessions · Memories &amp; chats protected by Cloudflare D1.</p>
     </div>
   </div>
 
@@ -423,9 +495,65 @@
             <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-cpu"/></svg>
             <span>Model &amp; Status</span>
           </button>
+          <button type="button" class="modal-tab" role="tab" id="tab-account" aria-selected="false" aria-controls="panel-account" data-tab="account">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-user"/></svg>
+            <span>Account</span>
+          </button>
         </div>
 
         <div class="modal-panels">
+          <!-- Account panel -->
+          <section class="modal-panel hidden" id="panel-account" role="tabpanel" aria-labelledby="tab-account">
+            <div class="panel-heading">
+              <div>
+                <h3>Account &amp; security</h3>
+                <p class="panel-desc">Manage your FroggyAI profile, email verification, password, and active sessions.</p>
+              </div>
+              <span class="plugin-pill is-warn" id="account-verified-badge">Checking…</span>
+            </div>
+
+            <div class="account-profile-card" id="account-profile-card">
+              <div class="account-avatar" id="account-avatar">F</div>
+              <div class="account-profile-meta">
+                <strong id="account-display-name-label">Workspace Owner</strong>
+                <small id="account-email-label">Legacy password session</small>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm hidden" id="account-resend-verify-btn">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-mail"/></svg>
+                <span>Resend verification</span>
+              </button>
+            </div>
+
+            <p class="inline-note" id="account-status" aria-live="polite"></p>
+
+            <form class="memory-form" id="account-profile-form">
+              <label class="sr-only" for="account-name-input">Display name</label>
+              <input class="input" id="account-name-input" type="text" maxlength="80" placeholder="Display name">
+              <button class="btn btn-primary" id="account-save-name-btn" type="submit">Update name</button>
+            </form>
+
+            <div class="setting-divider"></div>
+
+            <h4>Change password</h4>
+            <form class="account-pwd-form" id="account-password-form">
+              <input class="input" id="account-current-pwd" type="password" autocomplete="current-password" placeholder="Current password (blank if Google-only)">
+              <input class="input" id="account-new-pwd" type="password" autocomplete="new-password" minlength="8" placeholder="New password (min 8 chars)" required>
+              <button class="btn btn-secondary" id="account-change-pwd-btn" type="submit">Update password</button>
+            </form>
+
+            <div class="setting-divider"></div>
+
+            <div class="panel-heading">
+              <h4>Active sessions</h4>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="account-logout-all-btn">Sign out all devices</button>
+            </div>
+            <div class="account-sessions-list" id="account-sessions-list"></div>
+
+            <div class="setting-divider"></div>
+
+            <button type="button" class="btn btn-danger-outline" id="account-logout-btn">Sign out</button>
+          </section>
+
           <!-- Memories panel -->
           <section class="modal-panel" id="panel-memories" role="tabpanel" aria-labelledby="tab-memories">
             <div class="panel-heading">
@@ -643,12 +771,18 @@
                   <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-external"/></svg>
                   <span>Install GitHub App</span>
                 </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="github-sync-btn" hidden>
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"/></svg>
+                  <span>Sync existing</span>
+                </button>
                 <button type="button" class="btn btn-secondary btn-sm" id="github-open-perms-btn">
                   <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-shield"/></svg>
                   <span>Configure permissions</span>
                 </button>
                 <button type="button" class="btn btn-danger-outline btn-sm" id="github-disconnect-btn" hidden>Disconnect &amp; revoke</button>
               </div>
+
+              <div id="github-installations-picker" class="github-installations-picker hidden"></div>
 
               <div id="github-perms-summary" class="github-perms-summary" hidden></div>
 
@@ -825,6 +959,7 @@
   <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script src="/assets/app.js" defer></script>
+  <script src="/assets/auth.js" defer></script>
   <script src="/assets/plugins.js" defer></script>
 </body>
 </html>

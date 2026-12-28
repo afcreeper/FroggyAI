@@ -345,6 +345,37 @@ function makeMockGithubFetch(state = {}) {
     const method = (init.method || "GET").toUpperCase();
     calls.push({ url: u, method, headers: init.headers || {}, body: init.body });
 
+    if (u.includes("/app/installations?") && method === "GET") {
+      return new Response(
+        JSON.stringify(
+          state.installations || [
+            {
+              id: 42,
+              account: { login: "afcreeper", type: "User" },
+              app_slug: "froggyai-test-app",
+              repository_selection: "selected",
+              suspended_at: null,
+              permissions: state.appPermissions || {
+                metadata: "read",
+                contents: "write",
+                pull_requests: "write",
+                issues: "write",
+              },
+            },
+            {
+              id: 99,
+              account: { login: "suspended-org", type: "Organization" },
+              app_slug: "froggyai-test-app",
+              repository_selection: "all",
+              suspended_at: "2026-12-01T00:00:00Z",
+              permissions: { metadata: "read" },
+            },
+          ]
+        ),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+
     if (u.endsWith("/app/installations/42") && method === "GET") {
       return new Response(
         JSON.stringify({
@@ -1496,6 +1527,137 @@ test("review fix #19: GET /api/plugins/github/permissions accepts agentId query 
   assert.equal(res.status, 200);
   assert.equal(res.data.agentId || res.data.agent, "iris");
 });
+
+test("connection recovery: GET /api/plugins/github/connect requires D1 binding (fails fast with 503)", async () => {
+  const env = makeEnv(null, makeMockGithubFetch().fn);
+  const res = await apiReq(env, "/api/plugins/github/connect", "GET");
+  assert.equal(res.status, 503);
+  assert.match(res.data.error, /D1/i);
+});
+
+test("connection recovery: GET /api/plugins/github/installations requires auth and lists verified installations safely", async () => {
+  const db = createMockD1();
+  const gh = makeMockGithubFetch();
+  const env = makeEnv(db, gh.fn);
+
+  const unauth = await apiReq(env, "/api/plugins/github/installations", "GET", undefined, null);
+  assert.equal(unauth.status, 401);
+
+  const res = await apiReq(env, "/api/plugins/github/installations", "GET");
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.installations.length, 2);
+  assert.equal(res.data.installations[0].installationId, "42");
+  assert.equal(res.data.installations[0].accountLogin, "afcreeper");
+  assert.equal(res.data.installations[0].suspended, false);
+  assert.equal(res.data.installations[1].installationId, "99");
+  assert.equal(res.data.installations[1].suspended, true);
+  assert.ok(!JSON.stringify(res.data).includes("BEGIN PRIVATE KEY"));
+
+  // Portable client exposes listInstallations()
+  const client = new FroggyGitHubPluginClient({
+    baseUrl: "https://froggy.example",
+    password: "test-password",
+    fetch: (url, init) => worker.fetch(new Request(url, init), env),
+  });
+  const fromClient = await client.listInstallations();
+  assert.equal(fromClient.installations.length, 2);
+});
+
+test("connection recovery: reconnecting a disconnected installation restores connected: true without duplicates and preserves selectedRepos", async () => {
+  clearInstallationTokenCache();
+  const db = createMockD1();
+  const gh = makeMockGithubFetch();
+  const env = makeEnv(db, gh.fn);
+
+  // Initial connect with restricted repo selection
+  await apiReq(env, "/api/plugins/github/connection", "POST", {
+    installationId: 42,
+    selectedRepos: ["afcreeper/FroggyAI"],
+  });
+  await apiReq(env, "/api/plugins/github/disconnect", "POST", {});
+
+  const disconnectedStatus = await apiReq(env, "/api/plugins/github/status", "GET");
+  assert.equal(disconnectedStatus.data.connected, false);
+
+  // Recover existing installation without reinstallation
+  const reconn = await apiReq(env, "/api/plugins/github/connection", "POST", {
+    installationId: 42,
+  });
+  assert.equal(reconn.status, 200);
+  assert.equal(reconn.data.connected, true);
+  assert.equal(db._state.connections.length, 1, "Expected no duplicate connection row");
+
+  const restoredStatus = await apiReq(env, "/api/plugins/github/status", "GET");
+  assert.equal(restoredStatus.status, 200);
+  assert.equal(restoredStatus.data.connected, true);
+  assert.equal(restoredStatus.data.connection.installationId, "42");
+  assert.deepEqual(restoredStatus.data.connection.selectedRepos, ["afcreeper/FroggyAI"]);
+});
+
+test("connection recovery: callback errors for missing/invalid installation_id are rejected and audited", async () => {
+  clearInstallationTokenCache();
+  const db = createMockD1();
+  const gh = makeMockGithubFetch();
+  const env = makeEnv(db, gh.fn);
+
+  // Invalid non-numeric installation_id
+  const c1 = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const badId = await apiReq(
+    env,
+    `/api/plugins/github/callback?installation_id=abc&state=${encodeURIComponent(c1.data.state)}`,
+    "GET",
+    undefined,
+    null
+  );
+  assert.equal(badId.status, 400);
+  assert.equal(db._state.connections.length, 0);
+
+  // Missing installation_id and code
+  const c2 = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const missingBoth = await apiReq(
+    env,
+    `/api/plugins/github/callback?state=${encodeURIComponent(c2.data.state)}`,
+    "GET",
+    undefined,
+    null
+  );
+  assert.equal(missingBoth.status, 400);
+  assert.equal(db._state.connections.length, 0);
+
+  // Both rejections must appear in audit log
+  const rejected = db._state.auditLog.filter((e) => e.event_type === "github_callback_rejected");
+  assert.ok(rejected.length >= 2, JSON.stringify(rejected));
+
+  // Valid callback creates connection row and status reports connected: true
+  const c3 = await apiReq(env, "/api/plugins/github/connect", "GET");
+  const ok = await apiReq(
+    env,
+    `/api/plugins/github/callback?installation_id=42&setup_action=install&state=${encodeURIComponent(c3.data.state)}`,
+    "GET",
+    undefined,
+    null
+  );
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.connected, true);
+  assert.equal(db._state.connections.length, 1);
+
+  const st = await apiReq(env, "/api/plugins/github/status", "GET");
+  assert.equal(st.data.connected, true);
+  assert.equal(st.data.connection.installationId, "42");
+});
+
+test("connection recovery: frontend wires Sync existing button, picker, callback refresh, and tab-return refresh", () => {
+  const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const uiJs = readFileSync(new URL("../web/assets/plugins.js", import.meta.url), "utf8");
+
+  assert.ok(html.includes('id="github-sync-btn"'));
+  assert.ok(html.includes('id="github-installations-picker"'));
+  assert.ok(uiJs.includes("/api/plugins/github/installations"));
+  assert.ok(uiJs.includes("connectExistingInstallation"));
+  assert.ok(uiJs.includes('window.addEventListener("focus", refreshOnReturn)'));
+  assert.ok(uiJs.includes("visibilitychange"));
+});
+
 
 
 
