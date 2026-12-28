@@ -1591,9 +1591,10 @@
   // Slash-command autocomplete
   const slashMenu = $("#slash-menu");
   const slashCommands = [
+    { name: "/think", description: "Think harder about your next message", insertText: "/think " },
     { name: "/new", description: "Start a new conversation", run: () => startNewChat() },
     { name: "/export", description: "Export this conversation", run: () => exportCurrentChat() },
-    { name: "/help", description: "Show available slash commands", run: () => showToast("/new — new chat · /export — export chat · /help — show commands") }
+    { name: "/help", description: "Show available slash commands", run: () => showToast("/think — think harder · /new — new chat · /export — export chat · /help — show commands") }
   ];
   let slashMatches = [];
   let slashIndex = 0;
@@ -1606,7 +1607,7 @@
   function chooseSlashCommand(command) {
     if (!command) return;
     const prompt = $("#prompt");
-    prompt.value = command.name;
+    prompt.value = command.insertText || command.name;
     closeSlashMenu();
     resizePrompt();
     prompt.focus();
