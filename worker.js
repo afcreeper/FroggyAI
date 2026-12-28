@@ -402,9 +402,14 @@ async function runGeneratedMcpCalls(env,messages,options,request,auth,initialRes
   if(call.invalid)return {reply:"I couldn't safely interpret the generated MCP command. Please try the request again.",neurons,githubActivities:activities};
   const invoked=await executeMcpConsoleCommand(request,env,auth,reply);
   activities.push(...(invoked.activities||[]));
-  if(!invoked.mcp?.ok||invoked.mcp?.approvalRequired)return {reply:invoked.reply,neurons,githubActivities:activities};
-  let toolData=invoked.mcp?.response?.result?.structuredContent;
-  if(toolData===undefined)toolData=invoked.mcp?.response?.result?.content;
+  if(invoked.mcp?.approvalRequired)return {reply:invoked.reply,neurons,githubActivities:activities};
+  let toolData;
+  if(invoked.mcp?.ok){
+   toolData=invoked.mcp?.response?.result?.structuredContent;
+   if(toolData===undefined)toolData=invoked.mcp?.response?.result?.content;
+  }else{
+   toolData={ok:false,error:invoked.mcp?.error||"tool_failed",message:invoked.reply};
+  }
   if(toolData===undefined)toolData=invoked.reply;
   let serialized;
   try{serialized=JSON.stringify(toolData);}catch(_e){serialized=String(invoked.reply||"MCP tool completed.");}
