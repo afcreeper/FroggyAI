@@ -256,10 +256,13 @@ function createMockD1() {
           return row && row.user_id === params[1] ? row : null;
         }
         if (/FROM user_sessions s/i.test(q)) {
+          const otherDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("test-other-session"));
+          const otherHash = Array.from(new Uint8Array(otherDigest), (b) => b.toString(16).padStart(2, "0")).join("");
+          const isOther = params[0] === otherHash;
           return {
-            session_id: "ses_test_owner", expires_at: new Date(Date.now() + 86400000).toISOString(),
-            revoked_at: null, auth_method: "password", id: "user_test_owner",
-            email: "owner@example.com", display_name: "Test Owner", avatar_url: "",
+            session_id: isOther ? "ses_test_other" : "ses_test_owner", expires_at: new Date(Date.now() + 86400000).toISOString(),
+            revoked_at: null, auth_method: "password", id: isOther ? "user_test_other" : "user_test_owner",
+            email: isOther ? "other@example.com" : "owner@example.com", display_name: isOther ? "Other User" : "Test Owner", avatar_url: "",
             password_hash: null, role: "owner", email_verified: 1, status: "active",
             created_at: new Date().toISOString(), last_login_at: new Date().toISOString(),
           };
@@ -750,6 +753,26 @@ test("callback succeeds with signed single-use state and installation_id (no X-A
   );
   assert.equal(replay.status, 400, JSON.stringify(replay.data));
   assert.match(replay.data.error, /already been used|replay/i);
+});
+
+test("GitHub OAuth callback rejects a different signed-in account", async () => {
+  clearInstallationTokenCache();
+  const db = createMockD1();
+  const gh = makeMockGithubFetch();
+  const env = makeEnv(db, gh.fn);
+  const connect = await apiReq(env, "/api/plugins/github/connect", "GET", undefined, null, "test-owner-session");
+  assert.equal(connect.status, 200);
+  const wrongOwner = await apiReq(
+    env,
+    `/api/plugins/github/callback?installation_id=42&state=${encodeURIComponent(connect.data.state)}`,
+    "GET",
+    undefined,
+    null,
+    "test-other-session"
+  );
+  assert.equal(wrongOwner.status, 400, JSON.stringify(wrongOwner.data));
+  assert.match(wrongOwner.data.error, /invalid or expired/i);
+  assert.equal(db._state.connections.length, 0);
 });
 
 test("callback exchanges OAuth code server-side without leaking client secret or user access token", async () => {
