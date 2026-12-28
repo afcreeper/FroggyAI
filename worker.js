@@ -435,10 +435,11 @@ function parseGithubToolRequest(reply){
 // Parse readable MCP console commands strictly without eval, Function, or shell execution.
 function parseMcpCallCommand(reply){
  const source=String(reply||"").trim();
- if(!/^\s*mcp_call\s*:/i.test(source))return null;
- // Models sometimes emit several commands at once. Execute the first complete
- // line, return its result to the model, and let it decide the next call.
+ // Be tolerant of model wrappers such as a short preamble or Markdown fences,
+ // but execute only a complete line that explicitly starts with mcp_call.
+ // Models sometimes emit several commands at once; execute the first only.
  const commandLine=source.split(/\r?\n/).map((line)=>line.trim()).find((line)=>/^mcp_call\s*:/i.test(line));
+ if(!commandLine)return null;
  if(!commandLine)return {invalid:true,error:"Malformed mcp_call syntax. Use: mcp_call: tool_name(arg1=\"value\", arg2=123)"};
  const match=commandLine.match(/^mcp_call\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/i);
  if(!match)return {invalid:true,error:"Malformed mcp_call syntax. Use: mcp_call: tool_name(arg1=\"value\", arg2=123)"};
