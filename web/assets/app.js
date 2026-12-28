@@ -1588,14 +1588,86 @@
     }
   });
 
+  // Slash-command autocomplete
+  const slashMenu = $("#slash-menu");
+  const slashCommands = [
+    { name: "/new", description: "Start a new conversation", run: () => startNewChat() },
+    { name: "/export", description: "Export this conversation", run: () => exportCurrentChat() },
+    { name: "/help", description: "Show available slash commands", run: () => showToast("/new — new chat · /export — export chat · /help — show commands") }
+  ];
+  let slashMatches = [];
+  let slashIndex = 0;
+  function closeSlashMenu() {
+    slashMenu.classList.add("hidden");
+    slashMenu.replaceChildren();
+    slashMatches = [];
+    slashIndex = 0;
+  }
+  function chooseSlashCommand(command) {
+    if (!command) return;
+    closeSlashMenu();
+    $("#prompt").value = "";
+    resizePrompt();
+    command.run();
+    $("#prompt").focus();
+  }
+  function updateSlashMenu() {
+    const match = $("#prompt").value.match(/^\\/([a-z]*)$/i);
+    slashMatches = match ? slashCommands.filter((command) => command.name.slice(1).startsWith(match[1].toLowerCase())) : [];
+    if (!slashMatches.length) {
+      closeSlashMenu();
+      return;
+    }
+    slashIndex = 0;
+    slashMenu.replaceChildren();
+    slashMatches.forEach((command, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "slash-option" + (index === 0 ? " active" : "");
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", index === 0 ? "true" : "false");
+      const name = document.createElement("span");
+      name.className = "slash-name";
+      name.textContent = command.name;
+      const description = document.createElement("span");
+      description.className = "slash-description";
+      description.textContent = command.description;
+      button.append(name, description);
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", () => chooseSlashCommand(command));
+      slashMenu.append(button);
+    });
+    slashMenu.classList.remove("hidden");
+  }
+
   // Composer events
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     sendMessage($("#prompt").value);
   });
   $("#stop").addEventListener("click", stopGeneration);
-  $("#prompt").addEventListener("input", resizePrompt);
+  $("#prompt").addEventListener("input", () => { resizePrompt(); updateSlashMenu(); });
   $("#prompt").addEventListener("keydown", (e) => {
+    if (!slashMenu.classList.contains("hidden")) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        slashIndex = (slashIndex + (e.key === "ArrowDown" ? 1 : -1) + slashMatches.length) % slashMatches.length;
+        Array.from(slashMenu.children).forEach((button, index) => {
+          button.classList.toggle("active", index === slashIndex);
+          button.setAttribute("aria-selected", index === slashIndex ? "true" : "false");
+        });
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        chooseSlashCommand(slashMatches[slashIndex]);
+        return;
+      }
+      if (e.key === "Escape") {
+        closeSlashMenu();
+        return;
+      }
+    }
     if (e.key !== "Enter") return;
     if (state.sendMode === "mod-enter") {
       if (e.ctrlKey || e.metaKey) {
