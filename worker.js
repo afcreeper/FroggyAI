@@ -496,8 +496,8 @@ async function api(request,env,url){
   const toolName=String(args.tool_name||"");
   const tool=GITHUB_TOOLS.find(item=>item.name===toolName);
   if(!tool)return {ok:false,error:"unknown_tool",message:"Unknown GitHub tool: "+toolName};
-  const writeActions=new Set(["branch.create","code.write","code.delete","commit.create","pull.create","pull.merge","issue.create","issue.update","issue.comment","review.create"]);
-  const requiredScope=writeActions.has(tool.requiredAction)?"github:write":"github:read";
+  const isWriteAction=/(?:^|\\.)(?:create|edit|delete|rename|push|merge|revert|comment|approve|request_changes|close|reopen|add_labels|remove_labels|archive|fork|modify|change|manage)(?:$|_)/.test(tool.requiredAction);
+  const requiredScope=isWriteAction?"github:write":"github:read";
   if(!auth.scopes.includes(requiredScope))return {ok:false,error:"insufficient_scope",message:"Permission required: "+requiredScope+". Re-authorize FroggyAI with the required GitHub access."};
   const params=args.arguments&&typeof args.arguments==="object"&&!Array.isArray(args.arguments)?args.arguments:{};
   return await invokeGithubTool(env,{toolName,agentId:"mcp-connected-app",params});
