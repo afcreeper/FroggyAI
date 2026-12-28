@@ -1,6 +1,7 @@
 import { handleVoiceRequest } from "./voice_api.js";
 import { handleMcpRequest } from "./mcp.js";
 import { handleGithubCallback, handlePluginsRequest, invokeGithubTool } from "./plugins/github/api.js";
+import { GITHUB_TOOLS } from "./plugins/github/tools.js";
 import "./plugins/web_fetch/index.js";
 import { invokePluginTool } from "./plugins/manager.js";
 import { authenticateRequest, corsHeaders, ensureAuthSchema, handleAuthRequest, isEmailConfigured, isGoogleOAuthConfigured } from "./auth/service.js";
@@ -489,6 +490,17 @@ async function api(request,env,url){
    return {ok:true,message:"Conversation renamed.",data:{conversation:{id:args.conversation_id,title}}};
   }
   return {ok:false,error:"unknown_tool",message:"Unknown account tool."};
+ },github:async(request,args)=>{
+  const auth=await authenticateConnectedAppToken(request,env);
+  if(!auth)return {ok:false,error:"invalid_token",message:"A valid, active Connected Apps bearer token is required."};
+  const toolName=String(args.tool_name||"");
+  const tool=GITHUB_TOOLS.find(item=>item.name===toolName);
+  if(!tool)return {ok:false,error:"unknown_tool",message:"Unknown GitHub tool: "+toolName};
+  const writeActions=new Set(["branch.create","code.write","code.delete","commit.create","pull.create","pull.merge","issue.create","issue.update","issue.comment","review.create"]);
+  const requiredScope=writeActions.has(tool.requiredAction)?"github:write":"github:read";
+  if(!auth.scopes.includes(requiredScope))return {ok:false,error:"insufficient_scope",message:"Permission required: "+requiredScope+". Re-authorize FroggyAI with the required GitHub access."};
+  const params=args.arguments&&typeof args.arguments==="object"&&!Array.isArray(args.arguments)?args.arguments:{};
+  return await invokeGithubTool(env,{toolName,agentId:"mcp-connected-app",params});
  }}); 
  if(url.pathname==="/api/status"&&request.method==="GET"){const backend=selectedChatModel(env);return json({passwordConfigured:Boolean(env.APP_PASSWORD),authEnabled:true,googleOAuthConfigured:isGoogleOAuthConfigured(env),emailConfigured:isEmailConfigured(env),legacyPasswordConfigured:Boolean(env.APP_PASSWORD),fctConfigured:Boolean(env.FCT_API_URL),deepseekConfigured:Boolean(env.DEEPSEEK_INFERENCE_URL),searchConfigured:true,pluginsEnabled:true,githubAppConfigured:Boolean(env.GITHUB_APP_ID&&env.GITHUB_APP_PRIVATE_KEY),model:backend==="deepseek"?"DeepSeek-R1-Distill-Qwen-1.5B":"FCT",modelVersion:backend==="deepseek"?"1.5B":"1.2.0",memoryEnabled:Boolean(env.DB)},200,request,env);}
  if(url.pathname.startsWith("/api/connections/"))return handleConnectedAppsRequest(request,env,url);
