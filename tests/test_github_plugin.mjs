@@ -1631,7 +1631,8 @@ test("connection recovery: callback errors for missing/invalid installation_id a
     `/api/plugins/github/callback?installation_id=abc&state=${encodeURIComponent(c1.data.state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(badId.status, 400);
   assert.equal(db._state.connections.length, 0);
@@ -1643,7 +1644,8 @@ test("connection recovery: callback errors for missing/invalid installation_id a
     `/api/plugins/github/callback?state=${encodeURIComponent(c2.data.state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(missingBoth.status, 400);
   assert.equal(db._state.connections.length, 0);
@@ -1659,7 +1661,8 @@ test("connection recovery: callback errors for missing/invalid installation_id a
     `/api/plugins/github/callback?installation_id=42&setup_action=install&state=${encodeURIComponent(c3.data.state)}`,
     "GET",
     undefined,
-    null
+    null,
+    "test-owner-session"
   );
   assert.equal(ok.status, 200);
   assert.equal(ok.data.connected, true);
