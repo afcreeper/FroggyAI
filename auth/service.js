@@ -1066,6 +1066,22 @@ export async function handleAuthRequest(request, env, url) {
     );
   }
 
+  // --- Guest account creation ---
+  if (path === "/api/auth/guest" && method === "POST") {
+    if (!env?.DB) return jsonResponse({ error: "D1 database binding (DB) is missing." }, 503, request, env);
+    const ip = getClientIp(request);
+    const rl = await checkRateLimit(env.DB, `guest:${ip}`, 8, 15 * 60 * 1000);
+    if (!rl.allowed) return jsonResponse({ error: "Too many guest sessions requested. Please wait and try again." }, 429, request, env, { "Retry-After": String(rl.retryAfterSec) });
+    await ensureAuthSchema(env.DB);
+    const userId = makeId("guest");
+    const guestEmail = `${userId}+${randomToken(6)}@guest.froggyai.invalid`;
+    await env.DB.prepare(`INSERT INTO users (id, email, display_name, role, email_verified, status) VALUES (?, ?, 'Guest', 'user', 0, 'active')`).bind(userId, guestEmail).run();
+    const session = await createSession(env.DB, userId, "password", request);
+    const cookie = buildSessionCookie(session.token, SESSION_TTL_MS / 1000, request);
+    const userRow = await env.DB.prepare("SELECT * FROM users WHERE id = ? LIMIT 1").bind(userId).first();
+    return jsonResponse({ ok: true, mode: "guest", user: serializeUser(userRow) }, 201, request, env, { "Set-Cookie": cookie });
+  }
+
   // --- Email/password login ---
   if (path === "/api/auth/login" && method === "POST") {
     if (!env?.DB) return jsonResponse({ error: "D1 database binding (DB) is missing." }, 503, request, env);
