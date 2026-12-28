@@ -395,7 +395,7 @@ async function runGithubChat(env,messages,options,auth){
  if(!canUseGithubChat(auth,env))return "GitHub chat access is restricted to the workspace owner. Sign in with the owner account to use /github.";
  const guide=[
   "You are in FroggyAI GitHub mode. The user explicitly asked you to access the connected GitHub repository.",
-  "The only repository you may access is afcreeper/FroggyAI. Use the connected GitHub App tools; never claim access unless a tool result confirms it.",
+  "The only repository you may access is afcreeper/FroggyAI. Use the connected GitHub App tools; never claim access unless a tool result confirms it. For every request to inspect, read, list, search, or explain actual repository contents, you MUST call an appropriate tool before answering. Never say you cannot access GitHub without first trying the tool.",
   "Available read-only tools:",
   "- github_get_repository: {repo:\"afcreeper/FroggyAI\"}",
   "- github_list_files: {repo:\"afcreeper/FroggyAI\",path:\"optional/path\",ref:\"optional ref\"}",
