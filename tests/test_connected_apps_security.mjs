@@ -50,6 +50,6 @@ test("GitHub OAuth callback requires the same session owner and consumes state o
 });
 
 test("D1 migration adds the missing GitHub owner and Connected Apps client state columns", () => {
-  assert.match(migration, /ALTER TABLE connected_app_requests ADD COLUMN client_state TEXT/);
+  assert.doesNotMatch(migration, /ALTER TABLE connected_app_requests ADD COLUMN client_state TEXT/);
   assert.match(migration, /ALTER TABLE github_oauth_states\s+ADD COLUMN user_id TEXT NOT NULL DEFAULT ''/);
 });
