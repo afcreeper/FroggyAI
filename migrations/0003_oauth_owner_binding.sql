@@ -1,9 +1,8 @@
 -- FroggyAI Connected Apps and GitHub OAuth owner binding.
--- Apply this migration before deploying the owner-bound authorization handlers.
--- Existing unbound requests/states retain NULL/empty owners and are rejected; users
--- must restart those authorization flows.
-
-ALTER TABLE connected_app_requests ADD COLUMN client_state TEXT;
+-- The Connected Apps tables are created by auth/connected_apps.js at runtime;
+-- that initializer also adds client_state when upgrading an existing table.
+-- This migration adds the missing owner column to the pre-existing GitHub OAuth
+-- state table. Legacy rows receive an empty owner and are rejected by callbacks.
 
 ALTER TABLE github_oauth_states
   ADD COLUMN user_id TEXT NOT NULL DEFAULT '';
