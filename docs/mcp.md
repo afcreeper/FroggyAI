@@ -57,3 +57,16 @@ The script checks initialization, tool discovery, account identity, and conversa
 - No message sending, conversation deletion, or bulk edits.
 - Public chat is stateless and rate-limited independently of account tools.
 - Do not test against a production account until the owner has reviewed the scopes and intended operations.
+
+
+## GitHub console commands in Froggy chat
+
+In the FroggyAI chat UI, a message beginning with `mcp_call:` is routed to the connected GitHub tool flow automatically. For example:
+
+```text
+mcp_call: github_list_files(owner="afcreeper", repo="FroggyAI")
+```
+
+The command form accepts named scalar arguments (quoted strings, numbers, booleans, and `null`). The owner/repository pair is normalized to `afcreeper/FroggyAI`. The chat integration is intentionally restricted to that repository and to its existing read/write tool allowlists; write operations continue through the GitHub approval policy. The parser never evaluates JavaScript or arbitrary expressions.
+
+The same command format can be emitted by Froggy as its tool-call response. FroggyAI executes the tool, adds the returned data to the model context as untrusted repository data, and then asks Froggy to produce the user-facing answer.
