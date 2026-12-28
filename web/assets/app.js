@@ -1605,11 +1605,20 @@
   }
   function chooseSlashCommand(command) {
     if (!command) return;
+    const prompt = $("#prompt");
+    prompt.value = command.name;
     closeSlashMenu();
+    resizePrompt();
+    prompt.focus();
+    prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+  }
+  function runSlashCommand(value) {
+    const command = slashCommands.find((item) => item.name === value.trim().toLowerCase());
+    if (!command) return false;
     $("#prompt").value = "";
     resizePrompt();
     command.run();
-    $("#prompt").focus();
+    return true;
   }
   function updateSlashMenu() {
     const match = $("#prompt").value.match(/^\/([a-z]*)$/i);
@@ -1643,7 +1652,9 @@
   // Composer events
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    sendMessage($("#prompt").value);
+    const value = $("#prompt").value;
+    if (runSlashCommand(value)) return;
+    sendMessage(value);
   });
   $("#stop").addEventListener("click", stopGeneration);
   $("#prompt").addEventListener("input", () => { resizePrompt(); updateSlashMenu(); });
