@@ -1,7 +1,7 @@
 # Connected Apps and GitHub OAuth security audit
 
 **Branch:** `main`  
-**Scope:** Connected Apps authorization and GitHub installation OAuth state. No deployment performed.
+**Scope:** Connected Apps authorization and GitHub installation OAuth state. No deployment performed. Apply `migrations/0003_oauth_owner_binding.sql` to D1 before deploying these changes.
 
 ## Findings and changes
 
@@ -39,7 +39,8 @@
 
 - `connected_app_requests` already had a nullable `user_id` column; the bug was that request creation left it NULL. New requests populate it.
 - `connected_app_codes`, `connected_app_grants`, and `connected_app_audit` already have non-null `user_id` columns.
-- `github_oauth_states` did **not** have `user_id`; the runtime schema initializer now adds it to existing databases and new table definitions require it.
+- `github_oauth_states` did **not** have `user_id`; migration `0003_oauth_owner_binding.sql` adds it, the runtime initializer has a guarded compatibility check, and new table definitions require it.
+- Migration `0003_oauth_owner_binding.sql` also adds `client_state` to existing `connected_app_requests` tables; fresh schemas declare it directly.
 - `auth_oauth_states` is the separate Google sign-in CSRF state table, not the Connected Apps or GitHub installation state table. It was not changed in this scoped audit.
 
 ## Regression checks
