@@ -1,6 +1,4 @@
-// FroggyAI MCP server — stateless Streamable HTTP transport.
-// Public tools are deliberately limited to service status and stateless chat.
-// No account memories, user records, or administrative actions are exposed.
+// FroggyAI MCP server — Streamable HTTP transport for public and explicitly authorized account tools.
 
 const SERVER_INFO = { name: "froggyai-mcp", version: "1.0.0" };
 const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"];
@@ -62,6 +60,36 @@ function toolDefinitions() {
         required: ["message"],
         additionalProperties: false,
       },
+    },
+    {
+      name: "get_me",
+      title: "Get connected account",
+      description: "Read the identity of the FroggyAI account that authorized this connection. Requires chats:read.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    },
+    {
+      name: "list_conversations",
+      title: "List conversations",
+      description: "List conversations belonging only to the account that authorized this connection. Requires chats:read.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    },
+    {
+      name: "get_conversation",
+      title: "Read a conversation",
+      description: "Read a conversation owned by the account that authorized this connection. Requires chats:read.",
+      inputSchema: { type: "object", properties: { conversation_id: { type: "string", minLength: 1, maxLength: 128 } }, required: ["conversation_id"], additionalProperties: false },
+    },
+    {
+      name: "create_conversation",
+      title: "Create a conversation",
+      description: "Create an empty conversation in the authorized account. Requires chats:write.",
+      inputSchema: { type: "object", properties: { title: { type: "string", maxLength: 120 } }, additionalProperties: false },
+    },
+    {
+      name: "rename_conversation",
+      title: "Rename a conversation",
+      description: "Rename a conversation owned by the authorized account. Requires chats:write.",
+      inputSchema: { type: "object", properties: { conversation_id: { type: "string", minLength: 1, maxLength: 128 }, title: { type: "string", minLength: 1, maxLength: 120 } }, required: ["conversation_id", "title"], additionalProperties: false },
     },
   ];
 }
@@ -156,7 +184,7 @@ export async function handleMcpRequest(request, env, handlers = {}) {
       protocolVersion,
       capabilities: { tools: { listChanged: false } },
       serverInfo: SERVER_INFO,
-      instructions: "FroggyAI exposes public service status and stateless chat only. Never expect private account memory or chat history from these tools.",
+      instructions: "Public status and stateless chat are available without account access. Account tools require a Connected Apps bearer token approved by the account owner; read and write scopes are enforced separately.",
     }));
   }
 
@@ -216,6 +244,22 @@ export async function handleMcpRequest(request, env, handlers = {}) {
           { error: "chat_failed" },
           true
         )));
+      }
+    }
+
+    const accountTools = new Set(["get_me", "list_conversations", "get_conversation", "create_conversation", "rename_conversation"]);
+    if (accountTools.has(name)) {
+      if (typeof handlers.account !== "function") {
+        return response(jsonRpc(id, textResult("Connected account tools are unavailable.", { error: "account_tools_unavailable" }, true)));
+      }
+      try {
+        const result = await handlers.account(request, name, args);
+        if (!result || result.ok === false) {
+          return response(jsonRpc(id, textResult(result?.message || "The account request could not be completed.", { error: result?.error || "account_request_failed" }, true)));
+        }
+        return response(jsonRpc(id, textResult(result.message || "Account operation completed.", result.data || {})));
+      } catch (_error) {
+        return response(jsonRpc(id, textResult("The account request could not be completed.", { error: "account_request_failed" }, true)));
       }
     }
 
