@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const connected = await readFile(new URL("../auth/connected_apps.js", import.meta.url), "utf8");
 const github = await readFile(new URL("../plugins/github/api.js", import.meta.url), "utf8");
+const migration = await readFile(new URL("../migrations/0003_oauth_owner_binding.sql", import.meta.url), "utf8");
 
 test("Connected Apps pending requests are filtered by the authenticated owner in SQL", () => {
   assert.match(connected, /FROM connected_app_requests WHERE user_id=\? AND status='pending'/);
@@ -46,4 +47,9 @@ test("GitHub OAuth callback requires the same session owner and consumes state o
   assert.match(github, /consumeOAuthState\(env, stateParam, sessionAuth\.user\.id\)/);
   assert.match(github, /WHERE nonce = \? AND user_id = \? LIMIT 1/);
   assert.match(github, /WHERE nonce = \? AND user_id = \? AND used_at IS NULL/);
+});
+
+test("D1 migration adds the missing GitHub owner and Connected Apps client state columns", () => {
+  assert.match(migration, /ALTER TABLE connected_app_requests ADD COLUMN client_state TEXT/);
+  assert.match(migration, /ALTER TABLE github_oauth_states\s+ADD COLUMN user_id TEXT NOT NULL DEFAULT ''/);
 });
