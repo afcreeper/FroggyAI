@@ -80,7 +80,7 @@ async function schema(db) {
   const statements = [
     `CREATE TABLE IF NOT EXISTS connected_app_requests (
       id TEXT PRIMARY KEY, client_id TEXT NOT NULL, app_name TEXT NOT NULL,
-      redirect_uri TEXT NOT NULL, state TEXT NOT NULL, code_challenge TEXT NOT NULL,
+      redirect_uri TEXT NOT NULL, state TEXT NOT NULL, client_state TEXT, code_challenge TEXT NOT NULL,
       scopes_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
       user_id TEXT, expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       decided_at TEXT
