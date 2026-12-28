@@ -56,6 +56,48 @@
     }
   }
 
+  const GEMMA_NEURON_DAILY_ALLOWANCE = 10000;
+  const GEMMA_NEURON_STORAGE_KEY = "froggy_gemma_neurons_v1";
+
+  function getUtcDayKey() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function renderGemmaUsage() {
+    const valueEl = $("#gemma-usage-value");
+    const fillEl = $("#gemma-usage-fill");
+    const trackEl = $("#gemma-usage-track");
+    const footEl = $("#gemma-usage-foot");
+    if (!valueEl || !fillEl || !trackEl || !footEl) return;
+    let record = null;
+    try { record = JSON.parse(readStorage(GEMMA_NEURON_STORAGE_KEY, "null")); } catch (_e) {}
+    if (!record || record.day !== getUtcDayKey() || !Number.isFinite(record.used)) {
+      valueEl.textContent = "Waiting for usage data";
+      fillEl.style.width = "0%";
+      trackEl.setAttribute("aria-valuenow", "0");
+      footEl.textContent = "Cloudflare has not reported neuron counts to FroggyAI yet. The bar updates only when a response includes neuron metadata.";
+      return;
+    }
+    const used = Math.max(0, record.used);
+    const remaining = Math.max(0, GEMMA_NEURON_DAILY_ALLOWANCE - used);
+    const percent = Math.min(100, used / GEMMA_NEURON_DAILY_ALLOWANCE * 100);
+    valueEl.textContent = Math.round(used).toLocaleString() + " used · " + Math.round(remaining).toLocaleString() + " left";
+    fillEl.style.width = percent + "%";
+    trackEl.setAttribute("aria-valuenow", String(Math.round(percent)));
+    footEl.textContent = "10,000-neuron daily free allowance reference. This browser tracks only reported FroggyAI Gemma usage; other Cloudflare Workers AI apps may also consume the account allowance.";
+  }
+
+  function recordGemmaUsage(neurons) {
+    const amount = Number(neurons);
+    if (!Number.isFinite(amount) || amount < 0) return;
+    let record = null;
+    try { record = JSON.parse(readStorage(GEMMA_NEURON_STORAGE_KEY, "null")); } catch (_e) {}
+    if (!record || record.day !== getUtcDayKey() || !Number.isFinite(record.used)) record = { day: getUtcDayKey(), used: 0 };
+    record.used += amount;
+    writeStorage(GEMMA_NEURON_STORAGE_KEY, JSON.stringify(record));
+    renderGemmaUsage();
+  }
+
   function createIcon(id, extraClass = "icon-sm") {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", `icon ${extraClass}`.trim());
@@ -126,6 +168,8 @@
     }
     return data;
   }
+
+  renderGemmaUsage();
 
   /* ---------- Preferences & Theme ---------- */
   const prefersLightQuery = window.matchMedia
@@ -1181,6 +1225,7 @@
       }
 
       const replyText = String(data.reply || "");
+      if (Number.isFinite(data.gemmaNeurons)) recordGemmaUsage(data.gemmaNeurons);
       pending.content.replaceChildren();
       renderMarkdown(pending.content, replyText);
       if (Array.isArray(data.githubActivities) && data.githubActivities.length) {
