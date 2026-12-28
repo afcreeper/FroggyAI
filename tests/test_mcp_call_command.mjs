@@ -101,6 +101,13 @@ test("parses the documented github_list_files console command", () => {
   );
 });
 
+test("parses a command when the model adds a preamble or Markdown fence", () => {
+  assert.deepEqual(
+    parseMcpCallRequest('Here is the command:\n```text\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="README.md")\n```'),
+    { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "README.md" } }
+  );
+});
+
 test("parses only the first command from a multi-command model response", () => {
   assert.deepEqual(
     parseMcpCallRequest('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.py")\\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="memory_store.py")'),
