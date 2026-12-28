@@ -798,17 +798,22 @@ export const GITHUB_PLUGIN = registerPlugin({
 export async function handlePluginsRequest(request, env, url, auth = null) {
   const jsonResponse = (data, status = 200) => buildJsonResponse(data, status, request, env);
   if (auth && auth.mode === "user") {
-    const role = String(auth.user?.role || "").toLowerCase();
-    // FroggyAI can run as a single-owner personal workspace without a separate
-    // workspace-membership UI. Explicitly configured owner email grants manager
-    // access to that one account; ordinary registered users remain restricted.
-    const configuredOwnerEmail = String(env?.WORKSPACE_OWNER_EMAIL || "").trim().toLowerCase();
     const authenticatedEmail = String(auth.user?.email || "").trim().toLowerCase();
-    const isConfiguredWorkspaceOwner = Boolean(
-      configuredOwnerEmail && authenticatedEmail && authenticatedEmail === configuredOwnerEmail
+    const isVerifiedAccount = auth.user?.emailVerified === true;
+    const allowedEmails = new Set(
+      [
+        env?.WORKSPACE_OWNER_EMAIL,
+        ...(String(env?.PLUGIN_MANAGER_ALLOWED_EMAILS || "").split(",")),
+      ]
+        .map((email) => String(email || "").trim().toLowerCase())
+        .filter(Boolean)
     );
-    if (role !== "owner" && role !== "admin" && !isConfiguredWorkspaceOwner) {
-      return jsonResponse({ error: "Forbidden: GitHub Plugin Manager requires workspace owner or admin access. Configure WORKSPACE_OWNER_EMAIL for the personal workspace owner." }, 403);
+    // Access is granted only to verified email addresses explicitly configured
+    // by the workspace owner. An admin role alone does not grant access.
+    if (!isVerifiedAccount || !authenticatedEmail || !allowedEmails.has(authenticatedEmail)) {
+      return jsonResponse({
+        error: "Forbidden: This account is not authorized to access the GitHub Plugin Manager. Ask the workspace owner to add its verified Gmail address to PLUGIN_MANAGER_ALLOWED_EMAILS.",
+      }, 403);
     }
   }
   const path = url.pathname;
