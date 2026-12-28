@@ -1,6 +1,6 @@
 // FroggyAI MCP server — Streamable HTTP transport for public, account, and authorized GitHub tools.
 
-import { GITHUB_TOOLS } from "./plugins/github/tools.js";
+import { GITHUB_TOOLS, GITHUB_TOOL_SCHEMAS } from "./plugins/github/tools.js";
 
 const SERVER_INFO = { name: "froggyai-mcp", version: "1.1.0" };
 const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"];
@@ -43,7 +43,7 @@ function toolDefinitions() {
       name: tool.name,
       title: tool.name.replace(/_/g, " "),
       description: tool.description + " Requires an authorized Connected Apps token with the appropriate GitHub scope. Repository allowlists and action approval policies are enforced.",
-      inputSchema: tool.inputSchema || { type: "object", properties: {}, additionalProperties: false },
+      inputSchema: GITHUB_TOOL_SCHEMAS[tool.name],
     })),
     {
       name: "froggyai_status",
