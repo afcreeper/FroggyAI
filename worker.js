@@ -480,7 +480,7 @@ async function api(request,env,url){
    return {ok:true,message:"Conversation renamed.",data:{conversation:{id:args.conversation_id,title}}};
   }
   return {ok:false,error:"unknown_tool",message:"Unknown account tool."};
- }); 
+ }}); 
  if(url.pathname==="/api/status"&&request.method==="GET"){const backend=selectedChatModel(env);return json({passwordConfigured:Boolean(env.APP_PASSWORD),authEnabled:true,googleOAuthConfigured:isGoogleOAuthConfigured(env),emailConfigured:isEmailConfigured(env),legacyPasswordConfigured:Boolean(env.APP_PASSWORD),fctConfigured:Boolean(env.FCT_API_URL),deepseekConfigured:Boolean(env.DEEPSEEK_INFERENCE_URL),searchConfigured:true,pluginsEnabled:true,githubAppConfigured:Boolean(env.GITHUB_APP_ID&&env.GITHUB_APP_PRIVATE_KEY),model:backend==="deepseek"?"DeepSeek-R1-Distill-Qwen-1.5B":"FCT",modelVersion:backend==="deepseek"?"1.5B":"1.2.0",memoryEnabled:Boolean(env.DB)},200,request,env);}
  if(url.pathname.startsWith("/api/connections/"))return handleConnectedAppsRequest(request,env,url);
  if(url.pathname.startsWith("/api/auth/"))return handleAuthRequest(request,env,url);
