@@ -21,12 +21,12 @@ function safeEqual(left, right) {
 
 function readBearer(request) {
   const value = request.headers.get("authorization") || "";
-  const match = /^Bearer (\\S+)$/.exec(value);
+  const match = /^Bearer (\S+)$/.exec(value);
   return match?.[1] || "";
 }
 
 function validWorkdayId(value) {
-  return typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(value);
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
 async function readJson(request) {
@@ -155,7 +155,7 @@ export async function handleCompanyStateRequest(request, env, url) {
     if (url.pathname === base && request.method === "POST") {
       return await createWorkday(env.DB, await readJson(request));
     }
-    const collection = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})$/);
+    const collection = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})$/);
     if (collection && request.method === "GET") {
       const workday = await getWorkday(env.DB, collection[1]);
       return workday ? json(workday) : json({ error: "Workday not found." }, 404);
@@ -163,11 +163,11 @@ export async function handleCompanyStateRequest(request, env, url) {
     if (collection && request.method === "PATCH") {
       return await patchWorkday(env.DB, collection[1], await readJson(request));
     }
-    const agent = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})\\/agents\\/([A-Z][0-9]+)$/);
+    const agent = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/agents\/([A-Z][0-9]+)$/);
     if (agent && request.method === "PUT") {
       return await transitionAgent(env.DB, agent[1], agent[2], await readJson(request));
     }
-    const events = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})\\/events$/);
+    const events = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/events$/);
     if (events && request.method === "POST") {
       return await appendEvent(env.DB, events[1], await readJson(request));
     }
