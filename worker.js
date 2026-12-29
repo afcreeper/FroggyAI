@@ -399,10 +399,10 @@ async function runGeneratedMcpCalls(env,messages,options,request,auth,initialRes
  const working=messages.slice();
  if(working.length&&working[0].role==="system")working[0]={...working[0],content:String(working[0].content||"")+"\n\nWhen connected MCP access is needed, execute it: output exactly one mcp_call: tool_name(arg=\"value\") command line and nothing else. Do not print commands as ordinary text. After each tool result, continue the task and issue another command if needed."};
  for(let attempt=0;attempt<4;attempt++){
-  const call=parseMcpCallRequest(reply);
+  const call=parseMcpCallRequest(reply)||parseGithubToolRequest(reply);
   if(!call)return {reply,neurons,githubActivities:activities};
   if(call.invalid)return {reply:"I couldn't safely interpret the generated MCP command. Please try the request again.",neurons,githubActivities:activities};
-  const invoked=await executeMcpConsoleCommand(request,env,auth,reply);
+  const invoked=await executeMcpConsoleCommand(request,env,auth,call);
   activities.push(...(invoked.activities||[]));
   if(invoked.mcp?.approvalRequired)return {reply:invoked.reply,neurons,githubActivities:activities};
   let toolData;
@@ -422,7 +422,7 @@ async function runGeneratedMcpCalls(env,messages,options,request,auth,initialRes
   reply=String(next.reply||"").trim();
   if(Number.isFinite(next.neurons))neurons=(neurons||0)+next.neurons;
  }
- if(parseMcpCallRequest(reply))return {reply:"I reached the MCP tool-call limit for this message. Please narrow the request and try again.",neurons,githubActivities:activities};
+ if(parseMcpCallRequest(reply)||parseGithubToolRequest(reply))return {reply:"I reached the MCP tool-call limit for this message. Please narrow the request and try again.",neurons,githubActivities:activities};
  return {reply,neurons,githubActivities:activities};
 }
 
@@ -438,9 +438,8 @@ function parseMcpCallCommand(reply){
  // Be tolerant of model wrappers such as a short preamble or Markdown fences,
  // but execute only a complete line that explicitly starts with mcp_call.
  // Models sometimes emit several commands at once; execute the first only.
- const commandLine=source.split(/\r?\n/).map((line)=>line.trim()).find((line)=>/^mcp_call\s*:/i.test(line));
+ const commandLine=source.split(/\r?\n/).map((line)=>line.trim().replace(/^```(?:[a-z0-9_-]+)?\s*/i,"").replace(/\s*```$/,"").trim()).find((line)=>/^mcp_call\s*:/i.test(line));
  if(!commandLine)return null;
- if(!commandLine)return {invalid:true,error:"Malformed mcp_call syntax. Use: mcp_call: tool_name(arg1=\"value\", arg2=123)"};
  const match=commandLine.match(/^mcp_call\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/i);
  if(!match)return {invalid:true,error:"Malformed mcp_call syntax. Use: mcp_call: tool_name(arg1=\"value\", arg2=123)"};
  // Accept the common GitHub MCP alias used by some model responses.
@@ -663,7 +662,7 @@ function formatMcpConsoleReply(toolName,rpcPayload){
 export async function executeMcpConsoleCommand(request,env,auth,rawCommand){
  const activities=[];
  const log=(action,detail,status="done")=>activities.push({action:String(action).slice(0,80),detail:String(detail||"").slice(0,180),status});
- const parsed=parseMcpCallCommand(rawCommand);
+ const parsed=rawCommand&&typeof rawCommand==="object"&&!Array.isArray(rawCommand)?rawCommand:parseMcpCallCommand(rawCommand);
  if(!parsed||parsed.invalid){
   const msg=parsed?.error||"Invalid MCP command. Use: mcp_call: github_list_files(owner=\"afcreeper\", repo=\"FroggyAI\")";
   log("MCP command rejected",msg,"error");
