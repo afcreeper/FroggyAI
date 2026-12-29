@@ -25,7 +25,7 @@ async function callFCT14(env,messages,options={}){
  const endpoint=env.FCT14_API_URL.replace(/\/$/,"")+"/generate";
  const headers={"content-type":"application/json"};
  if(env.FCT14_API_TOKEN)headers.authorization="Bearer "+env.FCT14_API_TOKEN;
- const response=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify({messages,max_new_tokens:options.max_newTokens||192,temperature:options.temperature??0.8,top_k:options.top_k??40})});
+ const response=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify({messages,max_new_tokens:Math.min(512,options.max_newTokens||192),temperature:options.temperature??0.8,top_k:options.top_k??40})});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw new Error(data.detail||data.error||"FCT 1.4 inference service returned an error.");
  if(typeof data.reply!=="string"||!data.reply.trim())throw new Error("FCT 1.4 returned an empty response.");
@@ -812,7 +812,7 @@ async function runGithubChat(env,messages,options,auth,sourceRequest=null){
 }
 async function api(request,env,url){
  if(url.pathname==="/mcp")return handleMcpRequest(request,env,createMcpHandlers(env)); 
- if(url.pathname==="/api/status"&&request.method==="GET"){const backend=selectedChatModel(env);const modelNames={gemma:"Gemma 4 26B A4B",fct14:"FCT 1.4 Experimental",deepseek:"DeepSeek-R1-Distill-Qwen-1.5B",fct:"FCT Legacy"};return json({passwordConfigured:Boolean(env.APP_PASSWORD),authEnabled:true,googleOAuthConfigured:isGoogleOAuthConfigured(env),emailConfigured:isEmailConfigured(env),legacyPasswordConfigured:Boolean(env.APP_PASSWORD),fctConfigured:Boolean(env.FCT_API_URL),fct14Configured:Boolean(env.FCT14_API_URL),deepseekConfigured:Boolean(env.DEEPSEEK_INFERENCE_URL),searchConfigured:true,pluginsEnabled:true,githubAppConfigured:Boolean(env.GITHUB_APP_ID&&env.GITHUB_APP_PRIVATE_KEY),defaultModel:backend,model:modelNames[backend]||modelNames.gemma,modelVersion:backend==="deepseek"?"1.5B":backend==="fct14"?"1.4 (experimental)":backend==="fct"?"1.2.0":"26B A4B",memoryEnabled:Boolean(env.DB)},200,request,env);}
+ if(url.pathname==="/api/status"&&request.method==="GET"){const backend=selectedChatModel(env);const modelNames={gemma:"Gemma 4 26B A4B",fct14:"FCT 1.4 Experimental",deepseek:"DeepSeek-R1-Distill-Qwen-1.5B",fct:"FCT Legacy"};return json({passwordConfigured:Boolean(env.APP_PASSWORD),authEnabled:true,googleOAuthConfigured:isGoogleOAuthConfigured(env),emailConfigured:isEmailConfigured(env),legacyPasswordConfigured:Boolean(env.APP_PASSWORD),fctConfigured:Boolean(env.FCT_API_URL),fct14Configured:Boolean(env.FCT14_API_URL&&env.FCT14_API_TOKEN),deepseekConfigured:Boolean(env.DEEPSEEK_INFERENCE_URL),searchConfigured:true,pluginsEnabled:true,githubAppConfigured:Boolean(env.GITHUB_APP_ID&&env.GITHUB_APP_PRIVATE_KEY),defaultModel:backend,model:modelNames[backend]||modelNames.gemma,modelVersion:backend==="deepseek"?"1.5B":backend==="fct14"?"1.4 (experimental)":backend==="fct"?"1.2.0":"26B A4B",memoryEnabled:Boolean(env.DB)},200,request,env);}
  if(url.pathname.startsWith("/api/connections/"))return handleConnectedAppsRequest(request,env,url);
  if(url.pathname.startsWith("/api/auth/"))return handleAuthRequest(request,env,url);
  if(url.pathname==="/api/plugins/github/callback"&&request.method==="GET")return handleGithubCallback(request,env,url);
@@ -915,7 +915,7 @@ async function api(request,env,url){
   const requestedModel=String(data.model||"").toLowerCase();
   if(requestedModel&&!["gemma","fct14","deepseek"].includes(requestedModel))return json({error:"Unknown model selection."},400,request,env);
   const backend=selectedChatModel(env,requestedModel);
-  if(backend==="fct14"&&!env.FCT14_API_URL)return json({error:"FCT 1.4 is not available yet. Configure FCT14_API_URL after hosting a trained FCT 1.4 checkpoint."},503,request,env);
+  if(backend==="fct14"&&(!env.FCT14_API_URL||!env.FCT14_API_TOKEN))return json({error:"FCT 1.4 is not available yet. Host a trained FCT 1.4 checkpoint and configure both FCT14_API_URL and the FCT14_API_TOKEN Worker secret."},503,request,env);
   if(backend==="deepseek"&&!env.DEEPSEEK_INFERENCE_URL)return json({error:"DeepSeek is not configured on this FroggyAI deployment."},503,request,env);
   const thinkingMode=(data.thinkingMode===true||slashThink)&&backend==="gemma";
   const memorySaved=await saveAutomaticMemories(env,latestUserMessage,data.autoSaveMemories!==false,auth);
