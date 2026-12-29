@@ -159,9 +159,20 @@ async function patchWorkday(db, id, data) {
   if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
   let result;
   if (data.status === "active" && typeof data.started_at === "string" && Number.isFinite(Date.parse(data.started_at))) {
-    result = await db.prepare(
-      "UPDATE company_workdays SET status = 'active', started_at = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'waking' AND version = ? AND decision = 'approved'"
-    ).bind(data.started_at, id, expected).run();
+    const startedAt = new Date(data.started_at).toISOString();
+    const reviewAt = new Date(Date.parse(startedAt) + 5 * 60 * 60 * 1000).toISOString();
+    // D1 batch is transactional: the active transition and its durable review
+    // job either both commit or neither does. This prevents an active workday
+    // from being left without its five-hour review after a partial failure.
+    const batch = await db.batch([
+      db.prepare(
+        "UPDATE company_workdays SET status = 'active', started_at = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'waking' AND version = ? AND decision = 'approved'"
+      ).bind(startedAt, id, expected),
+      db.prepare(
+        "INSERT OR IGNORE INTO company_runtime_jobs (job_id, workday_id, job_type, status, run_at) SELECT ?, workday_id, 'shutdown_review', 'pending', ? FROM company_workdays WHERE workday_id = ? AND status = 'active' AND started_at = ?"
+      ).bind(`shutdown-review:${id}`, reviewAt, id, startedAt)
+    ]);
+    result = batch[0];
   } else if (data.status === "shutdown") {
     const remaining = await db.prepare("SELECT COUNT(*) AS count FROM company_agents WHERE workday_id = ? AND status <> 'idle'").bind(id).first();
     if (Number(remaining?.count) !== 0) return json({ error: "All agents must be idle before workday shutdown." }, 409);
@@ -176,12 +187,6 @@ async function patchWorkday(db, id, data) {
     if (data.status === "active" && current?.status === "active") return json({ workday: current, already_active: true });
     if (data.status === "shutdown" && current?.status === "shutdown") return json({ workday: current, already_shutdown: true });
     return json({ error: "Workday version conflict or invalid transition." }, 409);
-  }
-  if (data.status === "active") {
-    const reviewAt = new Date(Date.parse(data.started_at) + 5 * 60 * 60 * 1000).toISOString();
-    await db.prepare(
-      "INSERT OR IGNORE INTO company_runtime_jobs (job_id, workday_id, job_type, status, run_at) VALUES (?, ?, 'shutdown_review', 'pending', ?)"
-    ).bind(`shutdown-review:${id}`, id, reviewAt).run();
   }
   return json({ workday: await getWorkday(db, id) });
 }
