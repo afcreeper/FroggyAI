@@ -9,5 +9,5 @@ binding = "AI"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "froggyai"
+database_name = "froggyai-memory"
 database_id = "ded54a11-278b-4698-bbba-18631a40463d"
