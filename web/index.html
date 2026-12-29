@@ -750,7 +750,7 @@
           </span>
           <div>
             <h2 id="plugins-title">Plugin Manager</h2>
-            <span class="modal-header-subtitle">Extensions, permissions, approvals &amp; audit history</span>
+            <span class="modal-header-subtitle">Extensions, permissions &amp; audit history</span>
           </div>
         </div>
         <button type="button" class="icon-btn" id="close-plugins" aria-label="Close plugins">
@@ -812,7 +812,7 @@
             <div class="panel-heading">
               <div>
                 <h3>Installed plugins</h3>
-                <p class="panel-desc">Enable or disable standalone FroggyAI plugins. Disabled plugins cannot execute tools or pending approvals.</p>
+                <p class="panel-desc">Enable or disable standalone FroggyAI plugins. Disabled plugins cannot execute tools.</p>
               </div>
             </div>
             <div id="plugins-list" class="plugin-list"></div>
@@ -917,7 +917,7 @@
             <div class="panel-heading">
               <div>
                 <h3>Granular GitHub permissions</h3>
-                <p class="panel-desc">Every action is independently set to Allow, Ask, or Deny and enforced server-side. GitHub App permissions remain the hard maximum boundary.</p>
+                <p class="panel-desc">Every action is independently set to Allow or Deny and enforced server-side. Permitted writes execute without manual approval. GitHub App permissions remain the hard maximum boundary.</p>
               </div>
             </div>
 
@@ -948,7 +948,6 @@
               <div class="filter-chips" role="group" aria-label="Filter by permission state" id="perm-filter-chips">
                 <button type="button" class="filter-chip active" data-perm-filter="all">All</button>
                 <button type="button" class="filter-chip" data-perm-filter="allow">Allow</button>
-                <button type="button" class="filter-chip" data-perm-filter="ask">Ask</button>
                 <button type="button" class="filter-chip" data-perm-filter="deny">Deny</button>
               </div>
               <button type="button" class="btn btn-ghost btn-sm" id="perm-toggle-all-btn">Collapse all</button>
@@ -956,7 +955,7 @@
 
             <div class="perm-bulk-bar">
               <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-read">Enable all read</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-ask">Writes → Ask</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-ask">Allow ordinary writes</button>
               <button type="button" class="btn btn-danger-outline btn-sm" id="perm-preset-deny">Deny all</button>
               <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-reset">Reset defaults</button>
               <button type="button" class="btn btn-primary btn-sm" id="perm-save-btn">Save permissions</button>
@@ -972,7 +971,7 @@
             <div class="panel-heading">
               <div>
                 <h3>Approvals</h3>
-                <p class="panel-desc">Each approval authorizes exactly one operation and never grants future permissions. Write operations pause here until you approve.</p>
+                <p class="panel-desc">Manual approvals are disabled. Ordinary permitted write operations execute immediately; explicit Deny rules and platform permission boundaries remain enforced.</p>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="approvals-refresh-btn">
                 <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"/></svg>
