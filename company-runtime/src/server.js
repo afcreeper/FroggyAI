@@ -8,7 +8,7 @@ import { runWakeSequence } from "./wake-orchestrator.js";
 function authorized(request, expectedToken) {
   if (!expectedToken) return false;
   const value = request.headers.authorization || "";
-  const match = /^Bearer (\\S+)$/.exec(value);
+  const match = /^Bearer (\S+)$/.exec(value);
   if (!match) return false;
   const actual = Buffer.from(match[1]);
   const expected = Buffer.from(expectedToken);
