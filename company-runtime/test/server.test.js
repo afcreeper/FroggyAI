@@ -150,3 +150,55 @@ test("Tod test chat requires a non-empty message", async () => {
     assert.match((await response.json()).error, /non-empty message/);
   });
 });
+
+test("approved wake-up runs the durable sequential orchestration", async () => {
+  const transitions = [];
+  const events = [];
+  let workday;
+  const state = {
+    async getWorkday() {
+      if (!workday) throw Object.assign(new Error("Not found"), { status: 404 });
+      return structuredClone(workday);
+    },
+    async createWorkday(id, payload) {
+      workday = { workday_id: id, version: 1, ...payload };
+      return { workday: structuredClone(workday) };
+    },
+    async transitionAgent(id, agentId, status, sequence) {
+      transitions.push({ agentId, status, sequence });
+      const agent = workday.agents.find((item) => item.agent_id === agentId);
+      agent.status = status;
+    },
+    async appendEvent(id, event) { events.push(event); return { stored: true }; },
+    async updateWorkday(id, patch, expectedVersion) {
+      workday = { ...workday, ...patch, version: (workday.version || 0) + 1 };
+      return { workday: structuredClone(workday) };
+    }
+  };
+  await withServer({
+    COMPANY_WORKFLOW_TOKEN: "secret",
+    GEMINI_API_KEY: "test-key",
+    COMPANY_STATE_API_URL: "https://state.example.test",
+    COMPANY_STATE_API_TOKEN: "state-token"
+  }, {
+    state,
+    decide: async () => ({ decision: "approved", reason: "Approved for work." })
+  }, async (base) => {
+    const response = await fetch(base + "/api/company/wakeup", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ trigger: "scheduled", source: "github-actions", include_weekends: true })
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, "active");
+    assert.equal(body.agents_changed, true);
+    assert.equal(transitions.length, 15);
+    assert.equal(events.length, 2);
+    assert.equal(transitions[0].agentId, "M1");
+    assert.equal(transitions.at(-1).agentId, "J8");
+  });
+});
