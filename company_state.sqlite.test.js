@@ -65,7 +65,6 @@ function createD1() {
     },
     close() { sqlite.close(); }
   };
-  // Capture bound values on each D1-style prepared statement for batch execution.
   const originalPrepare = db.prepare;
   const statementValues = new WeakMap();
   db.prepare = (sql) => {
@@ -107,11 +106,9 @@ test("real SQLite migrations persist activation and its five-hour review job ato
     assert.equal(workday.status, "active");
     assert.equal(workday.agents.length, 15);
     const row = await db.prepare("SELECT job_id, status, run_at FROM company_runtime_jobs").bind().first();
-    assert.deepEqual(row, {
-      job_id: "shutdown-review:2026-12-29",
-      status: "pending",
-      run_at: "2026-12-29T13:00:00.000Z"
-    });
+    assert.equal(row.job_id, "shutdown-review:2026-12-29");
+    assert.equal(row.status, "pending");
+    assert.equal(row.run_at, "2026-12-29T13:00:00.000Z");
   } finally { db.close(); }
 });
 
@@ -162,6 +159,7 @@ test("real SQLite lease expiry permits recovery and blocks the former owner", as
     });
     assert.equal(completed.status, 200);
     const stored = await db.prepare("SELECT status, attempts FROM company_runtime_jobs").bind().first();
-    assert.deepEqual(stored, { status: "completed", attempts: 2 });
+    assert.equal(stored.status, "completed");
+    assert.equal(stored.attempts, 2);
   } finally { db.close(); }
 });
