@@ -1,0 +1,95 @@
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+export class CompanyStateApiError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.name = "CompanyStateApiError";
+    this.status = status;
+  }
+}
+
+function cleanBaseUrl(value) {
+  const url = String(value || "").trim().replace(/\/+$/, "");
+  if (!url) throw new TypeError("COMPANY_STATE_API_URL is required.");
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" && parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+    throw new TypeError("Company state API must use HTTPS.");
+  }
+  return url;
+}
+
+export function createCompanyStateClient({
+  baseUrl,
+  token,
+  fetchImpl = fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+}) {
+  const root = cleanBaseUrl(baseUrl);
+  const secret = String(token || "").trim();
+  if (!secret) throw new TypeError("COMPANY_STATE_API_TOKEN is required.");
+  if (typeof fetchImpl !== "function") throw new TypeError("fetch implementation is required.");
+
+  async function request(path, { method = "GET", body, idempotencyKey } = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const headers = {
+        authorization: `Bearer ${secret}`,
+        accept: "application/json"
+      };
+      if (body !== undefined) headers["content-type"] = "application/json";
+      if (idempotencyKey) headers["idempotency-key"] = String(idempotencyKey);
+      const response = await fetchImpl(`${root}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = typeof data.error === "string" ? data.error : "Company state API request failed.";
+        throw new CompanyStateApiError(message, response.status);
+      }
+      return data;
+    } catch (error) {
+      if (error instanceof CompanyStateApiError) throw error;
+      if (error?.name === "AbortError") throw new CompanyStateApiError("Company state API request timed out.", 504);
+      throw new CompanyStateApiError("Company state API is unavailable.", 502);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  return Object.freeze({
+    getWorkday: (workdayId) => request(`/api/company/state/workdays/${encodeURIComponent(workdayId)}`),
+    createWorkday: (workdayId, payload) => request("/api/company/state/workdays", {
+      method: "POST",
+      body: { workday_id: workdayId, ...payload },
+      idempotencyKey: `workday-create:${workdayId}`
+    }),
+    transitionAgent: (workdayId, agentId, status, sequence) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/agents/${encodeURIComponent(agentId)}`,
+      {
+        method: "PUT",
+        body: { status, sequence },
+        idempotencyKey: `agent-transition:${workdayId}:${agentId}:${status}`
+      }
+    ),
+    appendEvent: (workdayId, event) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/events`,
+      {
+        method: "POST",
+        body: event,
+        idempotencyKey: event.event_id
+      }
+    ),
+    updateWorkday: (workdayId, patch, expectedVersion) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}`,
+      {
+        method: "PATCH",
+        body: { ...patch, expected_version: expectedVersion },
+        idempotencyKey: patch.operation_id
+      }
+    )
+  });
+}
