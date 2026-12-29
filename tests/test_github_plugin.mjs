@@ -562,6 +562,40 @@ test("agent isolation, repo override precedence, and GitHub App max-scope bounda
     "ask"
   );
 
+  // The owner-authorized MCP agent executes ordinary writes without Ask approvals.
+  const mcpWrite = resolvePermissionDecision({
+    actionId: "code.create_file",
+    agentId: "mcp-connected-app",
+    repoFullName: "afcreeper/FroggyAI",
+    rules: [{ scope_type: "default", agent_id: "", repo_full_name: "", action_id: "code.create_file", decision: "ask" }],
+    enforceGithubBoundary: false,
+  });
+  assert.equal(mcpWrite.decision, "allow");
+  const mcpIssueWrite = resolvePermissionDecision({
+    actionId: "issue.create",
+    agentId: "mcp-connected-app",
+    repoFullName: "afcreeper/FroggyAI",
+    rules: [{ scope_type: "default", agent_id: "", repo_full_name: "", action_id: "issue.create", decision: "ask" }],
+    enforceGithubBoundary: false,
+  });
+  assert.equal(mcpIssueWrite.decision, "allow");
+  const explicitDeny = resolvePermissionDecision({
+    actionId: "code.create_file",
+    agentId: "mcp-connected-app",
+    repoFullName: "afcreeper/FroggyAI",
+    rules: [{ scope_type: "agent_repo", agent_id: "mcp-connected-app", repo_full_name: "afcreeper/FroggyAI", action_id: "code.create_file", decision: "deny" }],
+    enforceGithubBoundary: false,
+  });
+  assert.equal(explicitDeny.decision, "deny");
+  const destructiveStillDenied = resolvePermissionDecision({
+    actionId: "repo.delete",
+    agentId: "mcp-connected-app",
+    repoFullName: "afcreeper/FroggyAI",
+    rules: [],
+    enforceGithubBoundary: false,
+  });
+  assert.equal(destructiveStillDenied.decision, "deny");
+
   // GitHub App max-scope boundary caps plugin allow to deny
   const capped = resolvePermissionDecision({
     actionId: "admin.edit_settings",
