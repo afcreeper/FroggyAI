@@ -307,7 +307,7 @@ test("executes a model-generated mcp_call instead of displaying the command, the
       async run(_model, input) {
         modelInputs.push(input);
         if (modelInputs.length === 1) {
-          return { choices: [{ message: { content: "mcp_call: froggyai_status()" } }] };
+          return { choices: [{ message: { content: "mcp_call: froggyai_status()\\nmcp_call: froggyai_status()" } }] };
         }
         return { choices: [{ message: { content: "FroggyAI is online and its status tool ran successfully." } }] };
       },
@@ -331,7 +331,7 @@ test("executes a model-generated mcp_call instead of displaying the command, the
   assert.doesNotMatch(data.reply, /^mcp_call:/i);
   assert.ok(data.githubActivities.some((item) => item.action === "Discovering MCP tools" && item.status === "done"));
   assert.match(modelInputs[1].messages.at(-1).content, /FroggyAI/);
-  assert.match(modelInputs[1].messages.at(-1).content, /online/);
+  assert.match(modelInputs[1].messages.at(-1).content, /online/);\n  assert.equal((modelInputs[1].messages.at(-1).content.match(/Tool froggyai_status result/g)||[]).length, 2, "both independent MCP calls should be returned to the model together");
 });
 
 test("mcp.js forwards top-level arguments directly and redacts secrets on error", async () => {
