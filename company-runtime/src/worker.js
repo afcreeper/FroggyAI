@@ -6,7 +6,7 @@ import { runShutdownSequence } from "./shutdown-orchestrator.js";
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
 
-async function withLeaseHeartbeat({ state, jobId, workerId, work, intervalMs = 30_000, log = () => {} }) {
+export async function withLeaseHeartbeat({ state, jobId, workerId, work, intervalMs = 30_000, log = () => {} }) {
   let renewalInFlight = false;
   const timer = setInterval(async () => {
     if (renewalInFlight) return;
