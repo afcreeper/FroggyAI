@@ -96,3 +96,61 @@ export async function requestWorkdayDecision({
   }
   return Object.freeze({ decision: decision.decision, reason: decision.reason.trim() });
 }
+
+
+export async function requestShutdownDecision({
+  apiKey,
+  model = DEFAULT_MODEL,
+  fetchImpl = fetch,
+  workday,
+  workdayId,
+  now = new Date(),
+  timing
+}) {
+  if (!workday || typeof workday !== "object" || !workday.started_at) {
+    throw new TypeError("A persisted active workday is required for shutdown review.");
+  }
+  if (!timing || !Number.isFinite(timing.elapsedMs)) {
+    throw new TypeError("Durable workday timing is required for shutdown review.");
+  }
+  const elapsedHours = (timing.elapsedMs / 3_600_000).toFixed(2);
+  const resultText = await callGemini({
+    apiKey,
+    model,
+    fetchImpl,
+    systemText: "You are Tod, the boss of The Pond. Decide whether to continue the current development work session or end it. The hard minimum session duration is two hours and must never be violated. Five hours is a review checkpoint, not an automatic shutdown. If meaningful work remains or the situation is unclear, choose continue. Return only the required structured decision. Do not claim agents have shut down; this call only makes the decision.",
+    contents: [{
+      role: "user",
+      parts: [{ text: [
+        `Review The Pond workday ${workdayId || workday.workday_id || "unknown"}.`,
+        `Current time: ${now.toISOString()}.`,
+        `Session started: ${workday.started_at}.`,
+        `Elapsed hours: ${elapsedHours}.`,
+        `Minimum duration reached: ${timing.minimumReached ? "yes" : "no"}.`,
+        `Five-hour review target reached: ${timing.targetReached ? "yes" : "no"}.`,
+        "Choose continue if work remains or more review is needed; choose end only when the session should close."
+      ].join("\\n") }]
+    }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          decision: { type: "STRING", enum: ["continue", "end"] },
+          reason: { type: "STRING" }
+        },
+        required: ["decision", "reason"],
+        propertyOrdering: ["decision", "reason"]
+      }
+    }
+  });
+  let decision;
+  try { decision = JSON.parse(resultText); } catch { throw new Error("Gemini returned invalid shutdown decision JSON."); }
+  if (!["continue", "end"].includes(decision.decision) || typeof decision.reason !== "string" || !decision.reason.trim()) {
+    throw new Error("Gemini shutdown decision did not match the required schema.");
+  }
+  if (!timing.minimumReached && decision.decision === "end") {
+    return Object.freeze({ decision: "continue", reason: "The two-hour minimum session duration has not been reached." });
+  }
+  return Object.freeze({ decision: decision.decision, reason: decision.reason.trim() });
+}
