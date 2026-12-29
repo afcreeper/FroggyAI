@@ -5,16 +5,17 @@ function statusOf(workday, agentId) {
 }
 
 /**
- * Persist an orderly shutdown. Juniors stop first, followed by senior
- * engineers and management, so coordination remains available during wind-down.
- * The state API is responsible for atomic, idempotent ordered transitions.
+ * Shutdown intent is persisted before the first agent transition. A restarted
+ * worker sees shutdown_started_at and resumes the remaining reverse-order
+ * transitions without asking Tod to reconsider an already-approved shutdown.
  */
 export async function runShutdownSequence({
   state,
   workdayId,
   decide,
   now = new Date(),
-  reviewRequested = false
+  reviewRequested = false,
+  assertLease = async () => {}
 }) {
   if (!state || typeof state.getWorkday !== "function") {
     throw new TypeError("A durable state client is required.");
@@ -23,7 +24,8 @@ export async function runShutdownSequence({
     throw new TypeError("Tod's shutdown decision function is required.");
   }
 
-  const workday = await state.getWorkday(workdayId);
+  await assertLease();
+  let workday = await state.getWorkday(workdayId);
   if (workday.status === "shutdown") {
     return { workdayId, status: "shutdown", agentsChanged: false, resumed: true };
   }
@@ -34,43 +36,59 @@ export async function runShutdownSequence({
     throw new Error("Active workday is missing its durable start time.");
   }
 
-  const timing = evaluateShutdownRequest({
-    startedAt: workday.started_at,
-    now,
-    geminiDecision: "continue"
-  }).timing;
+  let timing;
+  let reason = "";
+  const resuming = Boolean(workday.shutdown_started_at);
+  if (!resuming) {
+    timing = evaluateShutdownRequest({
+      startedAt: workday.started_at,
+      now,
+      geminiDecision: "continue"
+    }).timing;
 
-  if (!timing.minimumReached) {
-    return { workdayId, status: "minimum_not_reached", agentsChanged: false, timing };
+    if (!timing.minimumReached) {
+      return { workdayId, status: "minimum_not_reached", agentsChanged: false, timing };
+    }
+    if (!timing.targetReached && !reviewRequested) {
+      return { workdayId, status: "review_not_due", agentsChanged: false, timing };
+    }
+
+    await assertLease();
+    const decision = await decide({ workday, workdayId, now, timing });
+    await assertLease();
+    const evaluation = evaluateShutdownRequest({
+      startedAt: workday.started_at,
+      now,
+      geminiDecision: decision?.decision
+    });
+    if (!evaluation.allowed) {
+      return {
+        workdayId,
+        status: evaluation.status,
+        agentsChanged: false,
+        timing: evaluation.timing,
+        reason: String(decision?.reason || "")
+      };
+    }
+    reason = String(decision?.reason || "");
+
+    // This CAS marker is the durable point of no return. After it succeeds,
+    // every retry resumes shutdown and never asks Tod for a conflicting answer.
+    await assertLease();
+    const marked = await state.updateWorkday(workdayId, {
+      shutdown_started: true,
+      operation_id: `shutdown-started:${workdayId}`
+    }, workday.version);
+    workday = marked.workday || await state.getWorkday(workdayId);
+  } else {
+    timing = evaluateShutdownRequest({
+      startedAt: workday.started_at,
+      now,
+      geminiDecision: "end"
+    }).timing;
   }
 
-  // Five hours is the normal checkpoint. Tod may still request an early
-  // shutdown after the hard two-hour minimum has elapsed.
-  if (!timing.targetReached && !reviewRequested) {
-    return {
-      workdayId,
-      status: "review_not_due",
-      agentsChanged: false,
-      timing
-    };
-  }
-
-  const decision = await decide({ workday, workdayId, now, timing });
-  const evaluation = evaluateShutdownRequest({
-    startedAt: workday.started_at,
-    now,
-    geminiDecision: decision?.decision
-  });
-  if (!evaluation.allowed) {
-    return {
-      workdayId,
-      status: evaluation.status,
-      agentsChanged: false,
-      timing: evaluation.timing,
-      reason: String(decision?.reason || "")
-    };
-  }
-
+  await assertLease();
   await state.appendEvent(workdayId, {
     event_id: `shutdown-announced:${workdayId}`,
     type: "tod_shutdown_announcement",
@@ -82,14 +100,21 @@ export async function runShutdownSequence({
   for (let index = 0; index < shutdownOrder.length; index += 1) {
     const agent = shutdownOrder[index];
     if (statusOf(workday, agent.id) === "idle") continue;
+    await assertLease();
     await state.transitionAgent(workdayId, agent.id, "idle", index + 1);
   }
 
+  await assertLease();
+  const latest = await state.getWorkday(workdayId);
+  if (latest.status === "shutdown") {
+    return { workdayId, status: "shutdown", agentsChanged: false, resumed: true };
+  }
   await state.updateWorkday(workdayId, {
     status: "shutdown",
     operation_id: `shutdown-complete:${workdayId}`
-  }, workday.version);
+  }, latest.version);
 
+  await assertLease();
   await state.appendEvent(workdayId, {
     event_id: `shutdown-complete:${workdayId}`,
     type: "shutdown_sequence_completed",
@@ -101,7 +126,8 @@ export async function runShutdownSequence({
     workdayId,
     status: "shutdown",
     agentsChanged: true,
-    timing: evaluation.timing,
-    reason: String(decision?.reason || "")
+    timing,
+    reason,
+    resumed: resuming
   };
 }
