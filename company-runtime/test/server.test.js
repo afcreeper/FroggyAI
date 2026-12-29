@@ -146,7 +146,7 @@ test("Tod test chat requires a non-empty message", async () => {
       },
       body: JSON.stringify({ message: "" })
     });
-    assert.equal(response.status, 502);
+    assert.equal(response.status, 400);
     assert.match((await response.json()).error, /non-empty message/);
   });
 });
