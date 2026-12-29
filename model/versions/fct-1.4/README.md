@@ -92,3 +92,35 @@ including code and Minecraft modding, before considering fine-tuning or release.
 DeepSeek publications can inform design choices, but this implementation is
 written independently; it does not copy DeepSeek source code or use its weights.
 Review upstream licences before reusing any external implementation.
+
+
+## Serve a trained FCT 1.4 checkpoint
+
+The dedicated inference API is separate from the legacy FCT service. Install the
+versioned requirements, then start it from the repository root:
+
+```bash
+pip install -r model/versions/fct-1.4/requirements.txt
+FCT14_CHECKPOINT=model/experiments/fct-1.4-instruct.pt \\
+FCT14_TOKENIZER=model/experiments/fct-1.4/tokenizer.json \\
+FCT14_API_TOKEN='replace-with-a-long-random-secret' \\
+PYTHONPATH=model/versions/fct-1.4 \\
+uvicorn serve:app --host 0.0.0.0 --port 8001
+```
+
+The service exposes `/health` and an authenticated `/generate` endpoint. The
+checkpoint and tokenizer must come from the same FCT 1.4 training run. Do not
+start the service with a randomly initialized or untrained checkpoint and
+expect useful conversation quality.
+
+To connect it to FroggyAI, configure these Cloudflare Worker variables:
+
+- `FCT14_API_URL`: the base URL of this service (without `/generate`).
+- `FCT14_API_TOKEN`: the same bearer token configured on the inference service; store it as a Worker secret.
+
+Then choose **FCT 1.4 Experimental** from the model picker in FroggyAI. The
+option remains disabled until `FCT14_API_URL` is configured. The browser sends
+the selected model with each chat request; the Worker validates the choice and
+routes model calls, web-fetch continuations, and MCP follow-up turns through
+the selected backend. This integration does not train the model or make its
+current experimental weights GPT-3-level.
