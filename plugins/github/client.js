@@ -13,9 +13,16 @@ const TOKEN_CACHE = new Map();
 const SECRET_PATTERNS = [
   /gh[pousr]_[A-Za-z0-9_]{20,}/g,
   /github_pat_[A-Za-z0-9_]{20,}/g,
+  /sk-[A-Za-z0-9_\-]{16,}/g,
+  /AIza[0-9A-Za-z_\-]{20,}/g,
+  /xox[baprs]-[0-9A-Za-z\-]{10,}/g,
+  /cfat_[0-9A-Za-z_\-]{16,}/g,
+  /eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /Bearer\s+[A-Za-z0-9._\-]{16,}/gi,
+  /Bearer\s+[A-Za-z0-9._\-]{12,}/gi,
 ];
+
+const SENSITIVE_KEY_RE = /(?:token|secret|private[_-]?key|api[_-]?key|apikey|password|passcode|authorization|cookie|credential|client[_-]?secret|access[_-]?key)/i;
 
 export function redactSecrets(value) {
   if (typeof value === "string") {
@@ -29,7 +36,7 @@ export function redactSecrets(value) {
   if (value && typeof value === "object") {
     const clean = {};
     for (const [k, v] of Object.entries(value)) {
-      if (/token|secret|private[_-]?key|password|authorization/i.test(k)) {
+      if (SENSITIVE_KEY_RE.test(k)) {
         clean[k] = "[REDACTED]";
       } else {
         clean[k] = redactSecrets(v);

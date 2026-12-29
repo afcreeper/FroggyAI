@@ -209,8 +209,12 @@
   }
 
   function pluginIconId(pluginId) {
-    if (pluginId === "github") return "icon-github";
-    if (pluginId === "web-search") return "icon-globe";
+    const id = String(pluginId || "").toLowerCase();
+    if (id.includes("github")) return "icon-github";
+    if (id.includes("cloudflare")) return "icon-cloudflare";
+    if (id.includes("froggy")) return "icon-frog";
+    if (id === "web-search" || id === "web_fetch") return "icon-globe";
+    if (id.includes("mcp")) return "icon-mcp";
     return "icon-plug";
   }
 

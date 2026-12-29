@@ -72,3 +72,19 @@ mcp_call: github_list_files(owner="afcreeper", repo="FroggyAI")
 - **Authorization & approvals:** If an `Authorization: Bearer` Connected Apps token is supplied, its scopes (`chats:read`, `chats:write`, `github:read`, `github:write`) are strictly enforced. Under a console session without a bearer token, GitHub tools remain restricted to the workspace owner and `afcreeper/FroggyAI`, account tools stay bound to the signed-in user, and write tools continue through the GitHub approval policy (`github_approvals` queue) without modifying the repository until approved.
 - **Output & errors:** Returns the actual redacted MCP JSON result (never leaking tokens/keys) or a clear error for malformed syntax, unknown tools, invalid arguments, authorization failures, or MCP/GitHub server errors.
 - **Model-emitted calls:** In `/github` chat mode, tool calls emitted by Froggy (`mcp_call:` or `FROGGYAI_GITHUB_TOOL:`) also execute through `/mcp` `tools/list` + `tools/call`, and returned data is passed back to the model marked as untrusted reference data.
+
+## Multi-MCP execution & custom servers
+
+`mcp_runtime.js` extends FroggyAI chat with an agentic multi-step, multi-server MCP execution loop:
+
+- **Dynamic multi-server discovery:** Queries the built-in FroggyAI MCP server alongside all enabled custom HTTPS MCP servers (`env.CUSTOM_MCP_SERVERS` and D1 `mcp_servers` table from `migrations/0004_mcp_servers.sql`). Custom server tools are registered under collision-free `mcp__<serverId>__<toolName>` IDs while preserving the original `serverId` and `toolName`. Discovery uses a 60s cache invalidated on plugin/server mutations or `?refresh=1`.
+- **Parallel reads & sequential writes:** Models can invoke multiple tools per turn via `MCP_CALLS: [...]` (or multiple `mcp_call:` lines). Independent read-only tools execute concurrently (default limit `4`), while write operations execute sequentially. If a write hits an `ask` policy, it pauses with `status: "awaiting_approval"` and dependent writes pause as `cancelled` (`pausedForApproval: true`) without executing.
+- **Persistent conversation context:** Completed/failed/approval-paused calls return compact redacted `toolHistory` records so follow-up user messages retain context without re-running tools.
+- **Safety & reliability:** Defaults enforce `maxIterations=8`, `maxToolCalls=20`, `maxDurationMs=60000`, `perCallTimeoutMs=15000`, identical-call repeat blocking (>2), `AbortSignal` cancellation, HTTPS-only SSRF validation (blocking private/loopback/link-local hosts and credentials), and secret redaction across arguments, outputs, errors, and logs.
+- **Server management API (workspace owner only):**
+  - `GET /api/mcp/servers` — list built-in and custom MCP servers (never returns raw env secrets; exposes `hasAuth`).
+  - `POST /api/mcp/servers` — register/update a custom HTTPS MCP server (`authEnvVar` name only, `permissionMode`: `allow | ask | deny`).
+  - `DELETE /api/mcp/servers/:id` — remove a custom MCP server.
+  - `GET /api/mcp/tools?refresh=1` — list discovered tools and server health statuses.
+- **Live SSE streaming on `/api/chat`:** Passing `stream: true` or `Accept: text/event-stream` streams `event: status`, `event: activity` (updating cards live through `waiting`, `running`, `awaiting_approval`, `completed`, `failed`, `cancelled`), `event: final`, and `event: error`.
+

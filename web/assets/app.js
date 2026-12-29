@@ -856,6 +856,9 @@
       content.textContent = text;
     } else {
       renderMarkdown(content, text);
+      if (Array.isArray(options.mcpActivities) && options.mcpActivities.length) {
+        renderMcpActivities(content, options.mcpActivities, `${state.activeChatId || "chat"}:${options.index ?? "m"}`);
+      }
       if (options.sources) renderSources(content, options.sources);
     }
     layout.append(avatar, content);
@@ -864,6 +867,377 @@
       appendAssistantActions(row, text, options);
     }
     return { row, content };
+  }
+
+  function safeMcpIconUrl(raw) {
+    const val = String(raw || "").trim();
+    if (!val || val.length > 500) return "";
+    try {
+      const parsed = new URL(val);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+      const host = parsed.hostname.toLowerCase();
+      if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return "";
+      return parsed.toString();
+    } catch (_e) {
+      return "";
+    }
+  }
+
+  function resolveMcpIconSymbol(iconKey, serverId, serverName) {
+    const hay = `${iconKey || ""} ${serverId || ""} ${serverName || ""}`.toLowerCase();
+    if (hay.includes("github")) return { symbol: "icon-github", cls: "is-github" };
+    if (hay.includes("cloudflare")) return { symbol: "icon-cloudflare", cls: "is-cloudflare" };
+    if (hay.includes("froggyai") || hay.includes("froggy")) return { symbol: "icon-frog", cls: "is-froggyai" };
+    if (hay.includes("globe") || hay.includes("web_fetch") || hay.includes("search")) return { symbol: "icon-globe", cls: "is-web" };
+    return { symbol: "icon-mcp", cls: "is-mcp" };
+  }
+
+  function createMcpPluginIcon(card) {
+    const meta = resolveMcpIconSymbol(card.iconKey, card.serverId, card.serverName);
+    const wrap = document.createElement("span");
+    wrap.className = `mcp-plugin-icon ${meta.cls}`;
+    wrap.setAttribute("aria-hidden", "true");
+    const safeUrl = safeMcpIconUrl(card.iconUrl);
+    if (safeUrl) {
+      const img = document.createElement("img");
+      img.src = safeUrl;
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.addEventListener("error", () => {
+        wrap.replaceChildren(createIcon(meta.symbol, "icon"));
+      }, { once: true });
+      wrap.appendChild(img);
+      return wrap;
+    }
+    wrap.appendChild(createIcon(meta.symbol, "icon"));
+    return wrap;
+  }
+
+  function mcpStatusLabel(status) {
+    const map = {
+      waiting: "Waiting",
+      running: "Running",
+      awaiting_approval: "Awaiting approval",
+      completed: "Completed",
+      failed: "Failed",
+      cancelled: "Cancelled",
+    };
+    return map[status] || "Completed";
+  }
+
+  function formatMcpDuration(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return "";
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+  }
+
+  function formatMcpTime(iso) {
+    if (!iso) return "";
+    try {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return "";
+      return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } catch (_e) {
+      return "";
+    }
+  }
+
+  function renderHighlightedJson(pre, value) {
+    pre.replaceChildren();
+    let text;
+    if (typeof value === "string") {
+      try {
+        text = JSON.stringify(JSON.parse(value), null, 2);
+      } catch (_e) {
+        pre.textContent = value;
+        return;
+      }
+    } else {
+      try {
+        text = JSON.stringify(value, null, 2);
+      } catch (_e) {
+        pre.textContent = String(value);
+        return;
+      }
+    }
+    const tokenRe = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+    let last = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > last) {
+        pre.appendChild(document.createTextNode(text.slice(last, match.index)));
+      }
+      const span = document.createElement("span");
+      if (match[1]) {
+        span.className = match[2] ? "mcp-json-key" : "mcp-json-string";
+        span.textContent = match[1];
+        pre.appendChild(span);
+        if (match[2]) pre.appendChild(document.createTextNode(match[2]));
+      } else if (match[3]) {
+        span.className = match[3] === "null" ? "mcp-json-null" : "mcp-json-bool";
+        span.textContent = match[3];
+        pre.appendChild(span);
+      } else {
+        span.className = "mcp-json-number";
+        span.textContent = match[0];
+        pre.appendChild(span);
+      }
+      last = tokenRe.lastIndex;
+    }
+    if (last < text.length) {
+      pre.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
+  function summarizeMcpCounts(list) {
+    const counts = { completed: 0, running: 0, waiting: 0, awaiting_approval: 0, failed: 0, cancelled: 0 };
+    for (const item of list) {
+      const k = counts[item.status] !== undefined ? item.status : "completed";
+      counts[k]++;
+    }
+    const parts = [];
+    if (counts.completed) parts.push(`${counts.completed} completed`);
+    if (counts.running) parts.push(`${counts.running} running`);
+    if (counts.awaiting_approval) parts.push(`${counts.awaiting_approval} awaiting approval`);
+    if (counts.waiting) parts.push(`${counts.waiting} waiting`);
+    if (counts.failed) parts.push(`${counts.failed} failed`);
+    if (counts.cancelled) parts.push(`${counts.cancelled} cancelled`);
+    return parts.join(", ");
+  }
+
+  function renderMcpActivities(parent, activities, groupKey = "live") {
+    if (!Array.isArray(activities) || !activities.length) return null;
+    const existing = Array.from(parent.querySelectorAll(".mcp-activity-group")).find((el) => el.dataset.groupKey === String(groupKey));
+    const group = existing || document.createElement("section");
+    group.className = "mcp-activity-group";
+    group.dataset.groupKey = groupKey;
+    group.replaceChildren();
+
+    const header = document.createElement("div");
+    header.className = "mcp-group-header";
+    const summary = document.createElement("div");
+    summary.className = "mcp-group-summary";
+    summary.appendChild(createIcon("icon-mcp", "icon-xs"));
+    const title = document.createElement("span");
+    title.textContent = `${activities.length} MCP ${activities.length === 1 ? "activity" : "activities"}`;
+    const meta = document.createElement("span");
+    meta.className = "mcp-group-meta";
+    const countText = summarizeMcpCounts(activities);
+    meta.textContent = countText ? `· ${countText}` : "";
+    summary.append(title, meta);
+
+    const toggleAllBtn = document.createElement("button");
+    toggleAllBtn.type = "button";
+    toggleAllBtn.className = "mcp-toggle-all";
+    const syncToggleAllLabel = () => {
+      const allOpen = activities.every((c) => state.mcpCardExpanded.get(`${groupKey}:${c.id}`) === true);
+      toggleAllBtn.textContent = allOpen ? "Collapse all" : "Expand all";
+    };
+    syncToggleAllLabel();
+
+    const listEl = document.createElement("div");
+    listEl.className = "mcp-activity-list";
+    const cardEls = [];
+
+    activities.forEach((card) => {
+      const cardStateKey = `${groupKey}:${card.id}`;
+      const isExpanded = state.mcpCardExpanded.get(cardStateKey) === true;
+      const cardEl = document.createElement("div");
+      cardEl.className = `mcp-activity-card status-${card.status || "completed"}${isExpanded ? " is-expanded" : ""}`;
+      cardEl.dataset.activityId = String(card.id || "");
+
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "mcp-activity-trigger";
+      trigger.setAttribute("aria-expanded", String(isExpanded));
+
+      const iconEl = createMcpPluginIcon(card);
+      const titleWrap = document.createElement("span");
+      titleWrap.className = "mcp-card-title";
+      const srv = document.createElement("span");
+      srv.className = "mcp-card-server";
+      srv.textContent = card.serverName || "MCP";
+      const sep = document.createElement("span");
+      sep.className = "mcp-card-sep";
+      sep.textContent = "·";
+      const act = document.createElement("span");
+      act.className = "mcp-card-action";
+      act.textContent = card.action || card.toolName || "Tool call";
+      titleWrap.append(srv, sep, act);
+
+      const right = document.createElement("span");
+      right.className = "mcp-card-right";
+      const durText = formatMcpDuration(card.durationMs);
+      if (durText) {
+        const dur = document.createElement("span");
+        dur.className = "mcp-duration";
+        dur.textContent = durText;
+        right.appendChild(dur);
+      }
+      const pill = document.createElement("span");
+      pill.className = `mcp-status-pill is-${card.status || "completed"}`;
+      if (card.status === "running") {
+        const spinner = document.createElement("span");
+        spinner.className = "mcp-spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        pill.appendChild(spinner);
+      }
+      const pillText = document.createElement("span");
+      pillText.textContent = mcpStatusLabel(card.status);
+      pill.appendChild(pillText);
+      const chevron = createIcon("icon-chevron-down", "mcp-chevron");
+      right.append(pill, chevron);
+
+      trigger.append(iconEl, titleWrap, right);
+
+      const panelWrap = document.createElement("div");
+      panelWrap.className = "mcp-panel-wrap";
+      const panelInner = document.createElement("div");
+      panelInner.className = "mcp-panel-inner";
+      const body = document.createElement("div");
+      body.className = "mcp-panel-body";
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "mcp-detail-meta";
+      const addMeta = (label, val) => {
+        if (!val) return;
+        const span = document.createElement("span");
+        const strong = document.createElement("strong");
+        strong.textContent = `${label}: `;
+        span.append(strong, document.createTextNode(val));
+        metaRow.appendChild(span);
+      };
+      addMeta("Server", card.serverName || card.serverId);
+      addMeta("Tool", card.toolName || card.toolId);
+      addMeta("Started", formatMcpTime(card.startedAt));
+      addMeta("Finished", formatMcpTime(card.completedAt));
+      if (durText) addMeta("Duration", durText);
+      body.appendChild(metaRow);
+
+      if (card.description) {
+        const desc = document.createElement("div");
+        desc.className = "mcp-detail-meta";
+        desc.textContent = card.description;
+        body.appendChild(desc);
+      }
+
+      if (card.args !== undefined && card.args !== null) {
+        const sec = document.createElement("div");
+        sec.className = "mcp-detail-section";
+        const lbl = document.createElement("span");
+        lbl.className = "mcp-detail-label";
+        lbl.textContent = "Arguments";
+        const pre = document.createElement("pre");
+        pre.className = "mcp-code-block";
+        renderHighlightedJson(pre, card.args);
+        sec.append(lbl, pre);
+        body.appendChild(sec);
+      }
+
+      if (card.approval) {
+        const aprBox = document.createElement("div");
+        aprBox.className = "mcp-approval-box";
+        const aprTitle = document.createElement("strong");
+        aprTitle.textContent = "Approval required before executing this write action";
+        aprBox.appendChild(aprTitle);
+        if (card.approval.id) {
+          const idLine = document.createElement("span");
+          idLine.textContent = `Approval ID: ${card.approval.id}`;
+          aprBox.appendChild(idLine);
+        }
+        if (card.approval.resource) {
+          const resLine = document.createElement("span");
+          resLine.textContent = `Target: ${card.approval.resource}`;
+          aprBox.appendChild(resLine);
+        }
+        if (card.approval.diffPreview) {
+          const prevLine = document.createElement("span");
+          prevLine.textContent = String(card.approval.diffPreview).slice(0, 320);
+          aprBox.appendChild(prevLine);
+        }
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "mcp-approval-btn";
+        openBtn.textContent = "Review in Plugin Manager";
+        openBtn.addEventListener("click", () => {
+          const pluginsTrigger = $("#open-plugins") || $("[data-open-plugins]");
+          if (pluginsTrigger) pluginsTrigger.click();
+          window.setTimeout(() => {
+            const tab = document.querySelector('#plugins-dialog [data-tab="approvals"]');
+            if (tab) tab.click();
+          }, 80);
+        });
+        aprBox.appendChild(openBtn);
+        body.appendChild(aprBox);
+      }
+
+      if (card.error) {
+        const sec = document.createElement("div");
+        sec.className = "mcp-detail-section";
+        const lbl = document.createElement("span");
+        lbl.className = "mcp-detail-label";
+        lbl.textContent = "Error";
+        const errBox = document.createElement("div");
+        errBox.className = "mcp-error-box";
+        errBox.textContent = String(card.error);
+        sec.append(lbl, errBox);
+        body.appendChild(sec);
+      }
+
+      if (card.result !== undefined && card.result !== null) {
+        const sec = document.createElement("div");
+        sec.className = "mcp-detail-section";
+        const lblRow = document.createElement("div");
+        lblRow.className = "mcp-detail-label-row";
+        const lbl = document.createElement("span");
+        lbl.className = "mcp-detail-label";
+        lbl.textContent = "Result";
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "mcp-toggle-all";
+        copyBtn.textContent = "Copy";
+        copyBtn.addEventListener("click", () => {
+          const text = typeof card.result === "string" ? card.result : JSON.stringify(card.result, null, 2);
+          copyText(text, copyBtn);
+        });
+        lblRow.append(lbl, copyBtn);
+        const pre = document.createElement("pre");
+        pre.className = "mcp-code-block";
+        renderHighlightedJson(pre, card.result);
+        sec.append(lblRow, pre);
+        body.appendChild(sec);
+      }
+
+      panelInner.appendChild(body);
+      panelWrap.appendChild(panelInner);
+      cardEl.append(trigger, panelWrap);
+
+      trigger.addEventListener("click", () => {
+        const next = !cardEl.classList.contains("is-expanded");
+        cardEl.classList.toggle("is-expanded", next);
+        trigger.setAttribute("aria-expanded", String(next));
+        state.mcpCardExpanded.set(cardStateKey, next);
+        syncToggleAllLabel();
+      });
+
+      cardEls.push({ card, cardEl, trigger, cardStateKey });
+      listEl.appendChild(cardEl);
+    });
+
+    toggleAllBtn.addEventListener("click", () => {
+      const shouldExpand = !activities.every((c) => state.mcpCardExpanded.get(`${groupKey}:${c.id}`) === true);
+      cardEls.forEach(({ cardEl, trigger, cardStateKey }) => {
+        cardEl.classList.toggle("is-expanded", shouldExpand);
+        trigger.setAttribute("aria-expanded", String(shouldExpand));
+        state.mcpCardExpanded.set(cardStateKey, shouldExpand);
+      });
+      syncToggleAllLabel();
+    });
+
+    header.append(summary, toggleAllBtn);
+    group.append(header, listEl);
+    if (!existing) parent.appendChild(group);
+    return group;
   }
 
   function appendAssistantActions(row, rawText, options = {}) {
@@ -1043,6 +1417,7 @@
       const { row } = createMessageRow(msg.role, msg.content, {
         index: idx,
         sources: msg.sources,
+        mcpActivities: msg.mcpActivities,
         model: msg.model,
         canRegenerate: isLastAssistant,
       });
@@ -1210,21 +1585,93 @@
         });
       } else {
         const payloadMessages = state.history.map(({ role, content }) => ({ role, content }));
-        data = await api("/api/chat", {
+        const priorToolHistory = [];
+        for (const msg of state.history) {
+          if (msg.role === "assistant" && Array.isArray(msg.toolHistory)) {
+            for (const rec of msg.toolHistory) priorToolHistory.push(rec);
+          }
+        }
+        const liveActivities = [];
+        const liveGroupKey = `${state.activeChatId || "chat"}:${state.history.length}`;
+        const upsertLiveActivity = (card) => {
+          const idx = liveActivities.findIndex((a) => a.id === card.id);
+          if (idx >= 0) liveActivities[idx] = card;
+          else liveActivities.push(card);
+          renderMcpActivities(pending.content, liveActivities, liveGroupKey);
+          scrollToBottom(false);
+        };
+
+        const headers = Object.assign({}, authHeaders(), {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+        });
+        const response = await fetch("/api/chat", {
           method: "POST",
+          headers,
           signal: controller.signal,
           body: JSON.stringify({
             messages: payloadMessages,
+            toolHistory: priorToolHistory.slice(-12),
             autoSaveMemories: $("#auto-memory") ? $("#auto-memory").checked : true,
+            stream: true,
           }),
         });
+        const ctype = String(response.headers.get("content-type") || "").toLowerCase();
+        if (!response.ok) {
+          const errBody = await response.json().catch(() => ({ error: `Request failed (${response.status})` }));
+          throw new Error(errBody.error || errBody.detail || `Request failed (${response.status})`);
+        }
+        if (ctype.includes("text/event-stream") && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let finalData = null;
+          let streamErr = null;
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let sepIdx;
+            while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+              const block = buffer.slice(0, sepIdx);
+              buffer = buffer.slice(sepIdx + 2);
+              let eventName = "message";
+              const dataLines = [];
+              for (const line of block.split(/\r?\n/)) {
+                if (line.startsWith("event:")) eventName = line.slice(6).trim();
+                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+              }
+              if (!dataLines.length) continue;
+              let payload;
+              try { payload = JSON.parse(dataLines.join("\n")); } catch (_e) { continue; }
+              if (eventName === "status" && lblEl && payload.text) {
+                lblEl.textContent = String(payload.text);
+              } else if (eventName === "activity" && payload && payload.id) {
+                upsertLiveActivity(payload);
+              } else if (eventName === "final") {
+                finalData = payload;
+              } else if (eventName === "error") {
+                streamErr = payload?.error || "Stream failed.";
+              }
+            }
+          }
+          if (streamErr) throw new Error(streamErr);
+          if (!finalData) throw new Error("Incomplete response from FroggyAI.");
+          data = finalData;
+        } else {
+          data = await response.json().catch(() => ({ error: "Unexpected response." }));
+        }
       }
 
       const replyText = String(data.reply || "");
       if (Number.isFinite(data.gemmaNeurons)) recordGemmaUsage(data.gemmaNeurons);
       pending.content.replaceChildren();
       renderMarkdown(pending.content, replyText);
-      if (Array.isArray(data.githubActivities) && data.githubActivities.length) {
+      const richActivities = Array.isArray(data.mcpActivities) ? data.mcpActivities : [];
+      const assistantGroupKey = `${state.activeChatId || "chat"}:${state.history.length}`;
+      if (richActivities.length) {
+        renderMcpActivities(pending.content, richActivities, assistantGroupKey);
+      } else if (Array.isArray(data.githubActivities) && data.githubActivities.length) {
         const activity = document.createElement("section");
         activity.className = "github-activity";
         const heading = document.createElement("div");
@@ -1274,6 +1721,8 @@
 
       const entry = { role: "assistant", content: replyText };
       if (Array.isArray(data.sources) && data.sources.length) entry.sources = data.sources;
+      if (richActivities.length) entry.mcpActivities = richActivities;
+      if (Array.isArray(data.toolHistory) && data.toolHistory.length) entry.toolHistory = data.toolHistory;
       if (data.model) entry.model = data.model;
       state.history.push(entry);
       saveActiveConversation();
