@@ -91,6 +91,21 @@ export function createCompanyStateClient({
         idempotencyKey: patch.operation_id
       }
     ),
+    createTask: (workdayId, task) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/tasks`,
+      { method: "POST", body: task, idempotencyKey: task.idempotency_key }
+    ),
+    listTasks: (workdayId) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/tasks`
+    ),
+    claimTask: ({ taskId, agentId, workerId, now = new Date().toISOString(), leaseSeconds = 120 }) => request(
+      "/api/company/state/tasks/claim",
+      { method: "POST", body: { task_id: taskId, agent_id: agentId, worker_id: workerId, now, lease_seconds: leaseSeconds } }
+    ),
+    finishTask: (taskId, { workerId, status, resultSummary, now = new Date().toISOString() }) => request(
+      `/api/company/state/tasks/${encodeURIComponent(taskId)}/finish`,
+      { method: "POST", body: { worker_id: workerId, status, result_summary: resultSummary, now } }
+    ),
     claimJob: ({ workerId, now = new Date().toISOString(), leaseSeconds = 120 }) => request(
       "/api/company/state/jobs/claim",
       { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
