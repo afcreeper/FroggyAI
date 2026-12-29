@@ -164,3 +164,53 @@ test("real SQLite lease expiry permits recovery and blocks the former owner", as
     assert.equal(stored.attempts, 2);
   } finally { db.close(); }
 });
+
+test("durable shutdown intent gates and resumes reverse-order agent transitions", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    const intent = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, operation_id: "shutdown-started:2026-12-29", expected_version: 2 }
+    });
+    assert.equal(intent.status, 200, JSON.stringify(await intent.clone().json()));
+    const marked = await intent.json();
+    assert.ok(marked.workday.shutdown_started_at);
+
+    const first = await call(db, "/api/company/state/workdays/2026-12-29/agents/J8", {
+      method: "PUT", body: { status: "idle", sequence: 1 }
+    });
+    assert.equal(first.status, 200);
+    const outOfOrder = await call(db, "/api/company/state/workdays/2026-12-29/agents/J6", {
+      method: "PUT", body: { status: "idle", sequence: 3 }
+    });
+    assert.equal(outOfOrder.status, 409);
+
+    for (let index = 1; index < roster.length; index += 1) {
+      const agent = roster[roster.length - 1 - index];
+      const response = await call(db, `/api/company/state/workdays/2026-12-29/agents/${agent.agent_id}`, {
+        method: "PUT", body: { status: "idle", sequence: index + 1 }
+      });
+      assert.equal(response.status, 200);
+    }
+    const beforeFinal = await (await call(db, "/api/company/state/workdays/2026-12-29")).json();
+    assert.equal(beforeFinal.agents.filter((agent) => agent.status === "active").length, 0);
+    const closed = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { status: "shutdown", operation_id: "shutdown-complete:2026-12-29", expected_version: beforeFinal.version }
+    });
+    assert.equal(closed.status, 200, JSON.stringify(await closed.clone().json()));
+    assert.equal((await closed.json()).workday.status, "shutdown");
+  } finally { db.close(); }
+});
+
+test("shutdown agent transitions are rejected until durable shutdown intent exists", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    const response = await call(db, "/api/company/state/workdays/2026-12-29/agents/J8", {
+      method: "PUT", body: { status: "idle", sequence: 1 }
+    });
+    assert.equal(response.status, 409);
+  } finally { db.close(); }
+});
