@@ -171,6 +171,14 @@ function fakeJobDatabase(initialJobs = []) {
           throw new Error("Unexpected fake D1 first query: " + sql);
         },
         async run() {
+          if (sql.includes("SET lease_until = ?")) {
+            const [leaseUntil, jobId, workerId, now] = values;
+            const job = jobs.find((item) => item.job_id === jobId && item.status === "running" &&
+              item.worker_id === workerId && item.lease_until > now);
+            if (!job) return { meta: { changes: 0 } };
+            job.lease_until = leaseUntil;
+            return { meta: { changes: 1 } };
+          }
           if (sql.includes("SET status = 'pending'")) {
             const [runAt, jobId, workerId] = values;
             const job = jobs.find((item) => item.job_id === jobId && item.status === "running" && item.worker_id === workerId);
@@ -297,4 +305,32 @@ test("workday activation and five-hour review scheduling use one atomic D1 batch
   assert.match(batchedSql[0], /^UPDATE company_workdays SET status = 'active'/);
   assert.match(batchedSql[1], /INSERT OR IGNORE INTO company_runtime_jobs/);
   assert.match(batchedSql[1], /SELECT .* FROM company_workdays WHERE .*status = 'active'/);
+});
+
+
+test("job leases can be renewed only by the current owner before expiry", async () => {
+  const db = fakeJobDatabase([{
+    job_id: "shutdown-review:2026-12-29",
+    workday_id: "2026-12-29",
+    job_type: "shutdown_review",
+    run_at: "2026-12-29T13:00:00.000Z",
+    status: "running",
+    worker_id: "worker-a",
+    lease_until: "2026-12-29T13:02:00.000Z"
+  }]);
+  const renew = async (workerId, now) => {
+    const req = request("/api/company/state/jobs/shutdown-review:2026-12-29/renew", {
+      method: "POST",
+      body: { worker_id: workerId, now, lease_seconds: 120 }
+    });
+    return handleCompanyStateRequest(req, { DB: db, COMPANY_STATE_API_TOKEN: token }, new URL(req.url));
+  };
+  assert.equal((await renew("worker-b", "2026-12-29T13:01:00.000Z")).status, 409);
+  const renewed = await renew("worker-a", "2026-12-29T13:01:00.000Z");
+  assert.equal(renewed.status, 200);
+  assert.deepEqual(await renewed.json(), {
+    renewed: true,
+    lease_until: "2026-12-29T13:03:00.000Z"
+  });
+  assert.equal((await renew("worker-a", "2026-12-29T13:03:01.000Z")).status, 409);
 });
