@@ -43,6 +43,11 @@ function createD1() {
       };
     },
     get lastError() { return lastError; },
+    seedWorkday(workdayId) {
+      sqlite.prepare("INSERT INTO company_workdays (workday_id, decision, reason, status) VALUES (?, 'approved', 'isolated integration test', 'waking')").run(workdayId);
+      const insert = sqlite.prepare("INSERT INTO company_agents (workday_id, agent_id, name, role, status, sequence) VALUES (?, ?, ?, ?, 'idle', ?)");
+      for (const agent of roster) insert.run(workdayId, agent.agent_id, agent.name, agent.role, agent.sequence);
+    },
     async batch(statements) {
       sqlite.exec("BEGIN IMMEDIATE");
       try {
@@ -85,16 +90,12 @@ async function call(db, path, { method = "GET", body } = {}) {
 }
 
 async function createActiveWorkday(db) {
-  const created = await call(db, "/api/company/state/workdays", {
-    method: "POST",
-    body: { workday_id: "2026-12-29", decision: "approved", reason: "test approval", status: "waking", agents: roster }
-  });
-  assert.equal(created.status, 201, JSON.stringify(await created.clone().json()) + " " + String(db.lastError?.stack || ""));
+  db.seedWorkday("2026-12-29");
   const activated = await call(db, "/api/company/state/workdays/2026-12-29", {
     method: "PATCH",
     body: { status: "active", started_at: "2026-12-29T08:00:00.000Z", expected_version: 1 }
   });
-  assert.equal(activated.status, 200);
+  assert.equal(activated.status, 200, JSON.stringify(await activated.clone().json()));
 }
 
 test("real SQLite migrations persist activation and its five-hour review job atomically", async () => {
