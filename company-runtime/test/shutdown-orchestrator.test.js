@@ -94,3 +94,31 @@ test("already shut down workday is idempotent", async () => {
   assert.equal(result.agentsChanged, false);
   state.client.getWorkday = originalGet;
 });
+
+test("Tod may approve an early shutdown after the two-hour minimum", async () => {
+  const state = makeState();
+  const result = await runShutdownSequence({
+    state: state.client,
+    workdayId: "2026-12-29",
+    now: new Date(START + 2 * 60 * 60 * 1000),
+    reviewRequested: true,
+    decide: async () => ({ decision: "end", reason: "Urgent shutdown approved." })
+  });
+  assert.equal(result.status, "shutdown");
+  assert.equal(state.calls.filter((call) => call[0] === "agent").length, 15);
+});
+
+test("shutdown is blocked before the two-hour minimum even when requested", async () => {
+  const state = makeState();
+  let asked = false;
+  const result = await runShutdownSequence({
+    state: state.client,
+    workdayId: "2026-12-29",
+    now: new Date(START + 2 * 60 * 60 * 1000 - 1),
+    reviewRequested: true,
+    decide: async () => { asked = true; return { decision: "end" }; }
+  });
+  assert.equal(result.status, "minimum_not_reached");
+  assert.equal(asked, false);
+  assert.equal(state.calls.filter((call) => call[0] === "agent").length, 0);
+});
