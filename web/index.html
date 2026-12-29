@@ -371,6 +371,12 @@
         </div>
 
         <div class="topbar-actions">
+          <label class="sr-only" for="model-selector">Choose chat model</label>
+          <select id="model-selector" class="model-select" aria-label="Choose chat model">
+            <option value="gemma">Gemma 4</option>
+            <option value="fct14" disabled>FCT 1.4 · Not connected</option>
+            <option value="deepseek" disabled>DeepSeek 1.5B · Not connected</option>
+          </select>
           <button type="button" class="btn btn-ghost btn-sm" id="export-chat" title="Export conversation as Markdown">
             <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-download"/></svg>
             <span class="hide-xs">Export</span>
@@ -714,13 +720,14 @@
           <!-- Model & status panel -->
           <section class="modal-panel hidden" id="panel-model" role="tabpanel" aria-labelledby="tab-model">
             <h3>Active backend status</h3>
-            <p class="panel-desc">Model selection and generation parameters are configured server-side on the Cloudflare Worker.</p>
+            <p class="panel-desc">Choose the model from the chat header. Your selection is saved in this browser and applies to new messages. FCT 1.4 becomes selectable only after its trained checkpoint is hosted and connected.</p>
             <dl class="status-grid" id="status-details">
               <div class="status-item"><dt>Model</dt><dd id="status-model">Checking…</dd></div>
               <div class="status-item"><dt>Version</dt><dd id="status-version">—</dd></div>
               <div class="status-item"><dt>Password lock</dt><dd id="status-password">—</dd></div>
               <div class="status-item"><dt>Memory store</dt><dd id="status-memory">—</dd></div>
-              <div class="status-item"><dt>FCT endpoint</dt><dd id="status-fct">—</dd></div>
+              <div class="status-item"><dt>FCT 1.4 endpoint</dt><dd id="status-fct14">—</dd></div>
+              <div class="status-item"><dt>Legacy FCT endpoint</dt><dd id="status-fct">—</dd></div>
               <div class="status-item"><dt>DeepSeek endpoint</dt><dd id="status-deepseek">—</dd></div>
             </dl>
             <div class="info-callout">
