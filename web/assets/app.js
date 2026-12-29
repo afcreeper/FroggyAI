@@ -1413,8 +1413,7 @@
     }
     const modelName = data.model || "Gemma 4";
     const version = data.modelVersion ? ` v${data.modelVersion}` : "";
-    const configured =
-      modelName.toLowerCase().includes("deepseek") ? data.deepseekConfigured : data.fctConfigured;
+    const configured = state.selectedModel === "gemma" ? true : state.selectedModel === "deepseek" ? data.deepseekConfigured : state.selectedModel === "fct14" ? data.fct14Configured : data.fctConfigured;
 
     const topLabel = $("#topbar-model-label");
     const selectedLabel = modelSelect && modelSelect.selectedOptions[0] ? modelSelect.selectedOptions[0].textContent : modelName;
