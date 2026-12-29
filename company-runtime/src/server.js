@@ -1,11 +1,12 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { requestWorkdayDecision } from "./gemini-boss.js";
 
 function authorized(request, expectedToken) {
   if (!expectedToken) return false;
   const value = request.headers.authorization || "";
-  const match = /^Bearer ([^\s]+)$/.exec(value);
+  const match = /^Bearer ([^\\s]+)$/.exec(value);
   if (!match) return false;
   const actual = Buffer.from(match[1]);
   const expected = Buffer.from(expectedToken);
@@ -39,13 +40,35 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
     if (request.method === "GET" && url.pathname === "/healthz") {
       return json(response, 200, { status: "ok", service: "froggyai-company-runtime", orchestration: "not_connected" });
     }
-    if (request.method !== "POST" || url.pathname !== "/api/company/wakeup") {
+    if (request.method !== "POST" || !["/api/company/wakeup", "/api/company/gemini-check"].includes(url.pathname)) {
       return json(response, 404, { error: "Not found." });
     }
     if (!authorized(request, env.COMPANY_WORKFLOW_TOKEN)) {
       return json(response, 401, { error: "Unauthorized." });
     }
     try {
+      if (!env.GEMINI_API_KEY?.trim()) {
+        return json(response, 503, { error: "GEMINI_API_KEY is missing from the Render service environment." });
+      }
+
+      // This authenticated diagnostic verifies the Gemini credential without changing agent state.
+      if (url.pathname === "/api/company/gemini-check") {
+        const result = await decide({
+          apiKey: env.GEMINI_API_KEY,
+          model: env.GEMINI_MODEL,
+          date: new Date()
+        });
+        return json(response, 200, {
+          status: "connected",
+          boss: "Tod",
+          provider: "Gemini",
+          model: env.GEMINI_MODEL || "gemini-2.5-flash",
+          decision_preview: result.decision,
+          reason: result.reason,
+          agents_changed: false
+        });
+      }
+
       const body = await readJson(request);
       if (body?.trigger !== "scheduled" || body?.source !== "github-actions" || body?.include_weekends !== true) {
         return json(response, 400, { error: "Invalid wake-up trigger." });
@@ -54,18 +77,13 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
       if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) {
         return json(response, 503, { error: "Company durable state API is not configured; no workday was started." });
       }
-      if (!env.GEMINI_API_KEY) {
-        return json(response, 503, { error: "Gemini is not configured; no workday was started." });
-      }
       const result = await decide({
         apiKey: env.GEMINI_API_KEY,
         model: env.GEMINI_MODEL,
         date: new Date()
       });
-      // A Gemini decision is not enough: a future durable orchestrator must persist it and
-      // create an idempotent session before the workflow can receive approved/denied.
       return json(response, 503, {
-        error: "Gemini decision adapter is available, but durable session orchestration is not implemented. No agents were changed.",
+        error: "Tod's Gemini decision was received, but durable session orchestration is not implemented. No agents were changed.",
         decision_preview: result.decision
       });
     } catch (error) {
@@ -74,10 +92,10 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 10000);
   const server = createCompanyServer();
   server.listen(port, "0.0.0.0", () => {
-    console.log(`FroggyAI Company API listening on port ${port}`);
+    console.log(`The Pond API listening on port ${port}`);
   });
 }
