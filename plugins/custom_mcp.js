@@ -14,7 +14,7 @@ function randomId() {
 function validEndpoint(value) {
   let url;
   try { url = new URL(String(value || "").trim()); } catch (_e) { return null; }
-  if (url.protocol !== "https:" || url.username || url.password || url.hash) return null;
+  if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search) return null;
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
       host.endsWith(".internal") || host === "metadata.google.internal" ||
