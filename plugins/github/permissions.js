@@ -1,5 +1,5 @@
 // Granular GitHub Plugin permission catalog, defaults, agent profiles, and policy resolver.
-// Every individual GitHub action has its own independent Allow / Ask / Deny setting.
+// Every individual GitHub action has its own independent Allow / Deny setting. Legacy Ask values auto-allow.
 
 export const VALID_DECISIONS = new Set(["allow", "ask", "deny"]);
 export const VALID_SCOPES = new Set(["default", "agent", "repo", "agent_repo"]);
@@ -240,7 +240,7 @@ export function buildPresetRules(preset) {
     if (preset === "enable_all_read") {
       if (action.risk !== "read") continue;
       decision = "allow";
-    } else if (preset === "write_to_ask") {
+    } else if (preset === "write_to_allow") {
       if (action.risk !== "write") continue;
       decision = "allow";
     } else if (preset === "deny_all") {
