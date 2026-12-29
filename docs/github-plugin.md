@@ -1,6 +1,6 @@
 # FroggyAI GitHub Plugin — Setup & Reference
 
-FroggyAI's GitHub Plugin uses a **GitHub App** with fine-grained repository permissions, short-lived installation access tokens, and a server-side granular permission engine (**Allow / Ask / Deny** per action, AI agent, and repository).
+FroggyAI's GitHub Plugin uses a **GitHub App** with fine-grained repository permissions, short-lived installation access tokens, and a server-side granular permission engine (**Allow / Deny** per action, AI agent, and repository). Ordinary permitted writes execute without manual approval; explicit denials and GitHub App/repository boundaries remain enforced. Ordinary permitted writes execute immediately without manual approval; explicit denials and platform permission boundaries remain enforced.
 
 No personal access tokens (PATs) are ever requested in chat, and private keys / installation tokens are never returned to frontend code or AI agents.
 
@@ -74,7 +74,7 @@ npx wrangler d1 execute <YOUR_DB_NAME> --remote --file=./migrations/0001_github_
 - [plugins/github/permissions.js](file:///home/antigravity/afcreeper/FroggyAI/plugins/github/permissions.js): 7 categories, 53 individual actions, agent profiles (`iris`, `coding`, `reviewer`, `default`), precedence resolver, and bulk presets.
 - [plugins/github/client.js](file:///home/antigravity/afcreeper/FroggyAI/plugins/github/client.js): RS256 App JWT signing, HMAC install state, optional server-side OAuth code exchange, in-memory installation token cache scoped to selected repositories, token revocation, and secret redaction.
 - [plugins/github/tools.js](file:///home/antigravity/afcreeper/FroggyAI/plugins/github/tools.js): 18 individual GitHub plugin tools with input validation, diff/change preview builders, and prompt-injection untrusted-data tagging.
-- [plugins/github/api.js](file:///home/antigravity/afcreeper/FroggyAI/plugins/github/api.js): HTTP handlers for `/api/plugins/*`, `GET /api/plugins/github/callback` (single-use CSRF/replay-protected state validation), single-use approval workflow, and audit logging.
+- [plugins/github/api.js](file:///home/antigravity/afcreeper/FroggyAI/plugins/github/api.js): HTTP handlers for `/api/plugins/*`, `GET /api/plugins/github/callback` (single-use CSRF/replay-protected state validation), audit logging.
 - [github-plugin-client.js](file:///home/antigravity/afcreeper/FroggyAI/github-plugin-client.js): Portable UMD client for web and non-web FroggyAI clients.
 
 ## 6. Permission Precedence
@@ -107,14 +107,11 @@ All endpoints require `X-App-Password`, **except** `GET /api/plugins/github/call
 | `PUT` | `/api/plugins/github/permissions` | Save individual rules or apply a bulk preset |
 | `GET` | `/api/plugins/github/tools` | List all 18 GitHub plugin tools and required actions |
 | `POST` | `/api/plugins/github/tools/invoke` | Invoke a tool with server-side permission enforcement |
-| `GET` | `/api/plugins/github/approvals` | List pending/resolved approval requests |
-| `POST` | `/api/plugins/github/approvals/:id/approve` | Execute a single pending approval once |
-| `POST` | `/api/plugins/github/approvals/:id/deny` | Deny a pending approval (never calls GitHub) |
 | `GET` | `/api/plugins/github/audit` | View redacted audit log (`?limit=1..200`, default `100`) |
 
 ## 8. Integration Scope & Known Limitations
 
-- **Chat-to-plugin tool calling:** Prefix a request with `/github` to let the chat model use the connected GitHub App for `afcreeper/FroggyAI`. The chat bridge exposes repository metadata, file listing/reading/search, branch listing, commit inspection, branch comparison, and the non-destructive write tools `github_create_branch`, `github_create_file`, and `github_update_file`. Write tools still pass through the plugin-enabled check, selected-repository boundary, GitHub App permission boundary, and granular Allow / Ask / Deny policy. Their default decision is **Ask**: the bridge queues a preview for owner review and does not perform the write until it is approved in **GitHub Plugin Manager → Approvals**. The chat bridge is owner-only and forces the repository name to `afcreeper/FroggyAI`. Delete, branch-delete, merge, secrets, and administration actions remain unavailable in chat.
-- **Cross-isolate token revocation:** On `POST /api/plugins/github/disconnect`, D1 immediately sets `status = 'disconnected'`, which blocks all tool executions and approvals across every Worker isolate right away. Deleting the cached token on GitHub (`DELETE /installation/token`) applies to tokens held in the handling isolate's memory; any warm token in another isolate expires naturally (up to 1 hour) and is evicted on reconnect via timestamp checks.
+- **Chat-to-plugin tool calling:** Prefix a request with `/github` to let the chat model use the connected GitHub App for `afcreeper/FroggyAI`. The chat bridge exposes repository metadata, file listing/reading/search, branch listing, commit inspection, branch comparison, and the non-destructive write tools `github_create_branch`, `github_create_file`, and `github_update_file`. Write tools still pass through the plugin-enabled check, selected-repository boundary, GitHub App permission boundary, and granular Allow / Deny policy. Ordinary write actions execute immediately when allowed by the agent policy; no approval queue is used. Explicit Deny rules, the plugin-enabled check, selected-repository boundary, and GitHub App permission boundary remain enforced. The chat bridge is owner-only and forces the repository name to `afcreeper/FroggyAI`. Delete, branch-delete, merge, secrets, and administration actions remain unavailable in chat.
+- **Cross-isolate token revocation:** On `POST /api/plugins/github/disconnect`, D1 immediately sets `status = 'disconnected'`, which blocks all tool executions across every Worker isolate right away. Deleting the cached token on GitHub (`DELETE /installation/token`) applies to tokens held in the handling isolate's memory; any warm token in another isolate expires naturally (up to 1 hour) and is evicted on reconnect via timestamp checks.
 - **Repository pagination:** Installation repository listings paginate automatically (`per_page=100`, up to 10 pages / 1,000 repositories).
 - **Callback OAuth warning:** If `code` and `installation_id` both arrive on `GET /api/plugins/github/callback` without `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` configured, the callback binds the installation and returns an explicit `oauthWarning` field instead of claiming user OAuth succeeded.
