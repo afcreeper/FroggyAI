@@ -169,7 +169,8 @@ export async function handleCompanyStateRequest(request, env, url) {
       return await createWorkday(env.DB, await readJson(request));
     }
     const collection = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})$/);
-    if (collection && !validWorkdayId(collection[1])) return json({ error: "Invalid workday date." }, 400);\n    if (collection && request.method === "GET") {
+    if (collection && !validWorkdayId(collection[1])) return json({ error: "Invalid workday date." }, 400);
+    if (collection && request.method === "GET") {
       const workday = await getWorkday(env.DB, collection[1]);
       return workday ? json(workday) : json({ error: "Workday not found." }, 404);
     }
@@ -177,11 +178,13 @@ export async function handleCompanyStateRequest(request, env, url) {
       return await patchWorkday(env.DB, collection[1], await readJson(request));
     }
     const agent = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/agents\/([A-Z][0-9]+)$/);
-    if (agent && !validWorkdayId(agent[1])) return json({ error: "Invalid workday date." }, 400);\n    if (agent && request.method === "PUT") {
+    if (agent && !validWorkdayId(agent[1])) return json({ error: "Invalid workday date." }, 400);
+    if (agent && request.method === "PUT") {
       return await transitionAgent(env.DB, agent[1], agent[2], await readJson(request));
     }
     const events = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/events$/);
-    if (events && !validWorkdayId(events[1])) return json({ error: "Invalid workday date." }, 400);\n    if (events && request.method === "POST") {
+    if (events && !validWorkdayId(events[1])) return json({ error: "Invalid workday date." }, 400);
+    if (events && request.method === "POST") {
       return await appendEvent(env.DB, events[1], await readJson(request));
     }
     return json({ error: "Company state route not found." }, 404);
