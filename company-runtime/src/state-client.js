@@ -95,6 +95,10 @@ export function createCompanyStateClient({
       "/api/company/state/jobs/claim",
       { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
     ),
+    renewJobLease: (jobId, { workerId, leaseSeconds = 120, now = new Date().toISOString() } = {}) => request(
+      `/api/company/state/jobs/${encodeURIComponent(jobId)}/renew`,
+      { method: "POST", body: { worker_id: workerId, lease_seconds: leaseSeconds, now } }
+    ),
     completeJob: (jobId, { workerId, rescheduleAt } = {}) => request(
       `/api/company/state/jobs/${encodeURIComponent(jobId)}/complete`,
       {
