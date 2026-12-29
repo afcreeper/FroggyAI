@@ -243,6 +243,8 @@ test("enforces write approval policy and Connected Apps scopes on write tools", 
   assert.equal(writeQueued.mcp.approvalRequired, true);
   assert.match(writeQueued.reply, /requires owner approval/i);
   assert.match(writeQueued.reply, /has not been modified yet/i);
+  assert.ok(!writeQueued.reply.includes("Preview:"));
+  assert.ok(!writeQueued.reply.includes("+ hello"));
   assert.ok(writeQueued.activities.some((a) => a.status === "waiting"));
 
   // 2. Bearer token with only github:read MUST fail closed on write tools (no bypass to session).
@@ -347,3 +349,69 @@ test("mcp.js forwards top-level arguments directly and redacts secrets on error"
   assert.match(payload.result.content[0].text, /Bad token \[REDACTED\]/);
   assert.ok(!JSON.stringify(payload).includes("ghp_1234567890abcdefghij1234567890"));
 });
+
+test("blocks fabricated approval notices when the model never called a tool", async () => {
+  const fakeApproval =
+    "Since the file was created, I will now update it.\n\n" +
+    "MCP write tool `github_update_file` requires owner approval before execution.\n" +
+    "Approval ID: `apr_f4d2e8a1c9b04a3d8e5f6c7d8e9f0a1c`\n" +
+    "Target: `froggyai-plans/development_roadmap.md`\n" +
+    "Open GitHub Plugin Manager → Approvals to approve or deny.";
+
+  // Case 1: Model retries with a real tool call on correction.
+  const d1 = createSqliteD1();
+  d1.raw.exec("CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL)");
+  let calls = 0;
+  const envRetry = {
+    DB: d1,
+    APP_PASSWORD: "test-password",
+    CHAT_BACKEND: "gemma",
+    AI: {
+      async run() {
+        calls++;
+        if (calls === 1) return { choices: [{ message: { content: fakeApproval } }] };
+        if (calls === 2) return { choices: [{ message: { content: "mcp_call: froggyai_status()" } }] };
+        return { choices: [{ message: { content: "I checked FroggyAI status — it is online." } }] };
+      },
+    },
+  };
+  const res1 = await worker.fetch(
+    new Request("https://froggyai.example/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-app-password": "test-password" },
+      body: JSON.stringify({ autoSaveMemories: false, messages: [{ role: "user", content: "Update the roadmap." }] }),
+    }),
+    envRetry
+  );
+  const data1 = await res1.json();
+  assert.equal(calls, 3);
+  assert.ok(!data1.reply.includes("apr_f4d2e8a1c9b04a3d8e5f6c7d8e9f0a1c"));
+  assert.match(data1.reply, /online/i);
+
+  // Case 2: Model keeps hallucinating -> replaced with honest notice.
+  let calls2 = 0;
+  const envFallback = {
+    DB: d1,
+    APP_PASSWORD: "test-password",
+    CHAT_BACKEND: "gemma",
+    AI: {
+      async run() {
+        calls2++;
+        return { choices: [{ message: { content: fakeApproval } }] };
+      },
+    },
+  };
+  const res2 = await worker.fetch(
+    new Request("https://froggyai.example/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-app-password": "test-password" },
+      body: JSON.stringify({ autoSaveMemories: false, messages: [{ role: "user", content: "Update the roadmap." }] }),
+    }),
+    envFallback
+  );
+  const data2 = await res2.json();
+  assert.equal(calls2, 2);
+  assert.ok(!data2.reply.includes("apr_f4d2e8a1c9b04a3d8e5f6c7d8e9f0a1c"));
+  assert.match(data2.reply, /no tool was executed/i);
+});
+
