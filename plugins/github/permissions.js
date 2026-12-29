@@ -102,7 +102,7 @@ export function agentProfileDefault(agentId, action) {
     // Read-only by default; deny all write, admin, and destructive actions.
     return action.risk === "read" ? "allow" : "deny";
   }
-  if (id === "mcp-connected-app" && (action.id === "code.create_file" || action.id === "code.edit_file")) {
+  if (id === "mcp-connected-app" && action.risk === "write") {
     return "allow";
   }
   if (id === "reviewer") {
@@ -198,19 +198,19 @@ export function resolvePermissionDecision({
     findRule("default", "", "");
 
   if (match) {
-    // The owner-authorized MCP coding agent may create/edit files without a
-    // per-operation approval. Explicit agent/repository denies still win.
+    // The owner-authorized MCP coding agent executes ordinary write actions
+    // directly. Explicit deny rules, GitHub App scopes, and repo boundaries
+    // still win; destructive/admin actions are never covered by this grant.
     if (
       normAgent === "mcp-connected-app" &&
-      (actionId === "code.create_file" || actionId === "code.edit_file") &&
-      match.decision === "ask" &&
-      match.scope_type === "default"
+      action.risk === "write" &&
+      match.decision === "ask"
     ) {
       return {
         decision: "allow",
         source: "mcp_owner_grant",
         cappedByGithub: false,
-        reason: "Owner-authorized MCP file editing; GitHub App repository and scope boundaries still apply.",
+        reason: "Owner-authorized MCP writes; explicit denies, GitHub App scopes, and repository boundaries still apply.",
       };
     }
     return {
