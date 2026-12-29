@@ -53,3 +53,43 @@ test("rejects an impossible calendar date in a route", async () => {
   const response = await handleCompanyStateRequest(req, env, new URL(req.url));
   assert.equal(response.status, 400);
 });
+
+
+test("rejects an incomplete 15-agent roster before database access", async () => {
+  const req = request("/api/company/state/workdays", {
+    method: "POST",
+    body: { workday_id: "2026-12-29", decision: "approved", reason: "test", status: "waking", agents: [] }
+  });
+  const response = await handleCompanyStateRequest(req, {
+    DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "The workday must include exactly 15 agents." });
+});
+
+test("rejects invalid event identifiers before database access", async () => {
+  const req = request("/api/company/state/workdays/2026-12-29/events", {
+    method: "POST",
+    body: { event_id: "bad id", type: "announcement", message: "Tod is awake." }
+  });
+  const response = await handleCompanyStateRequest(req, {
+    DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "A stable event_id is required." });
+});
+
+test("rejects an unsupported agent transition before database access", async () => {
+  const req = request("/api/company/state/workdays/2026-12-29/agents/M1", {
+    method: "PUT",
+    body: { status: "idle", sequence: 1 }
+  });
+  const response = await handleCompanyStateRequest(req, {
+    DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "Only a valid ordered idle-to-active transition is supported." });
+});
