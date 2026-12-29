@@ -329,6 +329,7 @@ test("executes a model-generated mcp_call instead of displaying the command, the
   assert.match(modelInputs[0].messages[0].content, /mcp_call: github_read_file/);
   assert.match(data.reply, /status tool ran successfully/i);
   assert.doesNotMatch(data.reply, /^mcp_call:/i);
+  assert.doesNotMatch(data.reply, /\\bmcp_call\\s*:/i, "internal MCP commands must never appear in the user-facing reply");
   assert.ok(data.githubActivities.some((item) => item.action === "Discovering MCP tools" && item.status === "done"));
   assert.match(modelInputs[1].messages.at(-1).content, /FroggyAI/);
   assert.match(modelInputs[1].messages.at(-1).content, /online/);\n  assert.equal((modelInputs[1].messages.at(-1).content.match(/Tool froggyai_status result/g)||[]).length, 2, "both independent MCP calls should be returned to the model together");
