@@ -1,14 +1,11 @@
 """Inference API for a trained FCT 1.4 checkpoint.
 
-Run from the repository root:
+Run from the repository root with:
   FCT14_CHECKPOINT=model/experiments/fct-1.4-instruct.pt \
   FCT14_TOKENIZER=model/experiments/fct-1.4/tokenizer.json \
   FCT14_API_TOKEN=... \
-  uvicorn model.versions.fct_1_4.serve:app --host 0.0.0.0 --port 8001
-
-For deployments where the hyphenated directory cannot be imported as a package,
-run this file directly with:
-  PYTHONPATH=model/versions/fct-1.4 uvicorn serve:app --host 0.0.0.0 --port 8001
+  PYTHONPATH=model/versions/fct-1.4 \
+  uvicorn serve:app --host 0.0.0.0 --port 8001
 """
 from __future__ import annotations
 
