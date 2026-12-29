@@ -153,9 +153,9 @@
     const hashComments = ["py", "python", "sh", "bash", "yaml", "yml", "rb"].includes(String(lang || "").toLowerCase());
     const pattern = new RegExp(
       [
-        "(\\/\\/[^\\n]*)",
+        "(\/\/[^\\n]*)",
         hashComments ? "(#[^\\n]*)" : "",
-        "(\\/\\*[\\s\\S]*?\\*\\/)",
+        "(\/\\*[\s\\S]*?\\*\/)",
         '("(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`)',
         "(\\b\\d+(?:\\.\\d+)?\\b)",
         "(\\b[A-Za-z_][A-Za-z0-9_]*\\b)",
@@ -1045,15 +1045,15 @@
   const removeGithubTool = $("#remove-github-tool");
   function syncGithubMention() {
     const value = messageInput.value;
-    const githubActive = /^\\/github(?:\\s|$)/i.test(value);
-    const partial = /^\\/(?:g(?:i(?:t(?:h(?:u(?:b)?)?)?)?)?)?$/i.test(value);
+    const githubActive = /^\/github(?:\s|$)/i.test(value);
+    const partial = /^\/(?:g(?:i(?:t(?:h(?:u(?:b)?)?)?)?)?)?$/i.test(value);
     activeToolRow.classList.toggle("hidden", !githubActive);
     slashCommandMenu.classList.toggle("hidden", !partial || githubActive);
   }
   githubCommandOption.addEventListener("mousedown", (event) => event.preventDefault());
   githubCommandOption.addEventListener("click", () => {
     const value = messageInput.value;
-    messageInput.value = /^\\/g/i.test(value) ? value.replace(/^\\/[^\\s]*/i, "/github ") : "/github ";
+    messageInput.value = /^\/g/i.test(value) ? value.replace(/^\/[^\s]*/i, "/github ") : "/github ";
     if (!messageInput.value.endsWith(" ")) messageInput.value += " ";
     syncGithubMention();
     resizePrompt();
@@ -1061,7 +1061,7 @@
     messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
   });
   removeGithubTool.addEventListener("click", () => {
-    messageInput.value = messageInput.value.replace(/^\\/github\\s*/i, "");
+    messageInput.value = messageInput.value.replace(/^\/github\s*/i, "");
     syncGithubMention();
     resizePrompt();
     messageInput.focus();
