@@ -49,13 +49,25 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
       return json(response, 401, { error: "Unauthorized." });
     }
     try {
+      let requestBody;
+      if (url.pathname === "/api/company/wakeup") {
+        requestBody = await readJson(request);
+        if (requestBody?.trigger !== "scheduled" || requestBody?.source !== "github-actions" || requestBody?.include_weekends !== true) {
+          return json(response, 400, { error: "Invalid wake-up trigger." });
+        }
+      } else if (url.pathname === "/api/company/tod-chat") {
+        requestBody = await readJson(request);
+        if (typeof requestBody?.message !== "string" || !requestBody.message.trim()) {
+          return json(response, 400, { error: "Tod test chat requires a non-empty message." });
+        }
+      }
       if (!env.GEMINI_API_KEY?.trim()) {
         return json(response, 503, { error: "GEMINI_API_KEY is missing from the Render service environment." });
       }
 
       // Test conversation with Tod; this route never activates agents or changes workday state.
       if (url.pathname === "/api/company/tod-chat") {
-        const body = await readJson(request);
+        const body = requestBody;
         const reply = await (dependencies.chat || requestTodReply)({
           apiKey: env.GEMINI_API_KEY,
           model: env.GEMINI_MODEL,
@@ -89,10 +101,7 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
         });
       }
 
-      const body = await readJson(request);
-      if (body?.trigger !== "scheduled" || body?.source !== "github-actions" || body?.include_weekends !== true) {
-        return json(response, 400, { error: "Invalid wake-up trigger." });
-      }
+      const body = requestBody;
       if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) {
         return json(response, 503, { error: "Company durable state API is not configured; no workday was started." });
       }
