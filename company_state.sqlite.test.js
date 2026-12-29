@@ -21,6 +21,7 @@ function createD1() {
   sqlite.exec(readFileSync(new URL("./migrations/0004_company_runtime.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0005_company_runtime_jobs.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0006_company_shutdown_recovery.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0007_company_tasks.sql", import.meta.url), "utf8"));
   const db = {
     prepare(sql) {
       let values = [];
@@ -216,5 +217,51 @@ test("shutdown agent transitions are rejected until durable shutdown intent exis
       method: "PUT", body: { status: "idle", sequence: 1 }
     });
     assert.equal(response.status, 409);
+  } finally { db.close(); }
+});
+
+
+test("durable tasks enforce assignment, active-agent claims, dependencies, and lease ownership", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+    const first = await call(db, "/api/company/state/workdays/2026-12-29/tasks", {
+      method: "POST",
+      body: { title: "Inspect repository structure", assigned_agent_id: "S1", idempotency_key: "inspect-root", priority: 1 }
+    });
+    assert.equal(first.status, 201);
+    const firstTask = (await first.json()).task;
+    const second = await call(db, "/api/company/state/workdays/2026-12-29/tasks", {
+      method: "POST",
+      body: { title: "Review architecture", assigned_agent_id: "S2", idempotency_key: "review-architecture", depends_on: [firstTask.task_id] }
+    });
+    assert.equal(second.status, 201);
+    const secondTask = (await second.json()).task;
+
+    const blocked = await call(db, "/api/company/state/tasks/claim", {
+      method: "POST",
+      body: { task_id: secondTask.task_id, agent_id: "S2", worker_id: "worker:test" }
+    });
+    assert.equal(blocked.status, 409);
+
+    const claimed = await call(db, "/api/company/state/tasks/claim", {
+      method: "POST",
+      body: { task_id: firstTask.task_id, agent_id: "S1", worker_id: "worker:test" }
+    });
+    assert.equal(claimed.status, 200);
+    const wrongOwner = await call(db, `/api/company/state/tasks/${firstTask.task_id}/finish`, {
+      method: "POST", body: { worker_id: "worker:other", status: "completed" }
+    });
+    assert.equal(wrongOwner.status, 409);
+    const finished = await call(db, `/api/company/state/tasks/${firstTask.task_id}/finish`, {
+      method: "POST", body: { worker_id: "worker:test", status: "completed", result_summary: "Repository inspection completed." }
+    });
+    assert.equal(finished.status, 200);
+    const unblocked = await call(db, "/api/company/state/tasks/claim", {
+      method: "POST",
+      body: { task_id: secondTask.task_id, agent_id: "S2", worker_id: "worker:test" }
+    });
+    assert.equal(unblocked.status, 200);
   } finally { db.close(); }
 });
