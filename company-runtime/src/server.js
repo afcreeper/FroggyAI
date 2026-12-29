@@ -96,7 +96,7 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
       if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) {
         return json(response, 503, { error: "Company durable state API is not configured; no workday was started." });
       }
-      const state = createCompanyStateClient({
+      const state = dependencies.state || createCompanyStateClient({
         baseUrl: env.COMPANY_STATE_API_URL,
         token: env.COMPANY_STATE_API_TOKEN
       });
