@@ -91,5 +91,32 @@ test("rejects an unsupported agent transition before database access", async () 
     COMPANY_STATE_API_TOKEN: token
   }, new URL(req.url));
   assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { error: "Only a valid ordered idle-to-active transition is supported." });
+  assert.deepEqual(await response.json(), { error: "A valid ordered agent transition is required." });
+});
+
+
+test("rejects an unsupported transition status before database access", async () => {
+  const req = request("/api/company/state/workdays/2026-12-29/agents/M1", {
+    method: "PUT",
+    body: { status: "sleeping", sequence: 1 }
+  });
+  const response = await handleCompanyStateRequest(req, {
+    DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "A valid ordered agent transition is required." });
+});
+
+test("shutdown state update rejects missing expected version before database access", async () => {
+  const req = request("/api/company/state/workdays/2026-12-29", {
+    method: "PATCH",
+    body: { status: "shutdown" }
+  });
+  const response = await handleCompanyStateRequest(req, {
+    DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "expected_version is required." });
 });
