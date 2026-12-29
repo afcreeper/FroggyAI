@@ -169,6 +169,10 @@ test("durable shutdown intent gates and resumes reverse-order agent transitions"
   const db = createD1();
   try {
     await createActiveWorkday(db);
+    // Shutdown recovery starts from a fully-awake workday. The activation
+    // helper intentionally tests only the atomic workday/job transition, so
+    // seed the agent state explicitly for this focused shutdown-order test.
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
     const intent = await call(db, "/api/company/state/workdays/2026-12-29", {
       method: "PATCH",
       body: { shutdown_started: true, operation_id: "shutdown-started:2026-12-29", expected_version: 2 }
