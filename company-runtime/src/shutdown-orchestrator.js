@@ -14,7 +14,8 @@ export async function runShutdownSequence({
   workdayId,
   decide,
   now = new Date(),
-  reviewRequested = false
+  reviewRequested = false,
+  assertLease = async () => {}
 }) {
   if (!state || typeof state.getWorkday !== "function") {
     throw new TypeError("A durable state client is required.");
@@ -23,6 +24,7 @@ export async function runShutdownSequence({
     throw new TypeError("Tod's shutdown decision function is required.");
   }
 
+  await assertLease();
   const workday = await state.getWorkday(workdayId);
   if (workday.status === "shutdown") {
     return { workdayId, status: "shutdown", agentsChanged: false, resumed: true };
@@ -43,9 +45,6 @@ export async function runShutdownSequence({
   if (!timing.minimumReached) {
     return { workdayId, status: "minimum_not_reached", agentsChanged: false, timing };
   }
-
-  // Five hours is the normal checkpoint. Tod may still request an early
-  // shutdown after the hard two-hour minimum has elapsed.
   if (!timing.targetReached && !reviewRequested) {
     return {
       workdayId,
@@ -55,7 +54,9 @@ export async function runShutdownSequence({
     };
   }
 
+  await assertLease();
   const decision = await decide({ workday, workdayId, now, timing });
+  await assertLease();
   const evaluation = evaluateShutdownRequest({
     startedAt: workday.started_at,
     now,
@@ -71,6 +72,7 @@ export async function runShutdownSequence({
     };
   }
 
+  await assertLease();
   await state.appendEvent(workdayId, {
     event_id: `shutdown-announced:${workdayId}`,
     type: "tod_shutdown_announcement",
@@ -82,14 +84,17 @@ export async function runShutdownSequence({
   for (let index = 0; index < shutdownOrder.length; index += 1) {
     const agent = shutdownOrder[index];
     if (statusOf(workday, agent.id) === "idle") continue;
+    await assertLease();
     await state.transitionAgent(workdayId, agent.id, "idle", index + 1);
   }
 
+  await assertLease();
   await state.updateWorkday(workdayId, {
     status: "shutdown",
     operation_id: `shutdown-complete:${workdayId}`
   }, workday.version);
 
+  await assertLease();
   await state.appendEvent(workdayId, {
     event_id: `shutdown-complete:${workdayId}`,
     type: "shutdown_sequence_completed",
