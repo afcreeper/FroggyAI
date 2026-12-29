@@ -1234,9 +1234,19 @@
         activity.setAttribute("aria-label", "Task activity");
         const heading = document.createElement("div");
         heading.className = "github-activity-heading";
+        const headingTitle = document.createElement("strong");
+        headingTitle.className = "github-activity-title";
+        headingTitle.textContent = "Actions";
         const state = document.createElement("span");
         state.className = "github-activity-state";
-        state.textContent = "Stopped thinking";
+        const activityStatuses = data.githubActivities.map((item) => String(item.status || "done"));
+        state.textContent = activityStatuses.includes("waiting")
+          ? "Waiting"
+          : activityStatuses.includes("error")
+            ? "Needs attention"
+            : activityStatuses.includes("running")
+              ? "In progress"
+              : "Completed";
         const list = document.createElement("div");
         list.className = "github-activity-list";
         data.githubActivities.forEach((item) => {
