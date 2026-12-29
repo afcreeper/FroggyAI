@@ -840,6 +840,18 @@
     return `${(ms / 1000).toFixed(1)}s`;
   }
 
+  function formatThinkDuration(totalSeconds) {
+    const seconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const remainingSeconds = seconds % 60;
+    const parts = [];
+    if (hours) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+    if (minutes) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+    if (remainingSeconds || !parts.length) parts.push(`${remainingSeconds} ${remainingSeconds === 1 ? "second" : "seconds"}`);
+    return parts.join(" ");
+  }
+
   function renderActionPanel(parent, activities) {
     if (!parent) return null;
     const existing = parent.querySelector(".github-activity");
@@ -1336,7 +1348,7 @@
     let liveStatusText = pendingLabel;
     state.timerId = window.setInterval(() => {
       const secs = Math.floor((Date.now() - startMs) / 1000);
-      if (lblEl && secs >= 2) lblEl.textContent = `${liveStatusText} (${secs}s)`;
+      if (lblEl && secs >= 2) lblEl.textContent = `${liveStatusText} (${formatThinkDuration(secs)})`;
     }, 1000);
 
     const liveActivities = [];
@@ -1458,18 +1470,7 @@
       renderSources(pending.content, data.sources);
       if (isThinkRequest) {
         const elapsedSeconds = Math.max(1, Math.round((Date.now() - startMs) / 1000));
-        let durationText;
-        if (elapsedSeconds < 60) {
-          durationText = `${elapsedSeconds} ${elapsedSeconds === 1 ? "second" : "seconds"}`;
-        } else if (elapsedSeconds < 3600) {
-          const minutes = Math.floor(elapsedSeconds / 60);
-          const seconds = elapsedSeconds % 60;
-          durationText = `${minutes} ${minutes === 1 ? "minute" : "minutes"}${seconds ? ` ${seconds} ${seconds === 1 ? "second" : "seconds"}` : ""}`;
-        } else {
-          const hours = Math.floor(elapsedSeconds / 3600);
-          const minutes = Math.floor((elapsedSeconds % 3600) / 60);
-          durationText = `${hours} ${hours === 1 ? "hour" : "hours"}${minutes ? ` ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : ""}`;
-        }
+        const durationText = formatThinkDuration(elapsedSeconds);
         const duration = document.createElement("div");
         duration.className = "thinking-duration";
         duration.textContent = `Thought for ${durationText}`;
