@@ -1,7 +1,7 @@
 """Inference API for a trained FCT 1.4 checkpoint.
 
 Run from the repository root:
-  FCT14_CHECKPOINT=model/experiments/fct-1.4/fct-1.4-instruct.pt \
+  FCT14_CHECKPOINT=model/experiments/fct-1.4-instruct.pt \
   FCT14_TOKENIZER=model/experiments/fct-1.4/tokenizer.json \
   FCT14_API_TOKEN=... \
   uvicorn model.versions.fct_1_4.serve:app --host 0.0.0.0 --port 8001
@@ -30,7 +30,7 @@ if str(HERE) not in sys.path:
 from model import FCT14
 from tokenizer import load_tokenizer, verify_tokenizer_matches_checkpoint
 
-CHECKPOINT = Path(os.getenv("FCT14_CHECKPOINT", str(REPO_ROOT / "model/experiments/fct-1.4/fct-1.4-instruct.pt")))
+CHECKPOINT = Path(os.getenv("FCT14_CHECKPOINT", str(REPO_ROOT / "model/experiments/fct-1.4-instruct.pt")))
 TOKENIZER_PATH = Path(os.getenv("FCT14_TOKENIZER", str(REPO_ROOT / "model/experiments/fct-1.4/tokenizer.json")))
 API_TOKEN = os.getenv("FCT14_API_TOKEN", "")
 DEVICE_NAME = os.getenv("FCT14_DEVICE", "auto")
