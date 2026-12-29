@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { processReviewJob } from "../src/worker.js";
+import { processReviewJob, withLeaseHeartbeat } from "../src/worker.js";
 
 test("reschedules a durable review job when Tod says continue", async () => {
   const now = new Date("2026-12-29T12:00:00.000Z");
@@ -58,4 +58,28 @@ test("completes a review job when the workday is already shut down", async () =>
     workerId: "test-worker",
     rescheduleAt: undefined
   });
+});
+
+
+test("renews a claimed job lease while long-running work is active", async () => {
+  const renewals = [];
+  const state = {
+    async renewJobLease(jobId, options) { renewals.push({ jobId, ...options }); }
+  };
+  let finished = false;
+  await withLeaseHeartbeat({
+    state,
+    jobId: "shutdown-review:2026-12-29",
+    workerId: "test-worker",
+    intervalMs: 5,
+    work: () => new Promise((resolve) => setTimeout(() => {
+      finished = true;
+      resolve();
+    }, 24))
+  });
+  assert.equal(finished, true);
+  assert.ok(renewals.length >= 1);
+  assert.equal(renewals[0].jobId, "shutdown-review:2026-12-29");
+  assert.equal(renewals[0].workerId, "test-worker");
+  assert.equal(renewals[0].leaseSeconds, 120);
 });
