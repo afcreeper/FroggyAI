@@ -43,7 +43,7 @@ async function readJson(request) {
 
 async function getWorkday(db, id) {
   const row = await db.prepare(
-    "SELECT workday_id, decision, reason, status, started_at, version, created_at, updated_at FROM company_workdays WHERE workday_id = ?"
+    "SELECT workday_id, decision, reason, status, started_at, shutdown_started_at, version, created_at, updated_at FROM company_workdays WHERE workday_id = ?"
   ).bind(id).first();
   if (!row) return null;
   const { results = [] } = await db.prepare(
