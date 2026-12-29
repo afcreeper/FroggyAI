@@ -73,7 +73,8 @@ function createD1() {
     const originalBind = statement.bind;
     statement.bind = (...args) => {
       statementValues.set(statement, args);
-      return originalBind(...args);
+      originalBind.apply(statement, args);
+      return statement;
     };
     return statement;
   };
@@ -95,7 +96,7 @@ async function createActiveWorkday(db) {
     method: "PATCH",
     body: { status: "active", started_at: "2026-12-29T08:00:00.000Z", expected_version: 1 }
   });
-  assert.equal(activated.status, 200, JSON.stringify(await activated.clone().json()));
+  assert.equal(activated.status, 200, JSON.stringify(await activated.clone().json()) + (db.lastError ? ` SQL: ${db.lastError.stack}` : ""));
 }
 
 test("real SQLite migrations persist activation and its five-hour review job atomically", async () => {
@@ -105,8 +106,7 @@ test("real SQLite migrations persist activation and its five-hour review job ato
     const workday = await (await call(db, "/api/company/state/workdays/2026-12-29")).json();
     assert.equal(workday.status, "active");
     assert.equal(workday.agents.length, 15);
-    const job = db.prepare("SELECT job_id, status, run_at FROM company_runtime_jobs").bind();
-    const row = await job.first();
+    const row = await db.prepare("SELECT job_id, status, run_at FROM company_runtime_jobs").bind().first();
     assert.deepEqual(row, {
       job_id: "shutdown-review:2026-12-29",
       status: "pending",
