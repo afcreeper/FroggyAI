@@ -100,7 +100,7 @@ async function transitionAgent(db, id, agentId, data) {
       !["active", "idle"].includes(data.status)) {
     return json({ error: "A valid ordered agent transition is required." }, 400);
   }
-  const workday = await db.prepare("SELECT status FROM company_workdays WHERE workday_id = ?").bind(id).first();
+  const workday = await db.prepare("SELECT status, shutdown_started_at FROM company_workdays WHERE workday_id = ?").bind(id).first();
   if (!workday) return json({ error: "Workday not found." }, 404);
 
   if (data.status === "active") {
@@ -120,7 +120,7 @@ async function transitionAgent(db, id, agentId, data) {
     return json({ error: "Wake transition is out of order or the agent record is missing." }, 409);
   }
 
-  if (workday.status !== "active") return json({ error: "Shutdown transitions are only accepted during an active workday." }, 409);
+  if (workday.status !== "active" || !workday.shutdown_started_at) return json({ error: "Shutdown transitions require a durable shutdown intent." }, 409);
   const originalSequence = 16 - data.sequence;
   const result = await db.prepare(`
     UPDATE company_agents SET status = 'idle', updated_at = CURRENT_TIMESTAMP
@@ -173,11 +173,21 @@ async function patchWorkday(db, id, data) {
       ).bind(`shutdown-review:${id}`, reviewAt, id, startedAt)
     ]);
     result = batch[0];
+  } else if (data.shutdown_started === true) {
+    result = await db.prepare(
+      "UPDATE company_workdays SET shutdown_started_at = COALESCE(shutdown_started_at, CURRENT_TIMESTAMP), version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'active' AND version = ? AND decision = 'approved'"
+    ).bind(id, expected).run();
+    if (!result.meta?.changes) {
+      const current = await getWorkday(db, id);
+      if (current?.status === "active" && current.shutdown_started_at) return json({ workday: current, already_shutting_down: true });
+      return json({ error: "Workday version conflict or invalid shutdown intent." }, 409);
+    }
+    return json({ workday: await getWorkday(db, id) });
   } else if (data.status === "shutdown") {
     const remaining = await db.prepare("SELECT COUNT(*) AS count FROM company_agents WHERE workday_id = ? AND status <> 'idle'").bind(id).first();
     if (Number(remaining?.count) !== 0) return json({ error: "All agents must be idle before workday shutdown." }, 409);
     result = await db.prepare(
-      "UPDATE company_workdays SET status = 'shutdown', version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'active' AND version = ? AND decision = 'approved'"
+      "UPDATE company_workdays SET status = 'shutdown', version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'active' AND shutdown_started_at IS NOT NULL AND version = ? AND decision = 'approved'"
     ).bind(id, expected).run();
   } else {
     return json({ error: "Invalid workday state transition." }, 400);
