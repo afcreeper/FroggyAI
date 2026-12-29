@@ -1,101 +1,49 @@
-# FroggyAI 🐸
+# FroggyAI Company Conversation Archive
 
-FroggyAI is a web-based AI chat and coding assistant.
+This branch is reserved for the Company system's durable conversation and audit archive.
 
-## Live website
+## Access boundary
 
-The Cloudflare Worker deployment is intended to be available at:
+- The orchestration backend is the only component allowed to append archive records.
+- Company agents must not receive Git credentials, branch write access, or archive read access.
+- Agents submit proposed events to the orchestrator; the backend validates, timestamps, sequences, redacts, and persists them.
+- The Company Console is a separately authenticated read-only viewer.
+- Never store passwords, access tokens, private keys, session cookies, or other credentials here.
+- Never store private model reasoning. Archive only messages intentionally communicated between agents, user-visible progress, decisions, tool-call metadata, and actual tool results.
 
-https://froggyai.pages.dev
+## Conversation fidelity
 
-## Cloudflare architecture
+Every communicated agent message is a separate ordered event. Preserve the exact message text, speaker identity, task ID, event ID, and server timestamp. Do not replace the transcript with summaries. Tool calls and tool results are separate events and must reflect real executions.
 
-- **Cloudflare Pages** hosts the website frontend at https://froggyai.pages.dev.
-- **Cloudflare Workers** runs the chat and memory API behind the Pages Function proxy.
-- **FCT** is the intended chat model. The Worker calls the separately hosted FCT inference service through `FCT_API_URL` and `FCT_API_TOKEN`; it no longer falls back to Llama or Workers AI.
-- **D1** stores saved memories in the `memories` table.
-- **APP_PASSWORD** is a Worker secret that protects chat and memory endpoints.
+## Record format
 
-The D1 database is named `froggyai-memory`. The database is created in the APAC region.
+Conversation files use newline-delimited JSON (JSONL), one event per line. Each event follows this shape:
 
-## First-time setup
+```json
+{
+  "schema_version": 1,
+  "event_id": "unique-id",
+  "sequence": 1,
+  "timestamp": "2026-01-01T00:00:00.000Z",
+  "task_id": "task-id",
+  "type": "agent_message",
+  "agent_id": "M1",
+  "agent_name": "Arthur",
+  "content": "A message actually sent by this agent."
+}
+```
 
-The site remains locked until an owner sets the `APP_PASSWORD` Worker secret:
+Allowed event types include `task_created`, `agent_message`, `tool_call_started`, `tool_call_finished`, `file_change`, `test_result`, `review_decision`, and `task_status`. Event payloads must be validated against an allow-list before persistence.
 
-1. Open Cloudflare Dashboard.
-2. Go to **Workers & Pages** and select **froggyai**.
-3. Open **Settings → Variables and Secrets**.
-4. Add a secret named `APP_PASSWORD` with a strong private password.
-5. Save and reload the website.
+## Append and integrity rules
 
-Do not put the password in GitHub or share it publicly.
+- Use monotonically increasing per-task sequence numbers and unique event IDs.
+- Append new records; do not rewrite earlier transcript lines during normal operation.
+- Failed writes must be retried idempotently using the event ID.
+- Record failed tool calls and permission denials as events too.
+- Redact secrets before an event is committed.
+- Keep the archive backend-owned. Do not treat this branch as an agent workspace.
 
-## Features
+## Implementation status
 
-- General chat and programming help
-- Per-message `/think` command to enable Gemma Thinking Mode from any API client (also available via the website checkbox)
-- Saved memories stored persistently in D1
-- Memories are included in future AI prompts
-- Add, view, and delete memories
-- Password-protected chat and memory APIs
-- Guest accounts with isolated chat memory and a 30-day session
-- File upload UI (file analysis is temporarily disabled until FCT supports a sufficiently long context window)
-
-Only notes explicitly saved in the Memory Store are persisted. Chat transcripts are not automatically saved.
-
-## Local Python prototype
-
-The original Flask prototype remains in `app.py`. To run it locally, install dependencies from `requirements.txt`, copy `.env.example` to `.env`, configure a compatible AI provider, and run `python app.py`.
-
-## Web Search connector
-
-FroggyAI exposes authenticated web search through `GET /api/search?q=...` and a portable JavaScript client in `web-search-client.js`. Choose the built-in keyless provider or configure a custom Search API with your own endpoint and credentials. Search retrieval runs separately from FCT/DeepSeek inference. See [docs/web-search.md](docs/web-search.md) for provider setup and response mapping.
-
-## Model Context Protocol (MCP)
-
-FroggyAI exposes a remote Streamable HTTP MCP server at `/mcp`. The first version provides public service status and stateless chat tools; it does not expose private memories or account data. See [docs/mcp.md](docs/mcp.md) for connection instructions, rate limits, and the OAuth security roadmap.
-
-### Custom MCP connections
-
-The Plugin Manager can connect multiple third-party Streamable HTTP MCP servers. Add a server name and public HTTPS endpoint; FroggyAI discovers its tools and makes enabled tools available to the chat tool router. Custom servers are marked unofficial and are used at the workspace owner's risk. Tool output is treated as untrusted data.
-
-Optional bearer credentials are encrypted at rest with AES-GCM. Before saving a credential, generate a 32-byte key (for example, `openssl rand -base64 32`) and add it as the Cloudflare Worker secret `MCP_ENCRYPTION_KEY`. Keep this key private and back it up securely; changing it makes previously stored credentials unreadable. OAuth-based MCP authorization and custom per-tool approval policies are not included in this first version.
-
-## Portable voice API
-
-FroggyAI includes reusable text-to-speech and speech-to-text endpoints in `voice_api.js`, plus a dependency-free JavaScript client in `voice-client.js`. These APIs can be called by web, mobile, desktop, or other clients; they are not tied to the FroggyAI website UI. See [docs/voice-api.md](docs/voice-api.md) for Cloudflare Workers AI setup, authentication, endpoints, and examples. A Workers AI binding named `AI` is required for voice processing.
-
-## Costs and privacy
-
-Workers AI usage may incur charges depending on the Cloudflare plan and current pricing. Review Cloudflare's Workers AI pricing before regular use.
-
-The deployed app is designed as a single-owner personal tool with one shared password. It is not yet a multi-user product with separate accounts or per-user memory isolation.
-
-## FCT 1.0: Froggy Conversation Transformer
-
-The `model/` folder contains FCT 1.0, FroggyAI's first versioned original chatbot language-model engine. It is a small encoder-decoder, byte-level Transformer initialized
-with random weights and trained from scratch. It does not load, call, or depend
-on Llama, GPT, BERT, or any other external or pretrained AI model. Both
-Transformer stacks are part of FCT itself.
-
-See [model/README.md](model/README.md) for setup, regression tests, dataset preparation,
-training, and text-generation instructions. FCT 1.0 is a versioned software/model-engine release; a capable trained checkpoint and reachable inference host are still separate requirements.
-The Worker-side integration is now committed, but it will not answer chats until a
-checkpoint is trained, the service is hosted, and the two FCT Worker settings are configured.
-
-## FroggyImage: training an original image model
-
-The `image_model/` folder contains a small text-conditioned diffusion-model
-prototype with a compact U-Net, byte-level prompt embedding, and training and
-generation scripts. It starts from random weights and does not use a
-pretrained image model or image-generation API.
-
-See [image_model/README.md](image_model/README.md) for dataset preparation,
-training, and generation instructions. This is an experimental 64x64
-prototype, not a trained general-purpose image generator and not connected
-to the live website. Training requires suitable compute outside a standard
-Cloudflare Worker; deployment and website integration are future steps.
-
-## FCT self-improvement (planned)
-
-FCT's proposed supervised development hierarchy and approval workflow are documented in [docs/self-improvement-architecture.md](docs/self-improvement-architecture.md). This is a design plan only; the agents and DeepSeek API reviewer are not implemented yet.
+This branch establishes the archive contract only. It does not mean the 15-agent development team, backend event writer, or Company Console is already implemented or running. Those components must be added and tested on the application branch before real conversations appear here.
