@@ -1,0 +1,13 @@
+{
+  "name": "froggyai-company-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Render-hosted orchestration runtime for FroggyAI Company agents.",
+  "scripts": {
+    "test": "node --test",
+    "start:api": "node src/api.js",
+    "start:worker": "node src/worker.js"
+  },
+  "engines": { "node": ">=22" }
+}
