@@ -22,7 +22,7 @@ async function callFCT(env,messages,options={}){
 }
 async function callFCT14(env,messages,options={}){
  if(!env.FCT14_API_URL)throw new Error("FCT 1.4 is not connected yet. Host a trained FCT 1.4 checkpoint and configure FCT14_API_URL in the Cloudflare Worker.");
- const endpoint=env.FCT14_API_URL.replace(/\\/$/,"")+"/generate";
+ const endpoint=env.FCT14_API_URL.replace(/\/$/,"")+"/generate";
  const headers={"content-type":"application/json"};
  if(env.FCT14_API_TOKEN)headers.authorization="Bearer "+env.FCT14_API_TOKEN;
  const response=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify({messages,max_new_tokens:options.max_newTokens||192,temperature:options.temperature??0.8,top_k:options.top_k??40})});
@@ -948,7 +948,7 @@ async function api(request,env,url){
   try{
    if(slashGithub){
     const githubSystem=assistantSystem+"\n\nThe user explicitly invoked /github. Use the connected GitHub integration to access the authorized FroggyAI repository when needed. Do not claim access without a successful tool result.";
-    const githubResult=await runGithubChat(env,[{role:"system",content:githubSystem},...messages],{max_newTokens:4096,maxTokens:4096,temperature:0.2},auth,request);
+    const githubResult=await runGithubChat(env,[{role:"system",content:githubSystem},...messages],{model:backend,max_newTokens:4096,maxTokens:4096,temperature:backend==="deepseek"?0.6:backend==="gemma"?0.7:0.8},auth,request);
    reply=githubResult.reply;
    githubActivities=githubResult.activities||[];
    }else{
