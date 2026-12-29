@@ -78,9 +78,11 @@ export async function runShutdownSequence({
     message: "Tod has approved the end of today's work session. The Pond is beginning its sequential shutdown."
   });
 
-  for (const agent of [...COMPANY_AGENTS].reverse()) {
+  const shutdownOrder = [...COMPANY_AGENTS].reverse();
+  for (let index = 0; index < shutdownOrder.length; index += 1) {
+    const agent = shutdownOrder[index];
     if (statusOf(workday, agent.id) === "idle") continue;
-    await state.transitionAgent(workdayId, agent.id, "idle", agent.id);
+    await state.transitionAgent(workdayId, agent.id, "idle", index + 1);
   }
 
   await state.updateWorkday(workdayId, {
