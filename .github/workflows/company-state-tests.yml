@@ -8,6 +8,7 @@ on:
     paths:
       - "company_state.js"
       - "company_state.test.js"
+      - "company_state.sqlite.test.js"
       - ".github/workflows/company-state-tests.yml"
   pull_request:
     paths:
