@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import worker, { executeMcpConsoleCommand, parseMcpCallRequest } from "../worker.js";
+import worker, { executeMcpConsoleCommand, parseMcpCallRequest, parseMcpCallRequests } from "../worker.js";
 import { handleMcpRequest } from "../mcp.js";
 
 function createSqliteD1() {
@@ -120,6 +120,18 @@ test("parses only the first command from a multi-command model response", () => 
     parseMcpCallRequest('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.py")\\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="memory_store.py")'),
     { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "app.py" } }
   );
+});
+
+test("parses multiple MCP commands from one model response", () => {
+  assert.deepEqual(
+    parseMcpCallRequests('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.js")\\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="worker.js")'),
+    [
+      { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "app.js" } },
+      { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "worker.js" } },
+    ]
+  );
+  assert.equal(parseMcpCallRequests("ordinary response").length, 0);
+  assert.deepEqual(parseMcpCallRequests("mcp_call: example_tool(value=process.exit())"), [{ invalid: true }]);
 });
 
 test("parses path, ref, single-quoted strings, and scalar values", () => {
