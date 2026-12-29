@@ -1,0 +1,13 @@
+name = "froggyai"
+main = "worker.js"
+compatibility_date = "2026-12-08"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "froggyai"
+database_id = "ded54a11-278b-4698-bbba-18631a40463d"
