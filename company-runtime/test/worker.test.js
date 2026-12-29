@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { processReviewJob } from "../src/worker.js";
+import { processReviewJob, withLeaseHeartbeat, JobLeaseLostError } from "../src/worker.js";
 
 test("reschedules a durable review job when Tod says continue", async () => {
   const now = new Date("2026-12-29T12:00:00.000Z");
@@ -58,4 +58,60 @@ test("completes a review job when the workday is already shut down", async () =>
     workerId: "test-worker",
     rescheduleAt: undefined
   });
+});
+
+test("renews a job lease while processing and clears the heartbeat", async () => {
+  let renewals = 0;
+  let finished = false;
+  const state = { async renewJobLease() { renewals += 1; } };
+  const result = await withLeaseHeartbeat({
+    state, jobId: "job-1", workerId: "worker-1", intervalMs: 5,
+    work: async (assertLease) => {
+      await new Promise((resolve) => setTimeout(resolve, 18));
+      await assertLease();
+      finished = true;
+      return "ok";
+    }
+  });
+  assert.equal(result, "ok");
+  assert.equal(finished, true);
+  assert.ok(renewals >= 1);
+});
+
+test("lease renewal failure fences off subsequent work", async () => {
+  let workReachedWrite = false;
+  const state = {
+    async renewJobLease() { throw new Error("lease expired"); }
+  };
+  await assert.rejects(
+    withLeaseHeartbeat({
+      state, jobId: "job-2", workerId: "worker-1", intervalMs: 5,
+      work: async (assertLease) => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        await assertLease();
+        workReachedWrite = true;
+      }
+    }),
+    JobLeaseLostError
+  );
+  assert.equal(workReachedWrite, false);
+});
+
+test("review processing does not complete a job after lease loss", async () => {
+  let completed = false;
+  const state = {
+    async getWorkday() { return { status: "shutdown" }; },
+    async completeJob() { completed = true; }
+  };
+  await assert.rejects(
+    processReviewJob({
+      state,
+      job: { job_id: "job-3", workday_id: "2026-12-29", job_type: "shutdown_review" },
+      workerId: "worker-1",
+      assertLease: async () => { throw new JobLeaseLostError(); },
+      decide: async () => ({ decision: "continue" })
+    }),
+    JobLeaseLostError
+  );
+  assert.equal(completed, false);
 });
