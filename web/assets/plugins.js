@@ -447,7 +447,7 @@
     const countSpan = $('[data-cat-counts="' + catId + '"]');
     if (!countSpan) return;
     const allCatActions = (state.catalog.actions || []).filter((a) => a.category === catId);
-    const getDisplayed = (a) => (a.cappedByGithub ? "deny" : (state.draftDecisions.get(a.id) || a.defaultDecision));
+    const getDisplayed = (a) => (a.cappedByGithub ? "deny" : ((state.draftDecisions.get(a.id) || a.defaultDecision) === "ask" ? "allow" : (state.draftDecisions.get(a.id) || a.defaultDecision)));
     const allowCount = allCatActions.filter((a) => getDisplayed(a) === "allow").length;
     const askCount = 0;
     const denyCount = allCatActions.filter((a) => getDisplayed(a) === "deny").length;
@@ -472,7 +472,8 @@
       state.draftDecisions = new Map();
       state.dirtyActions = new Set();
       (data.actions || []).forEach((action) => {
-        const configured = action.configuredDecision || action.defaultDecision;
+        const rawConfigured = action.configuredDecision || action.defaultDecision;
+        const configured = rawConfigured === "ask" ? "allow" : rawConfigured;
         const effective = action.effectiveDecision || configured;
         state.savedConfigured.set(action.id, configured);
         state.savedDecisions.set(action.id, effective);
@@ -510,7 +511,7 @@
 
     categories.forEach((cat) => {
       const allCatActions = actions.filter((a) => a.category === cat.id);
-      const getDisplayed = (a) => (a.cappedByGithub ? "deny" : (state.draftDecisions.get(a.id) || a.defaultDecision));
+      const getDisplayed = (a) => (a.cappedByGithub ? "deny" : ((state.draftDecisions.get(a.id) || a.defaultDecision) === "ask" ? "allow" : (state.draftDecisions.get(a.id) || a.defaultDecision)));
       const visibleActions = allCatActions.filter((action) => {
         const current = getDisplayed(action);
         if (filter !== "all" && current !== filter) return false;
