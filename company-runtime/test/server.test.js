@@ -100,3 +100,53 @@ test("wake-up endpoint validates scheduled trigger shape", async () => {
     assert.equal(response.status, 400);
   });
 });
+
+test("Tod test chat returns a Gemini reply without changing agents", async () => {
+  let received;
+  await withServer({ COMPANY_WORKFLOW_TOKEN: "secret", GEMINI_API_KEY: "test-key" }, {
+    chat: async (args) => {
+      received = args;
+      return "Hello. I'm Tod, and this is a test conversation.";
+    }
+  }, async (base) => {
+    const response = await fetch(base + "/api/company/tod-chat", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        message: "Hello Tod!",
+        history: [{ role: "user", text: "Are you online?" }, { role: "model", text: "This is a test." }]
+      })
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      status: "ok",
+      boss: "Tod",
+      provider: "Gemini",
+      reply: "Hello. I'm Tod, and this is a test conversation.",
+      agents_changed: false
+    });
+    assert.equal(received.message, "Hello Tod!");
+    assert.equal(received.history.length, 2);
+    assert.equal(received.apiKey, "test-key");
+  });
+});
+
+test("Tod test chat requires a non-empty message", async () => {
+  await withServer({ COMPANY_WORKFLOW_TOKEN: "secret", GEMINI_API_KEY: "test-key" }, {
+    chat: async () => "should not run"
+  }, async (base) => {
+    const response = await fetch(base + "/api/company/tod-chat", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ message: "" })
+    });
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).error, /non-empty message/);
+  });
+});
