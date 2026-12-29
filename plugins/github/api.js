@@ -1,4 +1,4 @@
-// GitHub Plugin registration, D1 persistence, permission enforcement, approval queue,
+// GitHub Plugin registration, D1 persistence, permission enforcement, and audit logging.
 // audit logging, and HTTP API routes for FroggyAI's Plugin Manager.
 
 import {
@@ -824,7 +824,7 @@ export async function handleGithubCallback(request, env, url) {
 export const GITHUB_PLUGIN = registerPlugin({
   id: "github",
   name: "GitHub",
-  description: "Connect repositories via a GitHub App with granular Allow / Ask / Deny permissions per agent, repo, and action.",
+  description: "Connect repositories via a GitHub App with granular Allow / Deny permissions per agent, repo, and action. Permitted writes execute without manual approval.",
   version: "1.0.0",
   defaultEnabled: true,
   tools: GITHUB_TOOLS,
