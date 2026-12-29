@@ -1296,7 +1296,7 @@
     });
     $("#perm-save-btn")?.addEventListener("click", savePermissions);
     $("#perm-preset-read")?.addEventListener("click", () => applyPreset("enable_all_read"));
-    $("#perm-preset-ask")?.addEventListener("click", () => applyPreset("write_to_ask"));
+    $("#perm-preset-writes")?.addEventListener("click", () => applyPreset("write_to_ask"));
     $("#perm-preset-deny")?.addEventListener("click", () => applyPreset("deny_all"));
     $("#perm-preset-reset")?.addEventListener("click", () => applyPreset("reset_defaults"));
 
