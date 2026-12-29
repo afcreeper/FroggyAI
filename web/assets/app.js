@@ -762,9 +762,21 @@
     if (!scroller) return;
     const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140;
     if (force || nearBottom) {
-      scroller.scrollTop = scroller.scrollHeight;
+      // Use an instant scroll so Chrome cannot animate from a stale restored offset.
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
     }
     updateScrollButton();
+  }
+
+  function scheduleChatScrollToBottom() {
+    // Re-rendering can happen while the app is hidden, and Chrome may restore
+    // the old nested scroll offset after the first layout. Re-apply after layout.
+    const apply = () => scrollToBottom(true);
+    requestAnimationFrame(() => {
+      apply();
+      requestAnimationFrame(apply);
+    });
+    window.setTimeout(apply, 120);
   }
 
   function updateScrollButton() {
@@ -1053,7 +1065,7 @@
     });
     markLatestAssistant();
     syncWelcomeVisibility();
-    scrollToBottom(true);
+    scheduleChatScrollToBottom();
   }
 
   function openConversation(id) {
@@ -1973,6 +1985,8 @@
   });
 
   // Scroll tracking
+  if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
+  window.addEventListener("pageshow", scheduleChatScrollToBottom);
   $("#chat-scroll").addEventListener("scroll", updateScrollButton, { passive: true });
   $("#scroll-bottom").addEventListener("click", () => scrollToBottom(true));
 
