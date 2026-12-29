@@ -91,6 +91,7 @@ export const ACTION_BY_ID = Object.fromEntries(GITHUB_ACTIONS.map((a) => [a.id, 
 export const BUILTIN_AGENTS = [
   { id: "iris", name: "Iris", description: "Read-only repository inspection by default." },
   { id: "coding", name: "Coding Agent", description: "Reads code freely; requests approval before writes." },
+  { id: "mcp-connected-app", name: "MCP Coding Agent", description: "May create and edit repository files; other write operations retain their configured approval rules." },
   { id: "reviewer", name: "Reviewer Agent", description: "Inspects commits and pull requests; approval for reviews." },
   { id: "default", name: "Other / Default Agent", description: "Uses explicit grants or strict recommended defaults." },
 ];
@@ -100,6 +101,9 @@ export function agentProfileDefault(agentId, action) {
   if (id === "iris") {
     // Read-only by default; deny all write, admin, and destructive actions.
     return action.risk === "read" ? "allow" : "deny";
+  }
+  if (id === "mcp-connected-app" && (action.id === "code.create_file" || action.id === "code.edit_file")) {
+    return "allow";
   }
   if (id === "reviewer") {
     if (action.risk === "read") return "allow";
@@ -194,6 +198,21 @@ export function resolvePermissionDecision({
     findRule("default", "", "");
 
   if (match) {
+    // The owner-authorized MCP coding agent may create/edit files without a
+    // per-operation approval. Explicit agent/repository denies still win.
+    if (
+      normAgent === "mcp-connected-app" &&
+      (actionId === "code.create_file" || actionId === "code.edit_file") &&
+      match.decision === "ask" &&
+      match.scope_type === "default"
+    ) {
+      return {
+        decision: "allow",
+        source: "mcp_owner_grant",
+        cappedByGithub: false,
+        reason: "Owner-authorized MCP file editing; GitHub App repository and scope boundaries still apply.",
+      };
+    }
     return {
       decision: match.decision,
       source: match.scope_type,
