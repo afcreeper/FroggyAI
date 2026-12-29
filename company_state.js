@@ -66,19 +66,27 @@ async function createWorkday(db, data) {
   if (data.decision === "denied" && data.status !== "denied") return json({ error: "Denied workdays must remain denied." }, 400);
   if (data.decision === "approved" && data.status !== "waking") return json({ error: "Approved workdays must begin in waking state." }, 400);
 
-  await db.prepare(
+  const inserted = await db.prepare(
     "INSERT OR IGNORE INTO company_workdays (workday_id, decision, reason, status) VALUES (?, ?, ?, ?)"
   ).bind(id, data.decision, String(data.reason || "").slice(0, 1000), data.status).run();
 
   const existing = await getWorkday(db, id);
   if (!existing) return json({ error: "Workday creation could not be confirmed." }, 500);
-  if (existing.agents.length === 0) {
-    const statements = data.agents.map((agent) => db.prepare(
-      "INSERT OR IGNORE INTO company_agents (workday_id, agent_id, name, role, status, sequence) VALUES (?, ?, ?, ?, 'idle', ?)"
-    ).bind(id, agent.agent_id, agent.name, agent.role, agent.sequence));
-    if (statements.length) await db.batch(statements);
-  }
-  return json({ workday: await getWorkday(db, id), created: existing.agents.length === 0 }, 201);
+
+  // Reapply the complete roster on every idempotent retry. INSERT OR IGNORE
+  // fills a partially-created roster without resetting agents already activated.
+  const statements = data.agents.map((agent) => db.prepare(
+    "INSERT OR IGNORE INTO company_agents (workday_id, agent_id, name, role, status, sequence) VALUES (?, ?, ?, ?, 'idle', ?)"
+  ).bind(id, agent.agent_id, agent.name, agent.role, agent.sequence));
+  await db.batch(statements);
+
+  const workday = await getWorkday(db, id);
+  const rosterMatches = workday?.agents.length === 15 && data.agents.every((agent) => {
+    const saved = workday.agents.find((item) => item.agent_id === agent.agent_id);
+    return saved && saved.sequence === agent.sequence && saved.name === agent.name && saved.role === agent.role;
+  });
+  if (!rosterMatches) return json({ error: "The persisted workday roster conflicts with the requested roster." }, 409);
+  return json({ workday, created: Boolean(inserted.meta?.changes) }, inserted.meta?.changes ? 201 : 200);
 }
 
 async function transitionAgent(db, id, agentId, data) {
