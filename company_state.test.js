@@ -6,7 +6,7 @@ const token = "test-company-state-token";
 function request(path, { method = "GET", authorization = `Bearer ${token}`, body } = {}) {
   return new Request(`https://example.test${path}`, {
     method,
-    headers: authorization ? { authorization, ...(body === undefined ? {} : { "content-type": "application/json" }) } : {},
+    headers: authorization === null ? {} : { authorization, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
 }
@@ -23,7 +23,7 @@ test("fails closed when the state API token is not configured", async () => {
 });
 
 test("rejects missing and incorrect bearer credentials before touching D1", async () => {
-  for (const authorization of [undefined, "Bearer wrong", "Basic test"]) {
+  for (const authorization of [null, "Bearer wrong", "Basic test"]) {
     const req = request("/api/company/state/workdays/2026-12-29", { authorization });
     const response = await handleCompanyStateRequest(req, env, new URL(req.url));
     assert.equal(response.status, 401);
