@@ -84,7 +84,7 @@ test("rejects invalid event identifiers before database access", async () => {
 test("rejects an unsupported agent transition before database access", async () => {
   const req = request("/api/company/state/workdays/2026-12-29/agents/M1", {
     method: "PUT",
-    body: { status: "idle", sequence: 1 }
+    body: { status: "sleeping", sequence: 1 }
   });
   const response = await handleCompanyStateRequest(req, {
     DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
