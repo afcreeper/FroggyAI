@@ -29,4 +29,4 @@ jobs:
         with:
           node-version: 22
       - name: Run Company state API tests
-        run: node --experimental-default-type=module --test company_state.test.js
+        run: node --experimental-sqlite --experimental-default-type=module --test company_state.test.js company_state.sqlite.test.js
