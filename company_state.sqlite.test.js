@@ -78,7 +78,7 @@ async function createActiveWorkday(db) {
     method: "POST",
     body: { workday_id: "2026-12-29", decision: "approved", reason: "test approval", status: "waking", agents: roster }
   });
-  assert.equal(created.status, 201);
+  assert.equal(created.status, 201, JSON.stringify(await created.clone().json()));
   const activated = await call(db, "/api/company/state/workdays/2026-12-29", {
     method: "PATCH",
     body: { status: "active", started_at: "2026-12-29T08:00:00.000Z", expected_version: 1 }
