@@ -1489,3 +1489,69 @@ body.light-mode .custom-mcp-warning { background: rgba(143,96,0,.07); border-col
 @media (max-width: 560px) {
   .model-select { min-width: 116px; max-width: 138px; padding: 7px 6px; font-size: 11px; }
 }
+
+
+/* ChatGPT-style task activity feed */
+.github-activity {
+  margin: 18px 0 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.github-activity-heading {
+  display: flex;
+  align-items: center;
+  margin: 0 0 16px;
+  color: #858585;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .005em;
+}
+.github-activity-state { display: inline-flex; align-items: center; gap: 8px; }
+.github-activity-state::before {
+  content: "";
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--text-muted); opacity: .75;
+}
+.github-activity-list { display: grid; gap: 22px; }
+.github-activity-item {
+  display: flex; align-items: flex-start; gap: 14px;
+  min-width: 0; color: var(--text-secondary);
+  font-size: 14px; line-height: 1.55;
+}
+.github-activity-mark {
+  display: grid; place-items: center;
+  width: 25px; height: 25px; flex: 0 0 25px;
+  margin-top: 1px; border-radius: 7px;
+  background: transparent; color: var(--text-muted);
+  font-size: 15px; font-weight: 650;
+}
+.github-activity-github-icon {
+  display: grid; place-items: center;
+  width: 19px; height: 19px; border-radius: 50%;
+  background: #24292f; color: #fff; font-size: 0;
+  position: relative;
+}
+.github-activity-github-icon::after {
+  content: "●"; font-size: 13px; line-height: 1;
+}
+.github-activity-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.github-activity-copy strong {
+  color: var(--text-secondary); font-size: 15px; line-height: 1.5;
+  font-weight: 600; overflow-wrap: anywhere;
+}
+.github-activity-copy small {
+  color: var(--text-muted); font-size: 12px; line-height: 1.5;
+  overflow-wrap: anywhere; white-space: normal;
+}
+.github-activity-item.done .github-activity-mark { color: var(--text-muted); }
+.github-activity-item.running .github-activity-mark { color: var(--accent); }
+.github-activity-item.error .github-activity-mark { color: var(--danger); }
+body.light-mode .github-activity-heading { color: #858585; }
+@media (max-width: 600px) {
+  .github-activity-list { gap: 18px; }
+  .github-activity-item { gap: 11px; font-size: 13px; }
+  .github-activity-copy strong { font-size: 14px; }
+}
