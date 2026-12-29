@@ -33,6 +33,47 @@ test("wake-up endpoint rejects missing bearer token", async () => {
   });
 });
 
+test("Gemini check calls Tod's provider adapter and never changes agents", async () => {
+  let received;
+  await withServer({ COMPANY_WORKFLOW_TOKEN: "secret", GEMINI_API_KEY: "test-key" }, {
+    decide: async (args) => {
+      received = args;
+      return { decision: "approved", reason: "Ready for today's work." };
+    }
+  }, async (base) => {
+    const response = await fetch(base + "/api/company/gemini-check", {
+      method: "POST",
+      headers: { authorization: "Bearer secret" }
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      status: "connected",
+      boss: "Tod",
+      provider: "Gemini",
+      model: "gemini-2.5-flash",
+      decision_preview: "approved",
+      reason: "Ready for today's work.",
+      agents_changed: false
+    });
+    assert.equal(received.apiKey, "test-key");
+  });
+});
+
+test("Gemini check reports a missing API key without calling provider", async () => {
+  let called = false;
+  await withServer({ COMPANY_WORKFLOW_TOKEN: "secret" }, {
+    decide: async () => { called = true; throw new Error("should not run"); }
+  }, async (base) => {
+    const response = await fetch(base + "/api/company/gemini-check", {
+      method: "POST",
+      headers: { authorization: "Bearer secret" }
+    });
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /GEMINI_API_KEY is missing/);
+    assert.equal(called, false);
+  });
+});
+
 test("wake-up endpoint fails closed when durable state API is absent", async () => {
   let called = false;
   await withServer({ COMPANY_WORKFLOW_TOKEN: "secret", GEMINI_API_KEY: "test-key" }, {
