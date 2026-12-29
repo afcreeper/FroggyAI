@@ -92,6 +92,22 @@ async function getRows(env) {
 export async function listCustomMcpServers(env) {
   return (await getRows(env)).map(({ token_cipher, ...row }) => ({ ...row, enabled: Boolean(row.enabled), unofficial: true, hasCredential: Boolean(token_cipher) }));
 }
+function compactSchema(schema, depth = 0) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema) || depth > 5) return { type: "object", properties: {} };
+  const out = {};
+  if (typeof schema.type === "string") out.type = schema.type;
+  if (Array.isArray(schema.required)) out.required = schema.required.filter((x) => typeof x === "string").slice(0, 80);
+  if (typeof schema.additionalProperties === "boolean") out.additionalProperties = schema.additionalProperties;
+  if (schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)) {
+    out.properties = {};
+    for (const [key, value] of Object.entries(schema.properties).slice(0, 80)) {
+      if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key)) out.properties[key] = compactSchema(value, depth + 1);
+    }
+  }
+  if (schema.items && typeof schema.items === "object") out.items = compactSchema(schema.items, depth + 1);
+  if (Array.isArray(schema.enum)) out.enum = schema.enum.slice(0, 40).filter((x) => ["string", "number", "boolean"].includes(typeof x));
+  return out;
+}
 async function toolsForServer(env, row) {
   if (!row.enabled) return [];
   const token = await decryptToken(env, row.token_cipher);
@@ -101,8 +117,8 @@ async function toolsForServer(env, row) {
     remoteName: String(tool.name || ""),
     serverId: row.id,
     serverName: row.name,
-    description: String(tool.description || tool.title || tool.name || "").slice(0, 1000),
-    inputSchema: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} }
+    description: String(tool.description || tool.title || tool.name || "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").slice(0, 500),
+    inputSchema: compactSchema(tool.inputSchema)
   })).filter((tool) => tool.remoteName && /^[A-Za-z0-9_-]{1,128}$/.test(tool.remoteName));
 }
 export async function getCustomMcpTools(env) {
