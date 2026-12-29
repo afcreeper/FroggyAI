@@ -2,6 +2,8 @@ import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { requestTodReply, requestWorkdayDecision } from "./gemini-boss.js";
+import { createCompanyStateClient } from "./state-client.js";
+import { runWakeSequence } from "./wake-orchestrator.js";
 
 function authorized(request, expectedToken) {
   if (!expectedToken) return false;
@@ -91,18 +93,29 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
       if (body?.trigger !== "scheduled" || body?.source !== "github-actions" || body?.include_weekends !== true) {
         return json(response, 400, { error: "Invalid wake-up trigger." });
       }
-      // Never report a successful start until durable state and the orchestrator are wired.
       if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) {
         return json(response, 503, { error: "Company durable state API is not configured; no workday was started." });
       }
-      const result = await decide({
-        apiKey: env.GEMINI_API_KEY,
-        model: env.GEMINI_MODEL,
-        date: new Date()
+      const state = createCompanyStateClient({
+        baseUrl: env.COMPANY_STATE_API_URL,
+        token: env.COMPANY_STATE_API_TOKEN
       });
-      return json(response, 503, {
-        error: "Tod's Gemini decision was received, but durable session orchestration is not implemented. No agents were changed.",
-        decision_preview: result.decision
+      const result = await runWakeSequence({
+        state,
+        date: new Date(),
+        timeZone: "Asia/Kolkata",
+        decide: ({ date, timeZone }) => decide({
+          apiKey: env.GEMINI_API_KEY,
+          model: env.GEMINI_MODEL,
+          date,
+          timezone: timeZone
+        })
+      });
+      return json(response, 200, {
+        status: result.status,
+        workday_id: result.workdayId,
+        reason: result.reason,
+        agents_changed: result.agentsChanged
       });
     } catch (error) {
       return json(response, error.status || 502, { error: error.message || "Company request failed." });
