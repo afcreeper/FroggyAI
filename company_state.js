@@ -1,0 +1,179 @@
+const AGENT_IDS = new Set([
+  "M1", "M2", "S1", "S2", "S3", "S4", "S5",
+  "J1", "J2", "J3", "J4", "J5", "J6", "J7", "J8"
+]);
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+
+function safeEqual(left, right) {
+  const a = new TextEncoder().encode(String(left));
+  const b = new TextEncoder().encode(String(right));
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i += 1) diff |= (a[i] || 0) ^ (b[i] || 0);
+  return diff === 0;
+}
+
+function readBearer(request) {
+  const value = request.headers.get("authorization") || "";
+  const match = /^Bearer (\\S+)$/.exec(value);
+  return match?.[1] || "";
+}
+
+function validWorkdayId(value) {
+  return typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(value);
+}
+
+async function readJson(request) {
+  const text = await request.text();
+  if (text.length > 32_768) throw Object.assign(new Error("Request body is too large."), { status: 413 });
+  try { return text ? JSON.parse(text) : {}; }
+  catch { throw Object.assign(new Error("Request body must be valid JSON."), { status: 400 }); }
+}
+
+async function getWorkday(db, id) {
+  const row = await db.prepare(
+    "SELECT workday_id, decision, reason, status, started_at, version, created_at, updated_at FROM company_workdays WHERE workday_id = ?"
+  ).bind(id).first();
+  if (!row) return null;
+  const { results = [] } = await db.prepare(
+    "SELECT agent_id, name, role, status, sequence FROM company_agents WHERE workday_id = ? ORDER BY sequence"
+  ).bind(id).all();
+  return { ...row, agents: results };
+}
+
+async function createWorkday(db, data) {
+  const id = data.workday_id;
+  if (!validWorkdayId(id)) return json({ error: "workday_id must use YYYY-MM-DD." }, 400);
+  if (!["approved", "denied"].includes(data.decision)) return json({ error: "Invalid workday decision." }, 400);
+  if (!["waking", "denied"].includes(data.status)) return json({ error: "Invalid initial workday status." }, 400);
+  if (!Array.isArray(data.agents) || data.agents.length !== 15) return json({ error: "The workday must include exactly 15 agents." }, 400);
+  const seen = new Set();
+  for (let i = 0; i < data.agents.length; i += 1) {
+    const agent = data.agents[i];
+    if (!agent || !AGENT_IDS.has(agent.agent_id) || seen.has(agent.agent_id) ||
+        agent.sequence !== i + 1 || agent.status !== "idle" ||
+        typeof agent.name !== "string" || typeof agent.role !== "string") {
+      return json({ error: "Invalid 15-agent roster or sequence." }, 400);
+    }
+    seen.add(agent.agent_id);
+  }
+  if (data.decision === "denied" && data.status !== "denied") return json({ error: "Denied workdays must remain denied." }, 400);
+  if (data.decision === "approved" && data.status !== "waking") return json({ error: "Approved workdays must begin in waking state." }, 400);
+
+  await db.prepare(
+    "INSERT OR IGNORE INTO company_workdays (workday_id, decision, reason, status) VALUES (?, ?, ?, ?)"
+  ).bind(id, data.decision, String(data.reason || "").slice(0, 1000), data.status).run();
+
+  const existing = await getWorkday(db, id);
+  if (!existing) return json({ error: "Workday creation could not be confirmed." }, 500);
+  if (existing.agents.length === 0) {
+    const statements = data.agents.map((agent) => db.prepare(
+      "INSERT OR IGNORE INTO company_agents (workday_id, agent_id, name, role, status, sequence) VALUES (?, ?, ?, ?, 'idle', ?)"
+    ).bind(id, agent.agent_id, agent.name, agent.role, agent.sequence));
+    if (statements.length) await db.batch(statements);
+  }
+  return json({ workday: await getWorkday(db, id), created: existing.agents.length === 0 }, 201);
+}
+
+async function transitionAgent(db, id, agentId, data) {
+  if (!AGENT_IDS.has(agentId)) return json({ error: "Unknown agent." }, 404);
+  if (data.status !== "active" || !Number.isInteger(data.sequence) || data.sequence < 1 || data.sequence > 15) {
+    return json({ error: "Only a valid ordered idle-to-active transition is supported." }, 400);
+  }
+  const workday = await db.prepare("SELECT status FROM company_workdays WHERE workday_id = ?").bind(id).first();
+  if (!workday) return json({ error: "Workday not found." }, 404);
+  if (workday.status !== "waking") return json({ error: "Agent transitions are only accepted during wake-up." }, 409);
+  const result = await db.prepare(`
+    UPDATE company_agents
+       SET status = 'active', updated_at = CURRENT_TIMESTAMP
+     WHERE workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'idle'
+       AND NOT EXISTS (
+         SELECT 1 FROM company_agents earlier
+          WHERE earlier.workday_id = company_agents.workday_id
+            AND earlier.sequence < company_agents.sequence
+            AND earlier.status <> 'active'
+       )
+  `).bind(id, agentId, data.sequence).run();
+  if (!result.meta?.changes) {
+    const existing = await db.prepare(
+      "SELECT status, sequence FROM company_agents WHERE workday_id = ? AND agent_id = ?"
+    ).bind(id, agentId).first();
+    if (existing?.status === "active" && existing.sequence === data.sequence) return json({ transitioned: false, already_active: true });
+    return json({ error: "Transition is out of order or the agent record is missing." }, 409);
+  }
+  return json({ transitioned: true });
+}
+
+async function appendEvent(db, id, data) {
+  if (typeof data.event_id !== "string" || !/^[a-zA-Z0-9:_-]{1,160}$/.test(data.event_id)) {
+    return json({ error: "A stable event_id is required." }, 400);
+  }
+  if (typeof data.type !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.type)) {
+    return json({ error: "A valid event type is required." }, 400);
+  }
+  const exists = await db.prepare("SELECT workday_id FROM company_workdays WHERE workday_id = ?").bind(id).first();
+  if (!exists) return json({ error: "Workday not found." }, 404);
+  const payload = JSON.stringify(data.payload && typeof data.payload === "object" ? data.payload : {});
+  const result = await db.prepare(
+    "INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(data.event_id, id, data.type, typeof data.speaker === "string" ? data.speaker.slice(0, 80) : null,
+    typeof data.message === "string" ? data.message.slice(0, 4000) : null, payload).run();
+  return json({ stored: true, inserted: Boolean(result.meta?.changes) });
+}
+
+async function patchWorkday(db, id, data) {
+  const expected = Number(data.expected_version);
+  const allowed = ["status", "started_at"];
+  if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
+  if (data.status !== "active" || typeof data.started_at !== "string" || !Number.isFinite(Date.parse(data.started_at))) {
+    return json({ error: "Only a valid waking-to-active update is supported." }, 400);
+  }
+  const result = await db.prepare(
+    "UPDATE company_workdays SET status = 'active', started_at = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'waking' AND version = ? AND decision = 'approved'"
+  ).bind(data.started_at, id, expected).run();
+  if (!result.meta?.changes) {
+    const current = await getWorkday(db, id);
+    if (current?.status === "active") return json({ workday: current, already_active: true });
+    return json({ error: "Workday version conflict or invalid transition." }, 409);
+  }
+  return json({ workday: await getWorkday(db, id) });
+}
+
+export async function handleCompanyStateRequest(request, env, url) {
+  if (!env.DB) return json({ error: "Durable D1 database binding is unavailable." }, 503);
+  if (!env.COMPANY_STATE_API_TOKEN) return json({ error: "Company state API is not configured." }, 503);
+  if (!safeEqual(readBearer(request), env.COMPANY_STATE_API_TOKEN)) return json({ error: "Unauthorized." }, 401);
+
+  try {
+    const base = "/api/company/state/workdays";
+    if (url.pathname === base && request.method === "POST") {
+      return await createWorkday(env.DB, await readJson(request));
+    }
+    const collection = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})$/);
+    if (collection && request.method === "GET") {
+      const workday = await getWorkday(env.DB, collection[1]);
+      return workday ? json(workday) : json({ error: "Workday not found." }, 404);
+    }
+    if (collection && request.method === "PATCH") {
+      return await patchWorkday(env.DB, collection[1], await readJson(request));
+    }
+    const agent = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})\\/agents\\/([A-Z][0-9]+)$/);
+    if (agent && request.method === "PUT") {
+      return await transitionAgent(env.DB, agent[1], agent[2], await readJson(request));
+    }
+    const events = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})\\/events$/);
+    if (events && request.method === "POST") {
+      return await appendEvent(env.DB, events[1], await readJson(request));
+    }
+    return json({ error: "Company state route not found." }, 404);
+  } catch (error) {
+    const status = Number.isInteger(error?.status) ? error.status : 500;
+    return json({ error: status >= 500 ? "Company state operation failed." : error.message }, status);
+  }
+}
