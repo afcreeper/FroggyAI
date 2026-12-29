@@ -259,8 +259,11 @@ test("workday activation and five-hour review scheduling use one atomic D1 batch
               version: 2
             } : null;
           }
-          if (sql.includes("SELECT agent_id")) return { results: [] };
           throw new Error("Unexpected first query: " + sql);
+        },
+        async all() {
+          if (sql.includes("SELECT agent_id")) return { results: [] };
+          throw new Error("Unexpected all query: " + sql);
         }
       };
     },
