@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { requestWorkdayDecision } from "./gemini-boss.js";
+import { requestTodReply, requestWorkdayDecision } from "./gemini-boss.js";
 
 function authorized(request, expectedToken) {
   if (!expectedToken) return false;
@@ -40,7 +40,7 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
     if (request.method === "GET" && url.pathname === "/healthz") {
       return json(response, 200, { status: "ok", service: "froggyai-company-runtime", orchestration: "not_connected" });
     }
-    if (request.method !== "POST" || !["/api/company/wakeup", "/api/company/gemini-check"].includes(url.pathname)) {
+    if (request.method !== "POST" || !["/api/company/wakeup", "/api/company/gemini-check", "/api/company/tod-chat"].includes(url.pathname)) {
       return json(response, 404, { error: "Not found." });
     }
     if (!authorized(request, env.COMPANY_WORKFLOW_TOKEN)) {
@@ -49,6 +49,24 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
     try {
       if (!env.GEMINI_API_KEY?.trim()) {
         return json(response, 503, { error: "GEMINI_API_KEY is missing from the Render service environment." });
+      }
+
+      // Test conversation with Tod; this route never activates agents or changes workday state.
+      if (url.pathname === "/api/company/tod-chat") {
+        const body = await readJson(request);
+        const reply = await (dependencies.chat || requestTodReply)({
+          apiKey: env.GEMINI_API_KEY,
+          model: env.GEMINI_MODEL,
+          message: body?.message,
+          history: body?.history || []
+        });
+        return json(response, 200, {
+          status: "ok",
+          boss: "Tod",
+          provider: "Gemini",
+          reply,
+          agents_changed: false
+        });
       }
 
       // This authenticated diagnostic verifies the Gemini credential without changing agent state.
