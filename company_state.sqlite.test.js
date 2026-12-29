@@ -17,6 +17,7 @@ const roster = [
 
 function createD1() {
   const sqlite = new DatabaseSync(":memory:");
+  let lastError = null;
   sqlite.exec(readFileSync(new URL("./migrations/0004_company_runtime.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0005_company_runtime_jobs.sql", import.meta.url), "utf8"));
   const db = {
@@ -25,14 +26,23 @@ function createD1() {
       return {
         sql,
         bind(...args) { values = args; return this; },
-        async first() { return sqlite.prepare(sql).get(...values) ?? null; },
-        async all() { return { results: sqlite.prepare(sql).all(...values) }; },
+        async first() {
+          try { return sqlite.prepare(sql).get(...values) ?? null; }
+          catch (error) { lastError = error; throw error; }
+        },
+        async all() {
+          try { return { results: sqlite.prepare(sql).all(...values) }; }
+          catch (error) { lastError = error; throw error; }
+        },
         async run() {
-          const result = sqlite.prepare(sql).run(...values);
-          return { meta: { changes: Number(result.changes) } };
+          try {
+            const result = sqlite.prepare(sql).run(...values);
+            return { meta: { changes: Number(result.changes) } };
+          } catch (error) { lastError = error; throw error; }
         }
       };
     },
+    get lastError() { return lastError; },
     async batch(statements) {
       sqlite.exec("BEGIN IMMEDIATE");
       try {
@@ -43,6 +53,7 @@ function createD1() {
         sqlite.exec("COMMIT");
         return results;
       } catch (error) {
+        lastError = error;
         sqlite.exec("ROLLBACK");
         throw error;
       }
@@ -78,7 +89,7 @@ async function createActiveWorkday(db) {
     method: "POST",
     body: { workday_id: "2026-12-29", decision: "approved", reason: "test approval", status: "waking", agents: roster }
   });
-  assert.equal(created.status, 201, JSON.stringify(await created.clone().json()));
+  assert.equal(created.status, 201, JSON.stringify(await created.clone().json()) + " " + String(db.lastError?.stack || ""));
   const activated = await call(db, "/api/company/state/workdays/2026-12-29", {
     method: "PATCH",
     body: { status: "active", started_at: "2026-12-29T08:00:00.000Z", expected_version: 1 }
