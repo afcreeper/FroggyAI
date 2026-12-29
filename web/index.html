@@ -767,11 +767,6 @@
             <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-shield"/></svg>
             <span>Permissions</span>
           </button>
-          <button type="button" class="modal-tab" role="tab" aria-selected="false" aria-controls="plugin-panel-approvals" data-plugin-tab="approvals">
-            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-clock"/></svg>
-            <span>Approvals</span>
-            <span class="tab-badge" id="tab-pending-approvals" hidden>0</span>
-          </button>
           <button type="button" class="modal-tab" role="tab" aria-selected="false" aria-controls="plugin-panel-audit" data-plugin-tab="audit">
             <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-activity"/></svg>
             <span>Audit Log</span>
@@ -798,13 +793,6 @@
                 <div class="summary-stat-body">
                   <span class="summary-stat-label">GitHub status</span>
                   <span class="summary-stat-value" id="summary-github-state">Checking…</span>
-                </div>
-              </button>
-              <button type="button" class="summary-stat" id="summary-approvals-btn">
-                <span class="summary-stat-icon is-warn" aria-hidden="true"><svg class="icon icon-sm"><use href="#icon-clock"/></svg></span>
-                <div class="summary-stat-body">
-                  <span class="summary-stat-label">Pending approvals</span>
-                  <span class="summary-stat-value" id="summary-approvals-count">0</span>
                 </div>
               </button>
             </div>
@@ -955,7 +943,7 @@
 
             <div class="perm-bulk-bar">
               <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-read">Enable all read</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-ask">Allow ordinary writes</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-writes">Allow ordinary writes</button>
               <button type="button" class="btn btn-danger-outline btn-sm" id="perm-preset-deny">Deny all</button>
               <button type="button" class="btn btn-secondary btn-sm" id="perm-preset-reset">Reset defaults</button>
               <button type="button" class="btn btn-primary btn-sm" id="perm-save-btn">Save permissions</button>
@@ -966,35 +954,12 @@
             <div id="perm-categories" class="perm-categories"></div>
           </section>
 
-          <!-- Approvals -->
-          <section class="modal-panel hidden" id="plugin-panel-approvals" role="tabpanel">
-            <div class="panel-heading">
-              <div>
-                <h3>Approvals</h3>
-                <p class="panel-desc">Manual approvals are disabled. Ordinary permitted write operations execute immediately; explicit Deny rules and platform permission boundaries remain enforced.</p>
-              </div>
-              <button type="button" class="btn btn-secondary btn-sm" id="approvals-refresh-btn">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"/></svg>
-                <span>Refresh</span>
-              </button>
-            </div>
-            <div class="perm-filter-bar">
-              <div class="filter-chips" role="group" aria-label="Filter approvals" id="approvals-filter-chips">
-                <button type="button" class="filter-chip active" data-approval-filter="all">All</button>
-                <button type="button" class="filter-chip" data-approval-filter="pending">Pending</button>
-                <button type="button" class="filter-chip" data-approval-filter="resolved">Resolved</button>
-              </div>
-            </div>
-            <p class="inline-note" id="approvals-status" aria-live="polite"></p>
-            <div id="approvals-list" class="approvals-list"></div>
-          </section>
-
           <!-- Audit Log -->
           <section class="modal-panel hidden" id="plugin-panel-audit" role="tabpanel">
             <div class="panel-heading">
               <div>
                 <h3>Audit log</h3>
-                <p class="panel-desc">Redacted history of tool invocations, approvals, denials, and execution outcomes in your local timezone.</p>
+                <p class="panel-desc">Redacted history of tool invocations, permission denials, and execution outcomes in your local timezone.</p>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="audit-refresh-btn">
                 <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"/></svg>
