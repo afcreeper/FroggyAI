@@ -106,7 +106,9 @@ async function toolsForServer(env, row) {
   })).filter((tool) => tool.remoteName && /^[A-Za-z0-9_-]{1,128}$/.test(tool.remoteName));
 }
 export async function getCustomMcpTools(env) {
-  const rows = await getRows(env), tools = [];
+  const tools = [];
+  let rows = [];
+  try { rows = await getRows(env); } catch (_e) { return tools; }
   for (const row of rows.filter((item) => item.enabled).slice(0, MAX_SERVERS)) {
     try { tools.push(...await toolsForServer(env, row)); } catch (_e) {}
   }
