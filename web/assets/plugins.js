@@ -214,6 +214,45 @@
     return "icon-plug";
   }
 
+  async function loadCustomMcpServers() {
+    const list = $("#custom-mcp-list");
+    if (!list) return;
+    try {
+      const data = await api("/api/mcp/servers");
+      list.replaceChildren();
+      const servers = Array.isArray(data.servers) ? data.servers : [];
+      if (!servers.length) {
+        list.appendChild(emptyState("icon-plug", "No custom MCP servers", "Connect a remote MCP server above to discover its tools."));
+        return;
+      }
+      servers.forEach((server) => {
+        const status = el("span", { class: "plugin-pill " + (server.enabled ? "is-ok" : "is-warn"), text: server.enabled ? "Connected" : "Disabled" });
+        const toggle = el("input", { type: "checkbox", class: "switch", "aria-label": "Enable " + server.name });
+        toggle.checked = Boolean(server.enabled);
+        toggle.addEventListener("change", async () => {
+          toggle.disabled = true;
+          try {
+            await api("/api/mcp/servers/" + encodeURIComponent(server.id), { method: "PATCH", body: { enabled: toggle.checked } });
+            await loadCustomMcpServers();
+          } catch (err) { toggle.checked = !toggle.checked; setStatus("custom-mcp-status", err.message, true); }
+          finally { toggle.disabled = false; }
+        });
+        const remove = el("button", { type: "button", class: "btn btn-danger-outline btn-sm", text: "Remove", onClick: async () => {
+          if (!window.confirm("Remove the custom MCP server " + server.name + "?")) return;
+          remove.disabled = true;
+          try { await api("/api/mcp/servers/" + encodeURIComponent(server.id), { method: "DELETE" }); await loadCustomMcpServers(); setStatus("custom-mcp-status", server.name + " removed."); }
+          catch (err) { setStatus("custom-mcp-status", err.message, true); remove.disabled = false; }
+        }});
+        const meta = el("div", { class: "custom-mcp-meta" }, [
+          el("strong", { text: server.name }),
+          status,
+          el("small", { text: server.endpoint + (server.hasCredential ? " · Credential saved" : " · No credential") })
+        ]);
+        list.appendChild(el("div", { class: "custom-mcp-card" }, [meta, el("div", { class: "custom-mcp-actions" }, [toggle, remove])]));
+      });
+    } catch (err) { setStatus("custom-mcp-status", err.message, true); }
+  }
+
   async function loadOverview() {
     try {
       const [pluginsRes, statusRes] = await Promise.all([
@@ -224,6 +263,7 @@
       state.status = statusRes;
       renderOverview();
       renderMarketplace();
+      await loadCustomMcpServers();
       updatePendingBadge(statusRes.pendingApprovals);
     } catch (err) {
       setStatus("plugins-overview-status", err.message, true);
@@ -1143,6 +1183,25 @@
     window.addEventListener("focus", refreshOnReturn);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") refreshOnReturn();
+    });
+
+    $("#custom-mcp-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = $("#custom-mcp-name")?.value.trim() || "";
+      const endpoint = $("#custom-mcp-url")?.value.trim() || "";
+      const token = $("#custom-mcp-token")?.value || "";
+      const button = $("#custom-mcp-add");
+      if (button) button.disabled = true;
+      setStatus("custom-mcp-status", "Connecting and discovering tools…");
+      try {
+        const data = await api("/api/mcp/servers", { method: "POST", body: { name, endpoint, token } });
+        $("#custom-mcp-name").value = "";
+        $("#custom-mcp-url").value = "";
+        $("#custom-mcp-token").value = "";
+        setStatus("custom-mcp-status", "Connected " + data.server.name + " · discovered " + data.server.toolCount + " tools.");
+        await loadCustomMcpServers();
+      } catch (err) { setStatus("custom-mcp-status", err.message, true); }
+      finally { if (button) button.disabled = false; }
     });
 
     $("#github-connect-form")?.addEventListener("submit", async (e) => {
