@@ -101,6 +101,13 @@ test("parses the documented github_list_files console command", () => {
   );
 });
 
+test("parses a command wrapped on the same line as Markdown fences", () => {
+  assert.deepEqual(
+    parseMcpCallRequest('```text mcp_call: froggyai_status() ```'),
+    { toolName: "froggyai_status", params: {} }
+  );
+});
+
 test("parses a command when the model adds a preamble or Markdown fence", () => {
   assert.deepEqual(
     parseMcpCallRequest('Here is the command:\n```text\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="README.md")\n```'),
