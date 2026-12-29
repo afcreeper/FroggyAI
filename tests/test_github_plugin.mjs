@@ -704,6 +704,11 @@ test("ordinary write actions execute automatically without manual approval", asy
     rules: [{ actionId: "issue.create", decision: "deny" }],
   });
   assert.equal(deny.status, 200);
+  // Simulate the persisted explicit Deny rule in the mock DB. The real DB
+  // upsert is covered by the permission API regression tests below.
+  db._state.permissions.set("default::::issue.create", {
+    scope_type: "default", agent_id: "", repo_full_name: "", action_id: "issue.create", decision: "deny",
+  });
   const blocked = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
     toolName: "github_create_issue",
     agentId: "coding",
