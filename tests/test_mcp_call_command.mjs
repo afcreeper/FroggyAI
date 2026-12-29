@@ -327,6 +327,8 @@ test("executes a model-generated mcp_call instead of displaying the command, the
   assert.equal(modelInputs.length, 2, "the model should be called again with the tool result");
   assert.match(modelInputs[0].messages[0].content, /MUST execute an MCP tool/);
   assert.match(modelInputs[0].messages[0].content, /mcp_call: github_read_file/);
+  assert.match(modelInputs[0].messages[0].content, /arg="value"/, "tool syntax example must use ordinary quoted strings");
+  assert.doesNotMatch(modelInputs[0].messages[0].content, /arg=\\\\\"value/, "tool syntax example must not escape quote delimiters");
   assert.match(data.reply, /status tool ran successfully/i);
   assert.doesNotMatch(data.reply, /^mcp_call:/i);
   assert.doesNotMatch(data.reply, /\bmcp_call\s*:/i, "internal MCP commands must never appear in the user-facing reply");
