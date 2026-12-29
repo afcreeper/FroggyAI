@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createCompanyStateClient } from "./state-client.js";
-import { requestWorkdayDecision } from "./gemini-boss.js";
+import { requestShutdownDecision } from "./gemini-boss.js";
 import { runShutdownSequence } from "./shutdown-orchestrator.js";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -34,7 +34,7 @@ export async function runCompanyWorker({
     baseUrl: env.COMPANY_STATE_API_URL,
     token: env.COMPANY_STATE_API_TOKEN
   }),
-  decide = requestWorkdayDecision,
+  decide = requestShutdownDecision,
   workerId = `pond-worker:${randomUUID()}`,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   shouldStop = () => false,
