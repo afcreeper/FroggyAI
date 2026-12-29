@@ -33,7 +33,9 @@ Juniors implement scoped tasks using tools explicitly granted by the orchestrato
 
 - The current production API is a Cloudflare Worker in this repository (worker.js) with a D1 binding (DB). Do not assume a Render service exists or move the chat backend without a separate architecture decision.
 - The existing Gemma 4 26B A4B chat backend remains in place until FCT 1.4 is complete.
-- The Company runtime must be a separate, explicitly configured orchestration path. It must not silently replace the normal chat backend.
+- The Company runtime is being implemented as a separate Render-hosted path: a public web API accepts authenticated control requests, while a background worker performs durable orchestration. It must not silently replace the normal chat backend.
+- Cloudflare D1 remains the canonical durable state store, exposed to Render only through a restricted authenticated Company API. The Render runtime must not receive broad Cloudflare credentials.
+- Render service creation and deployment require a reviewed Blueprint, configured secrets, and explicit owner authorization.
 - Agent execution must be durable and resumable. Browser lifetime must not own task lifetime.
 - Agent tools must be server-side, least-privilege, allow-listed, and scoped to a task and repository.
 - Agents must not receive production secrets or credentials they do not need.
