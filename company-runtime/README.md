@@ -92,3 +92,10 @@ The state client expects a restricted HTTPS Cloudflare Worker API at `COMPANY_ST
 - `PATCH /api/company/state/workdays/:workday_id` — update workday state only when `expected_version` matches; use `operation_id` for idempotency.
 
 The Cloudflare Worker endpoints and D1 migration are the next integration step. Until they are implemented and configured, the wake route continues to fail closed with HTTP 503. The Render service has not been redeployed with these latest commits, and no agents have been activated.
+
+
+## Sequential shutdown lifecycle
+
+`company-runtime/src/shutdown-orchestrator.js` implements the durable shutdown coordinator. The normal review checkpoint is five hours after `started_at`; a scheduled review is not an automatic shutdown. Tod may request an early review, but the two-hour minimum is enforced before Tod is asked and again by the shutdown policy. When Tod chooses to end the session, the runtime records an announcement, transitions agents sequentially from active to idle in reverse roster order (junior engineers first, then senior engineers, then management), persists the terminal workday status, and records completion. Repeated shutdown calls against a completed workday are idempotent.
+
+The state API must enforce the matching active-to-idle transition rules and expected sequence atomically before this coordinator can be enabled in a live worker. No background worker or production shutdown route is enabled by this code slice yet.
