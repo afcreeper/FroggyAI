@@ -12,7 +12,7 @@
       author: "FroggyAI Official",
       icon: "icon-github",
       installed: true,
-      description: "Inspect repositories, code, branches, commits, pull requests, and issues — and prepare edits or PRs behind granular Allow / Ask / Deny approvals.",
+      description: "Inspect repositories, code, branches, commits, pull requests, and issues — and prepare edits or PRs behind granular Allow / Deny permissions.",
       tags: ["Repositories", "Code", "PRs & Issues"],
       meta: "18 tools · 53 permissions"
     },
@@ -55,15 +55,15 @@
     },
     coding: {
       tone: "approval",
-      text: "Coding Agent can inspect code and prepare edits, but write operations require explicit single-use approval (Ask) before any GitHub API change runs."
+      text: "Coding Agent can inspect code and execute permitted writes immediately; explicit denials and platform boundaries still apply."
     },
     reviewer: {
       tone: "readonly",
-      text: "Reviewer Agent focuses on inspecting commits, diffs, branches, pull requests, and issues with write actions gated behind approval."
+      text: "Reviewer Agent can inspect and perform permitted review actions without manual approval."
     },
     default: {
       tone: "default",
-      text: "Default profile applies recommended permissions (read Allow, write Ask, admin & destructive Deny) unless scoped overrides are saved."
+      text: "Default profile applies recommended permissions (read and ordinary writes Allow; admin and destructive actions Deny) unless scoped overrides are saved."
     }
   };
 
@@ -449,9 +449,9 @@
     const allCatActions = (state.catalog.actions || []).filter((a) => a.category === catId);
     const getDisplayed = (a) => (a.cappedByGithub ? "deny" : (state.draftDecisions.get(a.id) || a.defaultDecision));
     const allowCount = allCatActions.filter((a) => getDisplayed(a) === "allow").length;
-    const askCount = allCatActions.filter((a) => getDisplayed(a) === "ask").length;
+    const askCount = 0;
     const denyCount = allCatActions.filter((a) => getDisplayed(a) === "deny").length;
-    countSpan.textContent = allowCount + " Allow · " + askCount + " Ask · " + denyCount + " Deny";
+    countSpan.textContent = allowCount + " Allow · " + denyCount + " Deny";
   }
 
   async function loadPermissions() {
@@ -527,7 +527,7 @@
       totalShown += visibleActions.length;
 
       const allowCount = allCatActions.filter((a) => getDisplayed(a) === "allow").length;
-      const askCount = allCatActions.filter((a) => getDisplayed(a) === "ask").length;
+      const askCount = 0;
       const denyCount = allCatActions.filter((a) => getDisplayed(a) === "deny").length;
 
       const isOpen = query || filter !== "all" ? true : state.expandedCategories.has(cat.id);
@@ -538,13 +538,13 @@
         const current = getDisplayed(action);
 
         const seg = el("div", { class: "perm-seg", role: "group", "aria-label": action.name });
-        ["allow", "ask", "deny"].forEach((val) => {
+        ["allow", "deny"].forEach((val) => {
           const isActive = current === val;
           const btn = el("button", {
             type: "button",
             class: "perm-seg-btn is-" + val + (isActive ? " active" : ""),
             "aria-pressed": String(isActive),
-            text: val === "allow" ? "Allow" : val === "ask" ? "Ask" : "Deny",
+            text: val === "allow" ? "Allow" : "Deny",
             disabled: capped && val !== "deny" ? "disabled" : null,
             onClick: () => {
               if (capped) return;
@@ -605,7 +605,7 @@
         [
           el("span", { class: "perm-cat-title" }, [el("span", { text: cat.label })]),
           el("span", { class: "perm-cat-meta" }, [
-            el("span", { "data-cat-counts": cat.id, text: allowCount + " Allow · " + askCount + " Ask · " + denyCount + " Deny" }),
+            el("span", { "data-cat-counts": cat.id, text: allowCount + " Allow · " + denyCount + " Deny" }),
             svgIcon("icon-chevron-down", "icon-sm perm-cat-chevron")
           ])
         ]
