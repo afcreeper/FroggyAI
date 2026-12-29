@@ -25,12 +25,12 @@ The web API and background worker are separate processes because Render backgrou
 
 ## Current implementation status
 
-The first code slice defines the 15-agent roster and the workday timing guard, with Node test coverage added. The tests have not yet been executed in this environment, and this is not an operational agent runtime.
+The current code slice defines the 15-agent roster and workday timing guard, adds a Node HTTP API with bearer-token authentication, and adds a Gemini structured-decision adapter. The API intentionally returns HTTP 503 after a Gemini decision until the durable state API and session orchestrator are connected; it never reports a workday as started prematurely. Tests are present but have not yet been executed in this environment. This is not an operational agent runtime.
 
 Still required before deployment:
 1. Durable D1-backed session, queue, lease, and event APIs with authenticated, least-privilege access.
-2. Gemini decision adapter with strict structured-output validation and safe failure behavior.
-3. Authenticated HTTP API and background worker with idempotency, recovery, and graceful shutdown.
+2. ~~Gemini decision adapter with strict structured-output validation and safe failure behavior.~~ Implemented as a standalone adapter; integration is not yet operational.
+3. ~~Authenticated HTTP API foundation.~~ Implemented with bearer-token validation and fail-closed behavior. The durable background worker, idempotency, recovery, and graceful shutdown are still required.
 4. Sequential agent lifecycle orchestration and real model/tool execution.
 5. Backend-only, idempotent writer for the logs branch and secret redaction.
 6. Company Console integration and end-to-end tests.
