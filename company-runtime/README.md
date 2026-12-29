@@ -25,7 +25,7 @@ The web API and background worker are separate processes because Render backgrou
 
 ## Current implementation status
 
-The first code slice establishes the roster and tested workday timing guard. It is not yet an operational agent runtime.
+The first code slice defines the 15-agent roster and the workday timing guard, with Node test coverage added. The tests have not yet been executed in this environment, and this is not an operational agent runtime.
 
 Still required before deployment:
 1. Durable D1-backed session, queue, lease, and event APIs with authenticated, least-privilege access.
