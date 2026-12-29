@@ -810,6 +810,132 @@
     row.appendChild(toggle);
   }
 
+  const VALID_ACTIVITY_STATUSES = new Set(["running", "done", "error", "waiting"]);
+
+  function normalizeActivityList(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    raw.forEach((item, idx) => {
+      if (!item || typeof item !== "object") return;
+      const rawStatus = String(item.status || "done").toLowerCase();
+      const status = VALID_ACTIVITY_STATUSES.has(rawStatus) ? rawStatus : "done";
+      const entry = {
+        id: String(item.id || `act_${idx + 1}`).slice(0, 80),
+        action: String(item.action || "Tool activity").slice(0, 80),
+        detail: String(item.detail || "").slice(0, 180),
+        status,
+      };
+      if (item.tool) entry.tool = String(item.tool).slice(0, 80);
+      if (item.startedAt) entry.startedAt = String(item.startedAt);
+      if (item.completedAt) entry.completedAt = String(item.completedAt);
+      if (Number.isFinite(item.durationMs) && item.durationMs >= 0) entry.durationMs = Math.round(item.durationMs);
+      out.push(entry);
+    });
+    return out;
+  }
+
+  function formatActivityDuration(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return "";
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+
+  function renderActionPanel(parent, activities) {
+    if (!parent) return null;
+    const existing = parent.querySelector(".github-activity");
+    const items = normalizeActivityList(activities);
+    if (!items.length) {
+      if (existing) existing.remove();
+      return null;
+    }
+
+    const panel = existing || document.createElement("section");
+    panel.className = "github-activity";
+    panel.setAttribute("aria-label", "Task activity");
+    panel.setAttribute("aria-live", "polite");
+    panel.replaceChildren();
+
+    const heading = document.createElement("div");
+    heading.className = "github-activity-heading";
+    const headingTitle = document.createElement("strong");
+    headingTitle.className = "github-activity-title";
+    headingTitle.textContent = "Actions";
+
+    const statuses = items.map((item) => item.status);
+    const overallStatus = statuses.includes("running")
+      ? "running"
+      : statuses.includes("waiting")
+        ? "waiting"
+        : statuses.includes("error")
+          ? "error"
+          : "done";
+    const statusLabel = document.createElement("span");
+    statusLabel.className = `github-activity-state is-${overallStatus}`;
+    statusLabel.textContent = overallStatus === "running"
+      ? "In progress"
+      : overallStatus === "waiting"
+        ? "Waiting"
+        : overallStatus === "error"
+          ? "Needs attention"
+          : "Completed";
+
+    heading.append(headingTitle, statusLabel);
+
+    const list = document.createElement("div");
+    list.className = "github-activity-list";
+    items.forEach((item) => {
+      const actionText = item.action;
+      const isGithub = /github|repository|commit|pull request|file/i.test(`${actionText} ${item.detail} ${item.tool || ""}`);
+      const row = document.createElement("div");
+      row.className = `github-activity-item ${item.status}`;
+      row.dataset.activityId = item.id;
+
+      const mark = document.createElement("span");
+      mark.className = "github-activity-mark";
+      mark.setAttribute("aria-hidden", "true");
+      if (isGithub && item.status !== "error" && item.status !== "running") {
+        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        icon.setAttribute("class", "github-activity-github-icon");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        icon.setAttribute("aria-hidden", "true");
+        const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        use.setAttribute("href", "#icon-github");
+        icon.appendChild(use);
+        mark.appendChild(icon);
+      } else {
+        mark.textContent = item.status === "error" ? "!" : item.status === "running" ? "◌" : item.status === "waiting" ? "…" : "✓";
+      }
+
+      const copy = document.createElement("span");
+      copy.className = "github-activity-copy";
+      const titleLine = document.createElement("span");
+      titleLine.className = "github-activity-title-line";
+      const action = document.createElement("strong");
+      action.textContent = actionText;
+      titleLine.appendChild(action);
+      const durationText = formatActivityDuration(item.durationMs);
+      if (durationText) {
+        const duration = document.createElement("span");
+        duration.className = "github-activity-duration";
+        duration.textContent = durationText;
+        titleLine.appendChild(duration);
+      }
+      copy.appendChild(titleLine);
+      if (item.detail) {
+        const detail = document.createElement("small");
+        detail.textContent = item.detail;
+        copy.appendChild(detail);
+      }
+
+      row.append(mark, copy);
+      list.appendChild(row);
+    });
+
+    panel.append(heading, list);
+    if (!existing) parent.appendChild(panel);
+    return panel;
+  }
+
   function createMessageRow(role, text, options = {}) {
     const row = document.createElement("article");
     row.className = `message-row ${role}`;
@@ -869,8 +995,10 @@
     } else if (options.error) {
       content.classList.add("error");
       content.textContent = text;
+      if (options.githubActivities) renderActionPanel(content, options.githubActivities);
     } else {
       renderMarkdown(content, text);
+      if (options.githubActivities) renderActionPanel(content, options.githubActivities);
       if (options.sources) renderSources(content, options.sources);
     }
     layout.append(avatar, content);
@@ -1058,6 +1186,7 @@
       const { row } = createMessageRow(msg.role, msg.content, {
         index: idx,
         sources: msg.sources,
+        githubActivities: msg.githubActivities,
         model: msg.model,
         canRegenerate: isLastAssistant,
       });
@@ -1204,10 +1333,22 @@
     scrollToBottom(true);
 
     const lblEl = pending.content.querySelector(".thinking-label");
+    let liveStatusText = pendingLabel;
     state.timerId = window.setInterval(() => {
       const secs = Math.floor((Date.now() - startMs) / 1000);
-      if (lblEl && secs >= 2) lblEl.textContent = `${pendingLabel} (${secs}s)`;
+      if (lblEl && secs >= 2) lblEl.textContent = `${liveStatusText} (${secs}s)`;
     }, 1000);
+
+    const liveActivities = [];
+    const upsertLiveActivity = (rawItem) => {
+      const [norm] = normalizeActivityList([rawItem]);
+      if (!norm) return;
+      const idx = liveActivities.findIndex((entry) => entry.id === norm.id);
+      if (idx >= 0) liveActivities[idx] = norm;
+      else liveActivities.push(norm);
+      renderActionPanel(pending.content, liveActivities);
+      scrollToBottom(false);
+    };
 
     try {
       let data;
@@ -1225,75 +1366,94 @@
         });
       } else {
         const payloadMessages = state.history.map(({ role, content }) => ({ role, content }));
-        data = await api("/api/chat", {
+        const target = `${API_BASE}/api/chat`;
+        const response = await fetch(target, {
+          credentials: "include",
           method: "POST",
           signal: controller.signal,
+          headers: {
+            ...authHeaders(),
+            Accept: "text/event-stream, application/json",
+          },
           body: JSON.stringify({
             messages: payloadMessages,
             model: state.selectedModel || (state.backendStatus && state.backendStatus.defaultModel) || "gemma",
             autoSaveMemories: $("#auto-memory") ? $("#auto-memory").checked : true,
+            stream: true,
           }),
         });
+        const ctype = String(response.headers.get("content-type") || "").toLowerCase();
+        if (!response.ok) {
+          const errBody = await response.json().catch(() => null);
+          if (errBody && Array.isArray(errBody.githubActivities)) {
+            errBody.githubActivities.forEach(upsertLiveActivity);
+          }
+          const err = new Error((errBody && errBody.error) || `Request failed (${response.status})`);
+          err.status = response.status;
+          throw err;
+        }
+        if (ctype.includes("text/event-stream") && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let finalData = null;
+          let streamErr = null;
+          const processFrame = (block) => {
+            let eventName = "message";
+            const dataLines = [];
+            for (const line of block.split(/\r?\n/)) {
+              if (line.startsWith("event:")) eventName = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+            }
+            if (!dataLines.length) return;
+            let payload;
+            try { payload = JSON.parse(dataLines.join("\n")); } catch (_e) { return; }
+            if (eventName === "status" && payload && payload.text) {
+              liveStatusText = String(payload.text);
+              if (lblEl) lblEl.textContent = liveStatusText;
+            } else if (eventName === "activity" && payload && typeof payload === "object") {
+              upsertLiveActivity(payload);
+            } else if (eventName === "final") {
+              finalData = payload;
+            } else if (eventName === "error") {
+              if (payload && Array.isArray(payload.githubActivities)) {
+                payload.githubActivities.forEach(upsertLiveActivity);
+              }
+              streamErr = (payload && payload.error) || "FroggyAI could not complete the request.";
+            }
+          };
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let sepIdx;
+            while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+              const block = buffer.slice(0, sepIdx);
+              buffer = buffer.slice(sepIdx + 2);
+              processFrame(block);
+            }
+          }
+          if (buffer.trim()) processFrame(buffer);
+          if (streamErr) throw new Error(streamErr);
+          if (!finalData) throw new Error("Incomplete response from FroggyAI.");
+          data = finalData;
+        } else {
+          data = await response.json().catch(() => null);
+          if (data === null) throw new Error("Unexpected response from server.");
+        }
       }
 
       const replyText = String(data.reply || "");
+      const finalActivities = normalizeActivityList(
+        Array.isArray(data.githubActivities) && data.githubActivities.length
+          ? data.githubActivities
+          : liveActivities
+      );
       if (Number.isFinite(data.gemmaNeurons)) recordGemmaUsage(data.gemmaNeurons);
       pending.content.replaceChildren();
       renderMarkdown(pending.content, replyText);
-      if (Array.isArray(data.githubActivities) && data.githubActivities.length) {
-        const activity = document.createElement("section");
-        activity.className = "github-activity";
-        activity.setAttribute("aria-label", "Task activity");
-        const heading = document.createElement("div");
-        heading.className = "github-activity-heading";
-        const headingTitle = document.createElement("strong");
-        headingTitle.className = "github-activity-title";
-        headingTitle.textContent = "Actions";
-        const state = document.createElement("span");
-        state.className = "github-activity-state";
-        const activityStatuses = data.githubActivities.map((item) => String(item.status || "done"));
-        state.textContent = activityStatuses.includes("waiting")
-          ? "Waiting"
-          : activityStatuses.includes("error")
-            ? "Needs attention"
-            : activityStatuses.includes("running")
-              ? "In progress"
-              : "Completed";
-        const list = document.createElement("div");
-        list.className = "github-activity-list";
-        data.githubActivities.forEach((item) => {
-          const actionText = String(item.action || "Tool activity");
-          const isGithub = /github|repository|commit|pull request|file/i.test(actionText + " " + (item.detail || ""));
-          const row = document.createElement("div");
-          row.className = "github-activity-item " + (item.status || "done");
-          const mark = document.createElement("span");
-          mark.className = "github-activity-mark";
-          mark.setAttribute("aria-hidden", "true");
-          if (isGithub) {
-            const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-            icon.setAttribute("class", "github-activity-github-icon");
-            icon.setAttribute("viewBox", "0 0 24 24");
-            icon.setAttribute("aria-hidden", "true");
-            const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-            use.setAttribute("href", "#icon-github");
-            icon.appendChild(use);
-            mark.appendChild(icon);
-          } else {
-            mark.textContent = item.status === "error" ? "!" : item.status === "running" ? "◌" : item.status === "waiting" ? "…" : "✓";
-          }
-          const copy = document.createElement("span");
-          copy.className = "github-activity-copy";
-          const action = document.createElement("strong");
-          action.textContent = actionText;
-          const detail = document.createElement("small");
-          detail.textContent = item.detail || "";
-          copy.append(action, detail);
-          row.append(mark, copy);
-          list.appendChild(row);
-        });
-        heading.append(headingTitle, state);
-        activity.append(heading, list);
-        pending.content.appendChild(activity);
+      if (finalActivities.length) {
+        renderActionPanel(pending.content, finalActivities);
       }
       renderSources(pending.content, data.sources);
       if (isThinkRequest) {
@@ -1318,6 +1478,7 @@
 
       const entry = { role: "assistant", content: replyText };
       if (Array.isArray(data.sources) && data.sources.length) entry.sources = data.sources;
+      if (finalActivities.length) entry.githubActivities = finalActivities;
       if (data.model) entry.model = data.model;
       state.history.push(entry);
       saveActiveConversation();
@@ -1337,10 +1498,12 @@
       if (error && error.name === "AbortError") {
         pending.content.classList.add("stopped");
         pending.content.textContent = "Generation stopped.";
+        if (liveActivities.length) renderActionPanel(pending.content, liveActivities);
         appendAssistantActions(pending.row, "", { canRegenerate: true });
       } else {
         pending.content.classList.add("error");
-        pending.content.textContent = error.message || "FroggyAI could not complete the request.";
+        pending.content.textContent = (error && error.message) || "FroggyAI could not complete the request.";
+        if (liveActivities.length) renderActionPanel(pending.content, liveActivities);
         // Pop the failed user turn only if this was a brand new send (keep on regenerate)
         if (!options.skipUserPush) {
           state.history.pop();
@@ -1354,7 +1517,7 @@
             resizePrompt();
           }
         }
-        appendAssistantActions(pending.row, error.message || "", { canRegenerate: options.skipUserPush });
+        appendAssistantActions(pending.row, (error && error.message) || "", { canRegenerate: Boolean(options.skipUserPush) });
       }
       scrollToBottom(true);
     } finally {
