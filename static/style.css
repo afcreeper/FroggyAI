@@ -957,3 +957,41 @@ body.light-mode .code-block { border-color: #203128; }
 /* Flask brand anchor */
 .brand-link { text-decoration: none; }
 .msg-action-btn.is-speaking { color: var(--accent, #5cd692); }
+
+
+/* GitHub chat tool mention */
+.slash-command-menu {
+  width: min(var(--content-max), 100%); margin: 0 auto 8px;
+  padding: 6px; border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+  background: var(--bg-surface-elevated); box-shadow: var(--shadow-md);
+}
+.slash-command-option {
+  width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px 12px;
+  border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-primary);
+  text-align: left; cursor: pointer;
+}
+.slash-command-option:hover,.slash-command-option:focus-visible { background: var(--bg-hover); outline: none; }
+.github-command-icon {
+  width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center;
+  border-radius: 9px; color: #fff; background: #24292f;
+}
+.github-command-icon svg { width: 19px; height: 19px; }
+.slash-command-copy { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.slash-command-copy strong { color: #8b9cff; font-size: 13px; font-weight: 700; }
+.slash-command-copy small { color: var(--text-muted); font-size: 11.5px; }
+.slash-command-shortcut { color: var(--text-muted); font-size: 12px; }
+.active-tool-row { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px; }
+.active-tool-chip {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px 5px 6px;
+  border: 1px solid #5968b5; border-radius: var(--radius-pill);
+  background: color-mix(in srgb, #5968b5 13%, var(--bg-surface)); color: #aab6ff;
+  font-size: 12px; line-height: 1; font-weight: 650;
+}
+.active-tool-chip .github-command-icon { width: 21px; height: 21px; flex-basis: 21px; border-radius: 50%; }
+.active-tool-chip .github-command-icon svg { width: 13px; height: 13px; }
+.active-tool-label { color: var(--text-muted); font-size: 10px; font-weight: 500; }
+.active-tool-remove {
+  width: 23px; height: 23px; border-radius: 50%; color: var(--text-muted);
+  font-size: 17px; line-height: 1; display: grid; place-items: center;
+}
+.active-tool-remove:hover { background: var(--bg-hover); color: var(--text-primary); }
