@@ -13,6 +13,7 @@ function makeState() {
     decision: "approved",
     status: "active",
     started_at: new Date(START).toISOString(),
+    shutdown_started_at: null,
     agents: COMPANY_AGENTS.map((agent) => ({
       agent_id: agent.id,
       status: "active"
@@ -28,8 +29,11 @@ function makeState() {
         workday.agents.find((agent) => agent.agent_id === agentId).status = status;
       },
       async updateWorkday(id, patch, version) {
-        calls.push(["update", patch.status, version]);
-        workday = { ...workday, ...patch, version: version + 1 };
+        calls.push(["update", patch.status || "shutdown_intent", version]);
+        if (patch.shutdown_started) workday.shutdown_started_at = new Date().toISOString();
+        else if (patch.status) workday.status = patch.status;
+        workday.version = version + 1;
+        return { workday: structuredClone(workday) };
       }
     }
   };
@@ -121,4 +125,35 @@ test("shutdown is blocked before the two-hour minimum even when requested", asyn
   assert.equal(result.status, "minimum_not_reached");
   assert.equal(asked, false);
   assert.equal(state.calls.filter((call) => call[0] === "agent").length, 0);
+});
+
+test("worker restart resumes a partially completed shutdown without asking Tod again", async () => {
+  const state = makeState();
+  let transitionsBeforeCrash = 0;
+  const originalTransition = state.client.transitionAgent;
+  state.client.transitionAgent = async (...args) => {
+    if (transitionsBeforeCrash === 4) throw new Error("simulated worker crash");
+    await originalTransition(...args);
+    transitionsBeforeCrash += 1;
+  };
+  let decisions = 0;
+  const args = {
+    state: state.client,
+    workdayId: "2026-12-29",
+    now: new Date(START + TARGET_WORK_DURATION_MS),
+    decide: async () => { decisions += 1; return { decision: "end", reason: "Complete." }; }
+  };
+  await assert.rejects(runShutdownSequence(args), /simulated worker crash/);
+  assert.equal(decisions, 1);
+  assert.equal(state.calls.filter((call) => call[0] === "agent").length, 4);
+
+  state.client.transitionAgent = originalTransition;
+  const resumed = await runShutdownSequence(args);
+  assert.equal(resumed.status, "shutdown");
+  assert.equal(resumed.resumed, true);
+  assert.equal(decisions, 1, "Tod must not be asked again after shutdown intent is durable");
+  const transitions = state.calls.filter((call) => call[0] === "agent");
+  assert.equal(transitions.length, 15);
+  assert.deepEqual(transitions.map((call) => call[1]), [...COMPANY_AGENTS].reverse().map((agent) => agent.id));
+  assert.equal(state.calls.filter((call) => call[0] === "event" && call[1] === "shutdown-announced:2026-12-29").length, 2);
 });
