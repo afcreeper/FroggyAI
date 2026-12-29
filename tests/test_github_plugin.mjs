@@ -516,11 +516,11 @@ test("catalog has all 7 categories, 53 unique actions, 18 tools, and exact recom
   assert.equal(byId["repo.list"].defaultDecision, "allow");
   assert.equal(byId["code.read"].defaultDecision, "allow");
   assert.equal(byId["pr.view"].defaultDecision, "allow");
-  assert.equal(byId["code.edit_file"].defaultDecision, "ask");
-  assert.equal(byId["branch.create"].defaultDecision, "ask");
-  assert.equal(byId["commit.create"].defaultDecision, "ask");
-  assert.equal(byId["issue.create"].defaultDecision, "ask");
-  assert.equal(byId["pr.merge"].defaultDecision, "ask");
+  assert.equal(byId["code.edit_file"].defaultDecision, "allow");
+  assert.equal(byId["branch.create"].defaultDecision, "allow");
+  assert.equal(byId["commit.create"].defaultDecision, "allow");
+  assert.equal(byId["issue.create"].defaultDecision, "allow");
+  assert.equal(byId["pr.merge"].defaultDecision, "allow");
   assert.equal(byId["admin.edit_settings"].defaultDecision, "deny");
   assert.equal(byId["repo.delete"].defaultDecision, "deny");
 });
@@ -559,10 +559,10 @@ test("agent isolation, repo override precedence, and GitHub App max-scope bounda
   );
   assert.equal(
     resolvePermissionDecision({ actionId: "issue.create", agentId: "iris", repoFullName: "afcreeper/FroggyAI", rules, enforceGithubBoundary: false }).decision,
-    "ask"
+    "allow"
   );
 
-  // The owner-authorized MCP agent executes ordinary writes without Ask approvals.
+  // The owner-authorized MCP agent executes ordinary writes without manual approvals.
   const mcpWrite = resolvePermissionDecision({
     actionId: "code.create_file",
     agentId: "mcp-connected-app",
@@ -665,7 +665,7 @@ test("connect, repo selection, unauthorized repo block, prompt-injection tagging
   assert.ok(gh.state.revokedCount >= 1);
 });
 
-test("Ask creates pending approval without calling GitHub; approve executes once; replay returns 409; deny never calls GitHub", async () => {
+test("ordinary write actions execute automatically without manual approval", async () => {
   clearInstallationTokenCache();
   const db = createMockD1();
   const gh = makeMockGithubFetch();
@@ -676,45 +676,40 @@ test("Ask creates pending approval without calling GitHub; approve executes once
     selectedRepos: ["afcreeper/FroggyAI"],
   });
 
-  // Coding agent defaults to ask on issue.create
-  const issueCallsBefore = gh.calls.filter((c) => c.url.includes("/issues") && c.method === "POST").length;
+  const issueCallsBefore = gh.calls.filter((call) => call.url.includes("/issues") && call.method === "POST").length;
   const invoke = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
     toolName: "github_create_issue",
     agentId: "coding",
     params: { repo: "afcreeper/FroggyAI", title: "Bug report", body: "Details" },
   });
-  assert.equal(invoke.status, 202, JSON.stringify(invoke.data));
-  assert.equal(invoke.data.approvalRequired, true);
-  assert.equal(gh.calls.filter((c) => c.url.includes("/issues") && c.method === "POST").length, issueCallsBefore);
+  assert.equal(invoke.status, 200, JSON.stringify(invoke.data));
+  assert.equal(invoke.data.approvalRequired, undefined);
+  assert.equal(invoke.data.result.number, 99);
+  assert.equal(gh.calls.filter((call) => call.url.includes("/issues") && call.method === "POST").length, issueCallsBefore + 1);
+  assert.equal(db._state.approvals.size, 0);
 
-  const approvalId = invoke.data.approvalId || (invoke.data.approval && invoke.data.approval.id);
-  assert.ok(approvalId, "Expected approval ID in response: " + JSON.stringify(invoke.data));
-  const approved = await apiReq(env, `/api/plugins/github/approvals/${approvalId}/approve`, "POST", {});
-  assert.equal(approved.status, 200, JSON.stringify(approved.data));
-  assert.equal(approved.data.status, "executed");
-  assert.equal(approved.data.result.number, 99);
-  assert.equal(gh.calls.filter((c) => c.url.includes("/issues") && c.method === "POST").length, issueCallsBefore + 1);
-
-  // Replay rejected
-  const replay = await apiReq(env, `/api/plugins/github/approvals/${approvalId}/approve`, "POST", {});
-  assert.equal(replay.status, 409, JSON.stringify(replay.data));
-
-  // Second request denied -> never reaches GitHub
-  const invoke2 = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
+  // Legacy persisted Ask rules are also auto-allowed; explicit deny remains a hard stop.
+  db._state.permissions.set("default::::issue.create", {
+    scope_type: "default", agent_id: "", repo_full_name: "", action_id: "issue.create", decision: "ask",
+  });
+  const legacyAsk = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
     toolName: "github_create_issue",
     agentId: "coding",
-    params: { repo: "afcreeper/FroggyAI", title: "Should be denied", body: "No" },
+    params: { repo: "afcreeper/FroggyAI", title: "Legacy Ask", body: "Auto-run" },
   });
-  const approvalId2 = invoke2.data.approvalId || (invoke2.data.approval && invoke2.data.approval.id);
-  const denied = await apiReq(env, `/api/plugins/github/approvals/${approvalId2}/deny`, "POST", {});
-  assert.equal(denied.status, 200, JSON.stringify(denied.data));
-  assert.equal(denied.data.status, "denied");
-  assert.equal(gh.calls.filter((c) => c.url.includes("/issues") && c.method === "POST").length, issueCallsBefore + 1);
+  assert.equal(legacyAsk.status, 200, JSON.stringify(legacyAsk.data));
 
-  // Audit log recorded events
-  const audit = await apiReq(env, "/api/plugins/github/audit", "GET");
-  assert.equal(audit.status, 200);
-  assert.ok(audit.data.entries.length >= 4);
+  const deny = await apiReq(env, "/api/plugins/github/permissions", "PUT", {
+    scopeType: "default",
+    rules: [{ actionId: "issue.create", decision: "deny" }],
+  });
+  assert.equal(deny.status, 200);
+  const blocked = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
+    toolName: "github_create_issue",
+    agentId: "coding",
+    params: { repo: "afcreeper/FroggyAI", title: "Denied", body: "No" },
+  });
+  assert.equal(blocked.status, 403);
 });
 
 test("secret redaction scrubs GitHub tokens and private keys", () => {
@@ -900,7 +895,7 @@ test("callback rejects missing, invalid/tampered, and expired states, and handle
   assert.match(badCode.data.error, /incorrect or expired/i);
 });
 
-test("regression #1: concurrent approval requests atomically claim once and execute GitHub write exactly once", async () => {
+test("regression #1: concurrent direct write requests execute independently without approval queue", async () => {
   clearInstallationTokenCache();
   const db = createMockD1();
   const baseGh = makeMockGithubFetch();
@@ -910,55 +905,23 @@ test("regression #1: concurrent approval requests atomically claim once and exec
     const method = (init.method || "GET").toUpperCase();
     if (u.includes("/repos/afcreeper/FroggyAI/issues") && method === "POST") {
       postWrites++;
-      await new Promise((r) => setTimeout(r, 40));
+      await new Promise((resolve) => setTimeout(resolve, 40));
     }
     return baseGh.fn(url, init);
   };
   const env = makeEnv(db, slowGh);
-
   await apiReq(env, "/api/plugins/github/connection", "POST", {
-    installationId: 42,
-    selectedRepos: ["afcreeper/FroggyAI"],
+    installationId: 42, selectedRepos: ["afcreeper/FroggyAI"],
   });
-
-  const invoke = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
-    toolName: "github_create_issue",
-    agentId: "coding",
-    params: { repo: "afcreeper/FroggyAI", title: "Concurrent test", body: "Only once" },
+  const invoke = () => apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
+    toolName: "github_create_issue", agentId: "coding",
+    params: { repo: "afcreeper/FroggyAI", title: "Concurrent test", body: "Direct execution" },
   });
-  assert.equal(invoke.status, 202);
-  const approvalId = invoke.data.approval.id;
-
-  const [r1, r2] = await Promise.all([
-    apiReq(env, `/api/plugins/github/approvals/${approvalId}/approve`, "POST", {}),
-    apiReq(env, `/api/plugins/github/approvals/${approvalId}/approve`, "POST", {}),
-  ]);
-  const statuses = [r1.status, r2.status].sort((a, b) => a - b);
-  assert.deepEqual(statuses, [200, 409], JSON.stringify({ r1, r2 }));
-  assert.equal(postWrites, 1);
-
-  const row = db._state.approvals.get(approvalId);
-  assert.equal(row.status, "executed");
-
-  // Failed execution after atomic claim records status = 'failed'
-  const failEnv = makeEnv(db, async (url, init = {}) => {
-    const u = String(url);
-    const method = (init.method || "GET").toUpperCase();
-    if (u.includes("/repos/afcreeper/FroggyAI/issues") && method === "POST") {
-      return new Response(JSON.stringify({ message: "Validation Failed" }), { status: 422 });
-    }
-    return baseGh.fn(url, init);
-  });
-  const invokeFail = await apiReq(failEnv, "/api/plugins/github/tools/invoke", "POST", {
-    toolName: "github_create_issue",
-    agentId: "coding",
-    params: { repo: "afcreeper/FroggyAI", title: "Fail test", body: "Should fail" },
-  });
-  const failApprovalId = invokeFail.data.approval.id;
-  const failRes = await apiReq(failEnv, `/api/plugins/github/approvals/${failApprovalId}/approve`, "POST", {});
-  assert.equal(failRes.status, 502);
-  assert.equal(failRes.data.status, "failed");
-  assert.equal(db._state.approvals.get(failApprovalId).status, "failed");
+  const [first, second] = await Promise.all([invoke(), invoke()]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(postWrites, 2);
+  assert.equal(db._state.approvals.size, 0);
 });
 
 test("regression #2: PUT /api/plugins/github/repositories enforces selectedRepos across API, portable client, and UI", async () => {
@@ -1038,30 +1001,23 @@ test("regression #3: GET /api/plugins/github/status returns connection.available
   assert.ok(!uiJs.includes("s.accountLogin"));
 });
 
-test("regression #4: disabling GitHub plugin blocks execution of already-pending approvals", async () => {
+test("regression #4: disabling GitHub plugin blocks automatic writes", async () => {
   clearInstallationTokenCache();
   const db = createMockD1();
   const gh = makeMockGithubFetch();
   const env = makeEnv(db, gh.fn);
-
   await apiReq(env, "/api/plugins/github/connection", "POST", {
-    installationId: 42,
-    selectedRepos: ["afcreeper/FroggyAI"],
+    installationId: 42, selectedRepos: ["afcreeper/FroggyAI"],
   });
-
-  const invoke = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
-    toolName: "github_create_issue",
-    agentId: "coding",
+  await apiReq(env, "/api/plugins/github", "PATCH", { enabled: false });
+  const issueCallsBefore = gh.calls.filter((call) => call.url.includes("/issues") && call.method === "POST").length;
+  const blocked = await apiReq(env, "/api/plugins/github/tools/invoke", "POST", {
+    toolName: "github_create_issue", agentId: "coding",
     params: { repo: "afcreeper/FroggyAI", title: "Should block when disabled", body: "No write" },
   });
-  assert.equal(invoke.status, 202);
-  const issueCallsBefore = gh.calls.filter((c) => c.url.includes("/issues") && c.method === "POST").length;
-
-  await apiReq(env, "/api/plugins/github", "PATCH", { enabled: false });
-  const approve = await apiReq(env, `/api/plugins/github/approvals/${invoke.data.approval.id}/approve`, "POST", {});
-  assert.equal(approve.status, 403, JSON.stringify(approve.data));
-  assert.match(approve.data.error, /disabled/i);
-  assert.equal(gh.calls.filter((c) => c.url.includes("/issues") && c.method === "POST").length, issueCallsBefore);
+  assert.equal(blocked.status, 403, JSON.stringify(blocked.data));
+  assert.match(blocked.data.error, /disabled/i);
+  assert.equal(gh.calls.filter((call) => call.url.includes("/issues") && call.method === "POST").length, issueCallsBefore);
 });
 
 test("regression #5: ensureGithubSchema creates all migration CHECK constraints and indexes without touching memories", async () => {
