@@ -54,7 +54,7 @@
       text: "Iris uses a read-only repository inspection profile by default. Write, branch, commit, PR, admin, and destructive actions stay denied unless explicitly overridden."
     },
     coding: {
-      tone: "approval",
+      tone: "default",
       text: "Coding Agent can inspect code and execute permitted writes immediately; explicit denials and platform boundaries still apply."
     },
     reviewer: {
@@ -745,7 +745,7 @@
         emptyState(
           "icon-shield-check",
           state.approvalFilter === "pending" ? "No pending approvals" : "No approval requests yet",
-          "When an agent requests a write action configured as Ask, it pauses here with full details and a diff preview."
+          "Manual approvals are disabled; permitted writes execute automatically."
         )
       );
       return;
@@ -953,7 +953,7 @@
       body.appendChild(
         el("tr", {}, [
           el("td", { colspan: "5" }, [
-            emptyState("icon-activity", "No audit entries found", "Plugin actions, approvals, denials, and errors will appear here automatically.")
+            emptyState("icon-activity", "No audit entries found", "Plugin actions, permission denials, and errors will appear here automatically.")
           ])
         ])
       );
@@ -1296,7 +1296,7 @@
     });
     $("#perm-save-btn")?.addEventListener("click", savePermissions);
     $("#perm-preset-read")?.addEventListener("click", () => applyPreset("enable_all_read"));
-    $("#perm-preset-writes")?.addEventListener("click", () => applyPreset("write_to_ask"));
+    $("#perm-preset-writes")?.addEventListener("click", () => applyPreset("write_to_allow"));
     $("#perm-preset-deny")?.addEventListener("click", () => applyPreset("deny_all"));
     $("#perm-preset-reset")?.addEventListener("click", () => applyPreset("reset_defaults"));
 
