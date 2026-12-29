@@ -5,17 +5,28 @@ import { runShutdownSequence } from "./shutdown-orchestrator.js";
 
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
+const LEASE_SECONDS = 120;
+const LEASE_HEARTBEAT_MS = 30_000;
 
-export async function processReviewJob({ state, job, workerId, decide, now = new Date() }) {
+export class JobLeaseLostError extends Error {
+  constructor(message = "The Company job lease was lost; processing stopped before further state changes.") {
+    super(message);
+    this.name = "JobLeaseLostError";
+  }
+}
+
+export async function processReviewJob({ state, job, workerId, decide, now = new Date(), assertLease = async () => {} }) {
   if (!job || job.job_type !== "shutdown_review") {
     throw new TypeError("A claimed shutdown review job is required.");
   }
+  await assertLease();
   const result = await runShutdownSequence({
     state,
     workdayId: job.workday_id,
     decide,
     now,
-    reviewRequested: true
+    reviewRequested: true,
+    assertLease
   });
 
   let rescheduleAt;
@@ -24,8 +35,55 @@ export async function processReviewJob({ state, job, workerId, decide, now = new
   } else if (result.status === "minimum_not_reached" || result.status === "review_not_due") {
     rescheduleAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
   }
+  await assertLease();
   await state.completeJob(job.job_id, { workerId, rescheduleAt });
   return result;
+}
+
+/**
+ * Keep a claimed job alive while it is being processed. Any failed renewal
+ * fences off subsequent orchestrator writes through assertLease. The caller
+ * must leave the job uncompleted so the durable lease can expire and be reclaimed.
+ */
+export async function withLeaseHeartbeat({
+  state,
+  jobId,
+  workerId,
+  work,
+  intervalMs = LEASE_HEARTBEAT_MS,
+  log = () => {}
+}) {
+  if (typeof state?.renewJobLease !== "function") {
+    throw new TypeError("The state client must support job lease renewal.");
+  }
+  if (typeof work !== "function") throw new TypeError("Lease work callback is required.");
+
+  let lostError = null;
+  let renewalInFlight = Promise.resolve();
+  let stopped = false;
+  const assertLease = async () => {
+    if (lostError) throw lostError;
+  };
+  const timer = setInterval(() => {
+    if (stopped || lostError) return;
+    renewalInFlight = state.renewJobLease(jobId, { workerId, leaseSeconds: LEASE_SECONDS })
+      .catch((error) => {
+        lostError = new JobLeaseLostError(error?.message || "Lease renewal failed.");
+        log(`Company job ${jobId} lease renewal failed; stopping further writes.`);
+      });
+  }, intervalMs);
+  timer.unref?.();
+
+  try {
+    const result = await work(assertLease);
+    await renewalInFlight;
+    await assertLease();
+    return result;
+  } finally {
+    stopped = true;
+    clearInterval(timer);
+    await renewalInFlight;
+  }
 }
 
 export async function runCompanyWorker({
@@ -48,20 +106,27 @@ export async function runCompanyWorker({
   log("The Pond background worker started.");
   while (!shouldStop()) {
     try {
-      const claimed = await state.claimJob({ workerId, leaseSeconds: 120 });
+      const claimed = await state.claimJob({ workerId, leaseSeconds: LEASE_SECONDS });
       if (claimed.job) {
         log(`Claimed Company job ${claimed.job.job_id}.`);
-        const result = await processReviewJob({
+        const result = await withLeaseHeartbeat({
           state,
-          job: claimed.job,
+          jobId: claimed.job.job_id,
           workerId,
-          now: new Date(),
-          decide: ({ now, ...context }) => decide({
-            apiKey: env.GEMINI_API_KEY,
-            model: env.GEMINI_MODEL,
-            date: now,
-            timezone: "Asia/Kolkata",
-            ...context
+          log,
+          work: (assertLease) => processReviewJob({
+            state,
+            job: claimed.job,
+            workerId,
+            now: new Date(),
+            assertLease,
+            decide: ({ now, ...context }) => decide({
+              apiKey: env.GEMINI_API_KEY,
+              model: env.GEMINI_MODEL,
+              date: now,
+              timezone: "Asia/Kolkata",
+              ...context
+            })
           })
         });
         log(`Company job ${claimed.job.job_id} finished with status ${result.status}.`);
