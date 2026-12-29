@@ -90,7 +90,7 @@ export async function runWakeSequence({ state, decide, date = new Date(), timeZo
 
   await state.updateWorkday(workdayId, {
     status: "active",
-    started_at: date.toISOString(),
+    started_at: new Date().toISOString(),
     operation_id: `wake-complete:${workdayId}`
   }, workday.version);
 
