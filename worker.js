@@ -468,7 +468,7 @@ function parseMcpCallCommand(reply){
     while(pos<input.length){
      const ch=input[pos++];
      if(ch===quote){closed=true;break;}
-     if(ch==="\"){
+     if(ch==="\\"){
       if(pos>=input.length)return {invalid:true,error:"Unterminated escape sequence in '"+key+"'."};
       const escaped=input[pos++];
       const escapes={n:"\n",r:"\r",t:"\t"};
