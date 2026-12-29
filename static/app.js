@@ -952,6 +952,42 @@
     if (tab === "memories") loadMemories();
   }
 
+  /* Check for a newly deployed frontend and refresh only when it is safe. */
+  const PAGE_REFRESH_CHECK_MS = 60 * 1000;
+  let initialPageMarkup = null;
+  let refreshWhenSafe = false;
+
+  async function checkForFrontendUpdate() {
+    if (document.visibilityState !== "visible") return;
+    try {
+      const response = await fetch("/", {
+        method: "GET",
+        cache: "no-store",
+        headers: { "X-Froggy-Update-Check": "1" },
+      });
+      if (!response.ok) return;
+      const latestMarkup = await response.text();
+      if (initialPageMarkup === null) {
+        initialPageMarkup = latestMarkup;
+        return;
+      }
+      if (latestMarkup !== initialPageMarkup) refreshWhenSafe = true;
+      if (!refreshWhenSafe) return;
+
+      const composer = $("#message-input");
+      const hasUnsentText = Boolean(composer && composer.value.trim());
+      const settingsOpen = Boolean($("#settings-dialog")?.open);
+      if (!state.isGenerating && !hasUnsentText && !settingsOpen) {
+        window.location.reload();
+      }
+    } catch (_error) {
+      // A temporary network failure should never interrupt the current chat.
+    }
+  }
+
+  window.setInterval(checkForFrontendUpdate, PAGE_REFRESH_CHECK_MS);
+  checkForFrontendUpdate();
+
   /* Wire events */
   applyTheme(readStorage(THEME_STORAGE_KEY, "dark"));
   applyFontSize(readStorage(FONT_SIZE_KEY, "default"));
