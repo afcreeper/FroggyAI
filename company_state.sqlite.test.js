@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { handleCompanyStateRequest } from "./company_state.js";
+
+const token = "isolated-sqlite-company-state-token";
+const roster = [
+  ["M1", "Arthur", "Strategic Director"], ["M2", "Elena", "Operations Manager"],
+  ["S1", "Silas", "Architect"], ["S2", "Kael", "Security Lead"],
+  ["S3", "Mira", "DevOps"], ["S4", "Jax", "Performance"], ["S5", "Lyra", "QA"],
+  ["J1", "Pip", "Junior Engineer"], ["J2", "Dot", "Junior Engineer"],
+  ["J3", "Ren", "Junior Engineer"], ["J4", "Finn", "Junior Engineer"],
+  ["J5", "Kai", "Junior Engineer"], ["J6", "Neo", "Junior Engineer"],
+  ["J7", "Sol", "Junior Engineer"], ["J8", "Lux", "Junior Engineer"]
+].map(([agent_id, name, role], index) => ({ agent_id, name, role, status: "idle", sequence: index + 1 }));
+
+function createD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("./migrations/0004_company_runtime.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0005_company_runtime_jobs.sql", import.meta.url), "utf8"));
+  const db = {
+    prepare(sql) {
+      let values = [];
+      return {
+        sql,
+        bind(...args) { values = args; return this; },
+        async first() { return sqlite.prepare(sql).get(...values) ?? null; },
+        async all() { return { results: sqlite.prepare(sql).all(...values) }; },
+        async run() {
+          const result = sqlite.prepare(sql).run(...values);
+          return { meta: { changes: Number(result.changes) } };
+        }
+      };
+    },
+    async batch(statements) {
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const results = statements.map((statement) => {
+          const result = sqlite.prepare(statement.sql).run(...statementValues.get(statement));
+          return { meta: { changes: Number(result.changes) } };
+        });
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    close() { sqlite.close(); }
+  };
+  // Capture bound values on each D1-style prepared statement for batch execution.
+  const originalPrepare = db.prepare;
+  const statementValues = new WeakMap();
+  db.prepare = (sql) => {
+    const statement = originalPrepare(sql);
+    const originalBind = statement.bind;
+    statement.bind = (...args) => {
+      statementValues.set(statement, args);
+      return originalBind(...args);
+    };
+    return statement;
+  };
+  return db;
+}
+
+async function call(db, path, { method = "GET", body } = {}) {
+  const request = new Request("https://pond.test" + path, {
+    method,
+    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  return handleCompanyStateRequest(request, { DB: db, COMPANY_STATE_API_TOKEN: token }, new URL(request.url));
+}
+
+async function createActiveWorkday(db) {
+  const created = await call(db, "/api/company/state/workdays", {
+    method: "POST",
+    body: { workday_id: "2026-12-29", decision: "approved", reason: "test approval", status: "waking", agents: roster }
+  });
+  assert.equal(created.status, 201);
+  const activated = await call(db, "/api/company/state/workdays/2026-12-29", {
+    method: "PATCH",
+    body: { status: "active", started_at: "2026-12-29T08:00:00.000Z", expected_version: 1 }
+  });
+  assert.equal(activated.status, 200);
+}
+
+test("real SQLite migrations persist activation and its five-hour review job atomically", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    const workday = await (await call(db, "/api/company/state/workdays/2026-12-29")).json();
+    assert.equal(workday.status, "active");
+    assert.equal(workday.agents.length, 15);
+    const job = db.prepare("SELECT job_id, status, run_at FROM company_runtime_jobs").bind();
+    const row = await job.first();
+    assert.deepEqual(row, {
+      job_id: "shutdown-review:2026-12-29",
+      status: "pending",
+      run_at: "2026-12-29T13:00:00.000Z"
+    });
+  } finally { db.close(); }
+});
+
+test("real SQLite atomic claim lets only one concurrent worker own a due job", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    const claim = (worker_id) => call(db, "/api/company/state/jobs/claim", {
+      method: "POST",
+      body: { worker_id, now: "2026-12-29T13:00:00.000Z", lease_seconds: 120 }
+    });
+    const responses = await Promise.all([claim("worker-a"), claim("worker-b")]);
+    const payloads = await Promise.all(responses.map((response) => response.json()));
+    assert.equal(payloads.filter((item) => item.job !== null).length, 1);
+    assert.equal(payloads.filter((item) => item.job === null).length, 1);
+    const stored = await db.prepare("SELECT status, worker_id, attempts FROM company_runtime_jobs").bind().first();
+    assert.equal(stored.status, "running");
+    assert.ok(["worker-a", "worker-b"].includes(stored.worker_id));
+    assert.equal(stored.attempts, 1);
+  } finally { db.close(); }
+});
+
+test("real SQLite lease expiry permits recovery and blocks the former owner", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    const claim = await call(db, "/api/company/state/jobs/claim", {
+      method: "POST",
+      body: { worker_id: "worker-a", now: "2026-12-29T13:00:00.000Z", lease_seconds: 120 }
+    });
+    assert.ok((await claim.json()).job);
+    const reclaimed = await call(db, "/api/company/state/jobs/claim", {
+      method: "POST",
+      body: { worker_id: "worker-b", now: "2026-12-29T13:02:01.000Z", lease_seconds: 120 }
+    });
+    assert.equal((await reclaimed.json()).job.attempts, 2);
+    const staleCompletion = await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+      method: "POST", body: { worker_id: "worker-a" }
+    });
+    assert.equal(staleCompletion.status, 409);
+    const ownerRenewal = await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/renew", {
+      method: "POST",
+      body: { worker_id: "worker-b", now: "2026-12-29T13:02:30.000Z", lease_seconds: 120 }
+    });
+    assert.equal(ownerRenewal.status, 200);
+    const completed = await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+      method: "POST", body: { worker_id: "worker-b" }
+    });
+    assert.equal(completed.status, 200);
+    const stored = await db.prepare("SELECT status, attempts FROM company_runtime_jobs").bind().first();
+    assert.deepEqual(stored, { status: "completed", attempts: 2 });
+  } finally { db.close(); }
+});
