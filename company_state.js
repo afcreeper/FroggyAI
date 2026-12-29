@@ -260,6 +260,83 @@ async function completeRuntimeJob(db, jobId, data) {
   return json({ completed: data.reschedule_at === undefined, rescheduled: data.reschedule_at !== undefined });
 }
 
+
+async function createCompanyTask(db, workdayId, data) {
+  if (!validWorkdayId(workdayId)) return json({ error: "Invalid workday date." }, 400);
+  const title = typeof data.title === "string" ? data.title.trim() : "";
+  const description = typeof data.description === "string" ? data.description.trim() : "";
+  const assigned = data.assigned_agent_id;
+  const key = data.idempotency_key;
+  const priority = data.priority === undefined ? 3 : Number(data.priority);
+  const maxAttempts = data.max_attempts === undefined ? 3 : Number(data.max_attempts);
+  const dependencies = data.depends_on;
+  if (!title || title.length > 200 || description.length > 8000) return json({ error: "Task title (1-200 chars) and description (up to 8000 chars) are required." }, 400);
+  if (!AGENT_IDS.has(assigned)) return json({ error: "A valid assigned_agent_id is required." }, 400);
+  if (!Number.isInteger(priority) || priority < 1 || priority > 5 || !Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10) return json({ error: "Invalid task priority or max_attempts." }, 400);
+  if (typeof key !== "string" || !/^[a-zA-Z0-9:_-]{1,160}$/.test(key)) return json({ error: "A stable idempotency_key is required." }, 400);
+  if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.length > 30 || dependencies.some((id) => typeof id !== "string" || !/^[a-zA-Z0-9:_-]{1,160}$/.test(id)))) return json({ error: "depends_on must be an array of task IDs." }, 400);
+  const workday = await db.prepare("SELECT status, decision FROM company_workdays WHERE workday_id = ?").bind(workdayId).first();
+  if (!workday) return json({ error: "Workday not found." }, 404);
+  if (workday.status !== "active" || workday.decision !== "approved") return json({ error: "Tasks can only be created during an approved active workday." }, 409);
+  const taskId = `task:${workdayId}:${crypto.randomUUID()}`;
+  const existing = await db.prepare("SELECT * FROM company_tasks WHERE workday_id = ? AND idempotency_key = ?").bind(workdayId, key).first();
+  if (existing) return json({ task: existing, created: false });
+  for (const dependencyId of dependencies || []) {
+    const dependency = await db.prepare("SELECT task_id FROM company_tasks WHERE task_id = ? AND workday_id = ?").bind(dependencyId, workdayId).first();
+    if (!dependency) return json({ error: "Every dependency must be an existing task in this workday." }, 400);
+  }
+  await db.prepare("INSERT INTO company_tasks (task_id, workday_id, title, description, priority, assigned_agent_id, idempotency_key, max_attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(taskId, workdayId, title, description, priority, assigned, key, maxAttempts).run();
+  for (const dependencyId of dependencies || []) {
+    await db.prepare("INSERT INTO company_task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)").bind(taskId, dependencyId).run();
+  }
+  return json({ task: await db.prepare("SELECT * FROM company_tasks WHERE task_id = ?").bind(taskId).first(), created: true }, 201);
+}
+
+async function listCompanyTasks(db, workdayId) {
+  const workday = await db.prepare("SELECT workday_id FROM company_workdays WHERE workday_id = ?").bind(workdayId).first();
+  if (!workday) return json({ error: "Workday not found." }, 404);
+  const { results = [] } = await db.prepare("SELECT * FROM company_tasks WHERE workday_id = ? ORDER BY priority ASC, created_at ASC").bind(workdayId).all();
+  return json({ tasks: results });
+}
+
+async function claimCompanyTask(db, data) {
+  const { task_id: taskId, agent_id: agentId, worker_id: workerId } = data;
+  if (typeof taskId !== "string" || typeof agentId !== "string" || !AGENT_IDS.has(agentId) ||
+      typeof workerId !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(workerId)) return json({ error: "Valid task_id, agent_id, and worker_id are required." }, 400);
+  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now)) ? new Date(data.now).toISOString() : new Date().toISOString();
+  const leaseSeconds = Number.isInteger(data.lease_seconds) ? Math.max(30, Math.min(900, data.lease_seconds)) : 120;
+  const leaseUntil = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
+  const result = await db.prepare(`
+    UPDATE company_tasks SET status = 'running', lease_owner = ?, lease_until = ?,
+      attempt_count = attempt_count + 1, started_at = COALESCE(started_at, ?), updated_at = CURRENT_TIMESTAMP
+    WHERE task_id = ? AND assigned_agent_id = ? AND attempt_count < max_attempts
+      AND (status = 'queued' OR (status = 'running' AND lease_until <= ?))
+      AND EXISTS (SELECT 1 FROM company_workdays w WHERE w.workday_id = company_tasks.workday_id AND w.status = 'active')
+      AND EXISTS (SELECT 1 FROM company_agents a WHERE a.workday_id = company_tasks.workday_id AND a.agent_id = ? AND a.status = 'active')
+      AND NOT EXISTS (
+        SELECT 1 FROM company_task_dependencies d JOIN company_tasks parent ON parent.task_id = d.depends_on_task_id
+        WHERE d.task_id = company_tasks.task_id AND parent.status <> 'completed'
+      )
+    RETURNING task_id, workday_id, title, description, priority, assigned_agent_id, attempt_count, max_attempts, lease_until
+  `).bind(workerId, leaseUntil, now, taskId, agentId, now, agentId).first();
+  if (result) return json({ task: result });
+  const existing = await db.prepare("SELECT status, assigned_agent_id, attempt_count, max_attempts FROM company_tasks WHERE task_id = ?").bind(taskId).first();
+  if (!existing) return json({ error: "Task not found." }, 404);
+  return json({ error: "Task is not claimable: it may be assigned elsewhere, blocked by dependencies, inactive, leased, or out of attempts." }, 409);
+}
+
+async function finishCompanyTask(db, taskId, data) {
+  if (typeof data.worker_id !== "string" || typeof data.status !== "string" ||
+      !["completed", "failed"].includes(data.status) ||
+      (data.result_summary !== undefined && (typeof data.result_summary !== "string" || data.result_summary.length > 4000))) return json({ error: "Valid worker_id, terminal status, and optional result_summary are required." }, 400);
+  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now)) ? new Date(data.now).toISOString() : new Date().toISOString();
+  const result = await db.prepare("UPDATE company_tasks SET status = ?, result_summary = ?, lease_owner = NULL, lease_until = NULL, completed_at = CASE WHEN ? = 'completed' THEN ? ELSE NULL END, updated_at = CURRENT_TIMESTAMP WHERE task_id = ? AND status = 'running' AND lease_owner = ? AND lease_until > ?")
+    .bind(data.status, data.result_summary || null, data.status, now, taskId, data.worker_id, now).run();
+  if (!result.meta?.changes) return json({ error: "Task lease was lost, expired, or task was not claimed by this worker." }, 409);
+  return json({ finished: true, status: data.status });
+}
+
 export async function handleCompanyStateRequest(request, env, url) {
   if (!env.DB) return json({ error: "Durable D1 database binding is unavailable." }, 503);
   if (!env.COMPANY_STATE_API_TOKEN) return json({ error: "Company state API is not configured." }, 503);
@@ -284,6 +361,13 @@ export async function handleCompanyStateRequest(request, env, url) {
     if (agent && request.method === "PUT") {
       return await transitionAgent(env.DB, agent[1], agent[2], await readJson(request));
     }
+
+    const taskCollection = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})\\/tasks$/);
+    if (taskCollection && request.method === "POST") return await createCompanyTask(env.DB, taskCollection[1], await readJson(request));
+    if (taskCollection && request.method === "GET") return await listCompanyTasks(env.DB, taskCollection[1]);
+    if (url.pathname === "/api/company/state/tasks/claim" && request.method === "POST") return await claimCompanyTask(env.DB, await readJson(request));
+    const taskFinish = url.pathname.match(/^\\/api\\/company\\/state\\/tasks\\/([a-zA-Z0-9:_-]{1,160})\\/finish$/);
+    if (taskFinish && request.method === "POST") return await finishCompanyTask(env.DB, taskFinish[1], await readJson(request));
     if (url.pathname === "/api/company/state/jobs/claim" && request.method === "POST") {
       return await claimRuntimeJob(env.DB, await readJson(request));
     }
