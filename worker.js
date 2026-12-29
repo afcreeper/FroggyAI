@@ -605,7 +605,8 @@ function createMcpHandlers(env,{consoleAuth=null,enforceConsoleRepoBoundary=fals
     if(!auth.scopes.includes(requiredScope))return {ok:false,error:"insufficient_scope",message:"Permission required: "+requiredScope+". Re-authorize FroggyAI with the required GitHub access."};
    }else{
     if(!canUseGithubChat(consoleAuth,env))return {ok:false,error:"forbidden",message:"GitHub console access is restricted to the workspace owner."};
-    agentId="default";
+    // The authenticated owner console uses the same dedicated MCP agent profile
+    // as Connected Apps, so owner-authorized file create/edit grants apply consistently.
    }
    const params=args.arguments&&typeof args.arguments==="object"&&!Array.isArray(args.arguments)?args.arguments:{};
    if(enforceConsoleRepoBoundary&&params.repo&&String(params.repo).toLowerCase()!==GITHUB_CHAT_REPO.toLowerCase()){
