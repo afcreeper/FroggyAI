@@ -239,3 +239,59 @@ test("review jobs can only be completed or rescheduled by the current lease owne
   assert.equal(db.jobs[0].status, "pending");
   assert.equal(db.jobs[0].run_at, "2026-12-29T14:00:00.000Z");
 });
+
+
+test("workday activation and five-hour review scheduling use one atomic D1 batch", async () => {
+  const batchedSql = [];
+  let active = false;
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("SELECT workday_id, decision")) {
+            return active ? {
+              workday_id: "2026-12-29",
+              decision: "approved",
+              reason: "approved",
+              status: "active",
+              started_at: "2026-12-29T08:00:00.000Z",
+              version: 2
+            } : null;
+          }
+          if (sql.includes("SELECT agent_id")) return { results: [] };
+          throw new Error("Unexpected first query: " + sql);
+        }
+      };
+    },
+    async batch(statements) {
+      for (const statement of statements) batchedSql.push(statement.sql);
+      active = true;
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  // Capture SQL text on prepared statements for the fake D1 batch.
+  const originalPrepare = db.prepare;
+  db.prepare = (sql) => {
+    const statement = originalPrepare(sql);
+    statement.sql = sql;
+    return statement;
+  };
+  const req = request("/api/company/state/workdays/2026-12-29", {
+    method: "PATCH",
+    body: {
+      status: "active",
+      started_at: "2026-12-29T08:00:00.000Z",
+      expected_version: 1
+    }
+  });
+  const response = await handleCompanyStateRequest(req, {
+    DB: db,
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 200);
+  assert.equal(batchedSql.length, 2);
+  assert.match(batchedSql[0], /^UPDATE company_workdays SET status = 'active'/);
+  assert.match(batchedSql[1], /INSERT OR IGNORE INTO company_runtime_jobs/);
+  assert.match(batchedSql[1], /SELECT .* FROM company_workdays WHERE .*status = 'active'/);
+});
