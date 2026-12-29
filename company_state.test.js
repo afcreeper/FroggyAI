@@ -120,3 +120,27 @@ test("shutdown state update rejects missing expected version before database acc
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: "expected_version is required." });
 });
+
+
+test("rejects a review job claim without a worker ID before database access", async () => {
+  const req = request("/api/company/state/jobs/claim", { method: "POST", body: {} });
+  const response = await handleCompanyStateRequest(req, {
+    DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "A valid worker_id is required." });
+});
+
+test("rejects job completion without a worker ID before database access", async () => {
+  const req = request("/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+    method: "POST",
+    body: {}
+  });
+  const response = await handleCompanyStateRequest(req, {
+    DB: { prepare() { throw new Error("D1 must not be touched for invalid input"); } },
+    COMPANY_STATE_API_TOKEN: token
+  }, new URL(req.url));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: "A valid worker_id is required." });
+});
