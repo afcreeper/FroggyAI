@@ -362,12 +362,20 @@ export async function handleCompanyStateRequest(request, env, url) {
       return await transitionAgent(env.DB, agent[1], agent[2], await readJson(request));
     }
 
-    const taskCollection = url.pathname.match(/^\\/api\\/company\\/state\\/workdays\\/(\\d{4}-\\d{2}-\\d{2})\\/tasks$/);
-    if (taskCollection && request.method === "POST") return await createCompanyTask(env.DB, taskCollection[1], await readJson(request));
-    if (taskCollection && request.method === "GET") return await listCompanyTasks(env.DB, taskCollection[1]);
+    const taskPrefix = "/api/company/state/workdays/";
+    if (url.pathname.startsWith(taskPrefix) && url.pathname.endsWith("/tasks")) {
+      const taskWorkdayId = url.pathname.slice(taskPrefix.length, -"/tasks".length);
+      if (!validWorkdayId(taskWorkdayId)) return json({ error: "Invalid workday date." }, 400);
+      if (request.method === "POST") return await createCompanyTask(env.DB, taskWorkdayId, await readJson(request));
+      if (request.method === "GET") return await listCompanyTasks(env.DB, taskWorkdayId);
+    }
+    const finishPrefix = "/api/company/state/tasks/";
+    if (url.pathname.startsWith(finishPrefix) && url.pathname.endsWith("/finish") && request.method === "POST") {
+      const taskId = url.pathname.slice(finishPrefix.length, -"/finish".length);
+      if (!/^[a-zA-Z0-9:_-]{1,160}$/.test(taskId)) return json({ error: "Invalid task ID." }, 400);
+      return await finishCompanyTask(env.DB, taskId, await readJson(request));
+    }
     if (url.pathname === "/api/company/state/tasks/claim" && request.method === "POST") return await claimCompanyTask(env.DB, await readJson(request));
-    const taskFinish = url.pathname.match(/^\\/api\\/company\\/state\\/tasks\\/([a-zA-Z0-9:_-]{1,160})\\/finish$/);
-    if (taskFinish && request.method === "POST") return await finishCompanyTask(env.DB, taskFinish[1], await readJson(request));
     if (url.pathname === "/api/company/state/jobs/claim" && request.method === "POST") {
       return await claimRuntimeJob(env.DB, await readJson(request));
     }
