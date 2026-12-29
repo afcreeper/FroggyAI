@@ -720,12 +720,44 @@
         class: "btn btn-primary btn-sm",
         text: "Approve once"
       });
+      const alwaysBtn = el("button", {
+        type: "button",
+        class: "btn btn-secondary btn-sm",
+        text: "Approve always",
+        title: "Save Allow for this action and agent" + (item.repo ? " in " + item.repo : "") + ", then execute this request."
+      });
       const denyBtn = el("button", {
         type: "button",
         class: "btn btn-danger-outline btn-sm",
         text: "Deny"
       });
       if (isPending) {
+        alwaysBtn.addEventListener("click", async () => {
+          approveBtn.disabled = true;
+          alwaysBtn.disabled = true;
+          denyBtn.disabled = true;
+          try {
+            setStatus("approvals-status", "Saving persistent permission…");
+            const agentId = String(item.agentId || "default").toLowerCase();
+            const scopeType = item.repo ? "agent_repo" : "agent";
+            await api("/api/plugins/github/permissions", {
+              method: "PUT",
+              body: {
+                scopeType,
+                agentId,
+                repoFullName: item.repo || "",
+                rules: [{ action_id: item.actionId, decision: "allow" }]
+              }
+            });
+            setStatus("approvals-status", "Persistent permission saved. Executing approved action…");
+            await api("/api/plugins/github/approvals/" + encodeURIComponent(item.id) + "/approve", { method: "POST" });
+            await loadApprovals();
+            setStatus("approvals-status", "Permission saved and action executed.");
+          } catch (err) {
+            setStatus("approvals-status", err.message, true);
+            await loadApprovals();
+          }
+        });
         approveBtn.addEventListener("click", async () => {
           approveBtn.disabled = true;
           denyBtn.disabled = true;
@@ -757,7 +789,7 @@
       }
 
       const actions = isPending
-        ? el("div", { class: "approval-actions" }, [approveBtn, denyBtn])
+        ? el("div", { class: "approval-actions" }, [approveBtn, alwaysBtn, denyBtn])
         : el("span", { class: "plugin-pill " + statusCls, text: item.status });
 
       const resultText = item.error
