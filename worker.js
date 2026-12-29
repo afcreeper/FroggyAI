@@ -596,7 +596,7 @@ function createMcpHandlers(env,{consoleAuth=null,enforceConsoleRepoBoundary=fals
    const tool=GITHUB_TOOLS.find(item=>item.name===toolName);
    if(!tool)return {ok:false,error:"unknown_tool",message:"Unknown GitHub tool: "+toolName};
    const hasBearer=Boolean(request.headers.get("authorization"));
-   let agentId="mcp-connected-app";
+   let agentId="default";
    if(hasBearer||!consoleAuth){
     const auth=await authenticateConnectedAppToken(request,env);
     if(!auth)return {ok:false,error:"invalid_token",message:"A valid, active Connected Apps bearer token is required."};
