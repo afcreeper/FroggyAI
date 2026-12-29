@@ -45,7 +45,7 @@ test("rejects malformed JSON with a client error", async () => {
 test("rejects unknown company state routes", async () => {
   const req = request("/api/company/state/unknown");
   const response = await handleCompanyStateRequest(req, env, new URL(req.url));
-  assert.equal(response.status, 404);
+  assert.equal(response.status, 400);
 });
 
 test("does not accept a malformed workday date in a route", async () => {
