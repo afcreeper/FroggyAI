@@ -99,3 +99,10 @@ The Cloudflare Worker endpoints and D1 migration are the next integration step. 
 `company-runtime/src/shutdown-orchestrator.js` implements the durable shutdown coordinator. The normal review checkpoint is five hours after `started_at`; a scheduled review is not an automatic shutdown. Tod may request an early review, but the two-hour minimum is enforced before Tod is asked and again by the shutdown policy. When Tod chooses to end the session, the runtime records an announcement, transitions agents sequentially from active to idle in reverse roster order (junior engineers first, then senior engineers, then management), persists the terminal workday status, and records completion. Repeated shutdown calls against a completed workday are idempotent.
 
 The state API must enforce the matching active-to-idle transition rules and expected sequence atomically before this coordinator can be enabled in a live worker. No background worker or production shutdown route is enabled by this code slice yet.
+
+
+## Durable background worker
+
+`npm run worker` starts the separate Render Background Worker process. It polls the authenticated D1 state API for due jobs, claims work using a short lease, and processes shutdown-review jobs independently of the Web Service's HTTP lifecycle. The active-workday transition enqueues one durable review for five hours after `started_at`. If Tod chooses to continue, the worker reschedules the same job for another review one hour later. Expired leases can be reclaimed after a worker restart.
+
+The state API must have migration `0005_company_runtime_jobs.sql` applied before this worker is connected. The API's job claim and completion routes, and the worker process, are implemented on their respective feature branches for integration testing. Configure the same state API URL and token on both Render services, and provide the Gemini key to the worker as a Render environment secret. The worker is not deployed or enabled yet.
