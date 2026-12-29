@@ -4,8 +4,14 @@ on:
   push:
     branches:
       - company-render-runtime
+      - company-runtime-integration
     paths:
       - "company-runtime/**"
+      - "company_state.js"
+      - "company_state.test.js"
+      - "worker.js"
+      - "migrations/0004_company_runtime.sql"
+      - "migrations/0005_company_runtime_jobs.sql"
       - ".github/workflows/company-runtime-tests.yml"
   pull_request:
     paths:
