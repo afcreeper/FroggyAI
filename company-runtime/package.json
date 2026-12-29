@@ -6,7 +6,8 @@
   "description": "Render-hosted orchestration runtime for FroggyAI Company agents.",
   "scripts": {
     "test": "node --test",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "worker": "node src/worker.js"
   },
   "engines": {
     "node": ">=22"
