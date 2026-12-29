@@ -1213,6 +1213,10 @@ export async function handlePluginsRequest(request, env, url, auth = null) {
     return jsonResponse(result, result.status || (result.ok ? 200 : 400));
   }
 
+  if (path === "/api/plugins/github/approvals" || /^\/api\/plugins\/github\/approvals\//.test(path)) {
+    return jsonResponse({ error: "Manual approvals are disabled. Permitted actions execute automatically; explicit Deny rules remain enforced." }, 410);
+  }
+
   if (path === "/api/plugins/github/approvals" && request.method === "GET") {
     if (!env.DB) return jsonResponse({ approvals: [] });
     await ensureGithubSchema(env.DB);
