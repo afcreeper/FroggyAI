@@ -277,7 +277,7 @@ export async function handleCompanyStateRequest(request, env, url) {
     if (url.pathname === "/api/company/state/jobs/claim" && request.method === "POST") {
       return await claimRuntimeJob(env.DB, await readJson(request));
     }
-    const jobRenew = url.pathname.match(/^\\/api\\/company\\/state\\/jobs\\/([a-zA-Z0-9:_-]{1,160})\\/renew$/);
+    const jobRenew = url.pathname.match(new RegExp("^/api/company/state/jobs/([a-zA-Z0-9:_-]{1,160})/renew$"));
     if (jobRenew && request.method === "POST") {
       return await renewRuntimeJobLease(env.DB, jobRenew[1], await readJson(request));
     }
