@@ -96,31 +96,45 @@ async function createWorkday(db, data) {
 
 async function transitionAgent(db, id, agentId, data) {
   if (!AGENT_IDS.has(agentId)) return json({ error: "Unknown agent." }, 404);
-  if (data.status !== "active" || !Number.isInteger(data.sequence) || data.sequence < 1 || data.sequence > 15) {
-    return json({ error: "Only a valid ordered idle-to-active transition is supported." }, 400);
+  if (!Number.isInteger(data.sequence) || data.sequence < 1 || data.sequence > 15 ||
+      !["active", "idle"].includes(data.status)) {
+    return json({ error: "A valid ordered agent transition is required." }, 400);
   }
   const workday = await db.prepare("SELECT status FROM company_workdays WHERE workday_id = ?").bind(id).first();
   if (!workday) return json({ error: "Workday not found." }, 404);
-  if (workday.status !== "waking") return json({ error: "Agent transitions are only accepted during wake-up." }, 409);
-  const result = await db.prepare(`
-    UPDATE company_agents
-       SET status = 'active', updated_at = CURRENT_TIMESTAMP
-     WHERE workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'idle'
-       AND NOT EXISTS (
-         SELECT 1 FROM company_agents earlier
-          WHERE earlier.workday_id = company_agents.workday_id
-            AND earlier.sequence < company_agents.sequence
-            AND earlier.status <> 'active'
-       )
-  `).bind(id, agentId, data.sequence).run();
-  if (!result.meta?.changes) {
-    const existing = await db.prepare(
-      "SELECT status, sequence FROM company_agents WHERE workday_id = ? AND agent_id = ?"
-    ).bind(id, agentId).first();
+
+  if (data.status === "active") {
+    if (workday.status !== "waking") return json({ error: "Wake transitions are only accepted during wake-up." }, 409);
+    const result = await db.prepare(`
+      UPDATE company_agents SET status = 'active', updated_at = CURRENT_TIMESTAMP
+       WHERE workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'idle'
+         AND NOT EXISTS (
+           SELECT 1 FROM company_agents earlier
+            WHERE earlier.workday_id = company_agents.workday_id
+              AND earlier.sequence < company_agents.sequence AND earlier.status <> 'active'
+         )
+    `).bind(id, agentId, data.sequence).run();
+    if (result.meta?.changes) return json({ transitioned: true });
+    const existing = await db.prepare("SELECT status, sequence FROM company_agents WHERE workday_id = ? AND agent_id = ?").bind(id, agentId).first();
     if (existing?.status === "active" && existing.sequence === data.sequence) return json({ transitioned: false, already_active: true });
-    return json({ error: "Transition is out of order or the agent record is missing." }, 409);
+    return json({ error: "Wake transition is out of order or the agent record is missing." }, 409);
   }
-  return json({ transitioned: true });
+
+  if (workday.status !== "active") return json({ error: "Shutdown transitions are only accepted during an active workday." }, 409);
+  const originalSequence = 16 - data.sequence;
+  const result = await db.prepare(`
+    UPDATE company_agents SET status = 'idle', updated_at = CURRENT_TIMESTAMP
+     WHERE workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM company_agents later
+          WHERE later.workday_id = company_agents.workday_id
+            AND later.sequence > company_agents.sequence AND later.status <> 'idle'
+       )
+  `).bind(id, agentId, originalSequence).run();
+  if (result.meta?.changes) return json({ transitioned: true });
+  const existing = await db.prepare("SELECT status, sequence FROM company_agents WHERE workday_id = ? AND agent_id = ?").bind(id, agentId).first();
+  if (existing?.status === "idle" && existing.sequence === originalSequence) return json({ transitioned: false, already_idle: true });
+  return json({ error: "Shutdown transition is out of order or the agent record is missing." }, 409);
 }
 
 async function appendEvent(db, id, data) {
@@ -142,17 +156,25 @@ async function appendEvent(db, id, data) {
 
 async function patchWorkday(db, id, data) {
   const expected = Number(data.expected_version);
-  const allowed = ["status", "started_at"];
   if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
-  if (data.status !== "active" || typeof data.started_at !== "string" || !Number.isFinite(Date.parse(data.started_at))) {
-    return json({ error: "Only a valid waking-to-active update is supported." }, 400);
+  let result;
+  if (data.status === "active" && typeof data.started_at === "string" && Number.isFinite(Date.parse(data.started_at))) {
+    result = await db.prepare(
+      "UPDATE company_workdays SET status = 'active', started_at = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'waking' AND version = ? AND decision = 'approved'"
+    ).bind(data.started_at, id, expected).run();
+  } else if (data.status === "shutdown") {
+    const remaining = await db.prepare("SELECT COUNT(*) AS count FROM company_agents WHERE workday_id = ? AND status <> 'idle'").bind(id).first();
+    if (Number(remaining?.count) !== 0) return json({ error: "All agents must be idle before workday shutdown." }, 409);
+    result = await db.prepare(
+      "UPDATE company_workdays SET status = 'shutdown', version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'active' AND version = ? AND decision = 'approved'"
+    ).bind(id, expected).run();
+  } else {
+    return json({ error: "Invalid workday state transition." }, 400);
   }
-  const result = await db.prepare(
-    "UPDATE company_workdays SET status = 'active', started_at = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'waking' AND version = ? AND decision = 'approved'"
-  ).bind(data.started_at, id, expected).run();
   if (!result.meta?.changes) {
     const current = await getWorkday(db, id);
-    if (current?.status === "active") return json({ workday: current, already_active: true });
+    if (data.status === "active" && current?.status === "active") return json({ workday: current, already_active: true });
+    if (data.status === "shutdown" && current?.status === "shutdown") return json({ workday: current, already_shutdown: true });
     return json({ error: "Workday version conflict or invalid transition." }, 409);
   }
   return json({ workday: await getWorkday(db, id) });
