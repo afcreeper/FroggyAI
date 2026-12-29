@@ -213,6 +213,22 @@ async function claimRuntimeJob(db, data) {
   return json({ job: job || null, lease_until: job ? leaseUntil : null });
 }
 
+async function renewRuntimeJobLease(db, jobId, data) {
+  if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
+    return json({ error: "A valid worker_id is required." }, 400);
+  }
+  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now))
+    ? new Date(data.now).toISOString() : new Date().toISOString();
+  const leaseSeconds = Number.isInteger(data.lease_seconds)
+    ? Math.max(30, Math.min(900, data.lease_seconds)) : 120;
+  const leaseUntil = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
+  const result = await db.prepare(
+    "UPDATE company_runtime_jobs SET lease_until = ?, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?"
+  ).bind(leaseUntil, jobId, data.worker_id, now).run();
+  if (!result.meta?.changes) return json({ error: "Job lease was lost or expired." }, 409);
+  return json({ renewed: true, lease_until: leaseUntil });
+}
+
 async function completeRuntimeJob(db, jobId, data) {
   if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
     return json({ error: "A valid worker_id is required." }, 400);
@@ -260,6 +276,10 @@ export async function handleCompanyStateRequest(request, env, url) {
     }
     if (url.pathname === "/api/company/state/jobs/claim" && request.method === "POST") {
       return await claimRuntimeJob(env.DB, await readJson(request));
+    }
+    const jobRenew = url.pathname.match(/^\\/api\\/company\\/state\\/jobs\\/([a-zA-Z0-9:_-]{1,160})\\/renew$/);
+    if (jobRenew && request.method === "POST") {
+      return await renewRuntimeJobLease(env.DB, jobRenew[1], await readJson(request));
     }
     const jobComplete = url.pathname.match(/^\/api\/company\/state\/jobs\/([a-zA-Z0-9:_-]{1,160})\/complete$/);
     if (jobComplete && request.method === "POST") {
