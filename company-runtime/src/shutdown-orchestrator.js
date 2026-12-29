@@ -13,7 +13,8 @@ export async function runShutdownSequence({
   state,
   workdayId,
   decide,
-  now = new Date()
+  now = new Date(),
+  reviewRequested = false
 }) {
   if (!state || typeof state.getWorkday !== "function") {
     throw new TypeError("A durable state client is required.");
@@ -39,9 +40,13 @@ export async function runShutdownSequence({
     geminiDecision: "continue"
   }).timing;
 
-  // Before the five-hour checkpoint, do not ask Tod to shut down.
-  // At/after the checkpoint, Tod makes the explicit end/continue decision.
-  if (!timing.targetReached) {
+  if (!timing.minimumReached) {
+    return { workdayId, status: "minimum_not_reached", agentsChanged: false, timing };
+  }
+
+  // Five hours is the normal checkpoint. Tod may still request an early
+  // shutdown after the hard two-hour minimum has elapsed.
+  if (!timing.targetReached && !reviewRequested) {
     return {
       workdayId,
       status: "review_not_due",
