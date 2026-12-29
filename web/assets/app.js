@@ -1248,9 +1248,13 @@
           mark.className = "github-activity-mark";
           mark.setAttribute("aria-hidden", "true");
           if (isGithub) {
-            const icon = document.createElement("span");
-            icon.className = "github-activity-github-icon";
-            icon.textContent = "●";
+            const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            icon.setAttribute("class", "github-activity-github-icon");
+            icon.setAttribute("viewBox", "0 0 24 24");
+            icon.setAttribute("aria-hidden", "true");
+            const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+            use.setAttribute("href", "#icon-github");
+            icon.appendChild(use);
             mark.appendChild(icon);
           } else {
             mark.textContent = item.status === "error" ? "!" : item.status === "running" ? "◌" : item.status === "waiting" ? "…" : "✓";
