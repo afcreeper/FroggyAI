@@ -177,7 +177,56 @@ async function patchWorkday(db, id, data) {
     if (data.status === "shutdown" && current?.status === "shutdown") return json({ workday: current, already_shutdown: true });
     return json({ error: "Workday version conflict or invalid transition." }, 409);
   }
+  if (data.status === "active") {
+    const reviewAt = new Date(Date.parse(data.started_at) + 5 * 60 * 60 * 1000).toISOString();
+    await db.prepare(
+      "INSERT OR IGNORE INTO company_runtime_jobs (job_id, workday_id, job_type, status, run_at) VALUES (?, ?, 'shutdown_review', 'pending', ?)"
+    ).bind(`shutdown-review:${id}`, id, reviewAt).run();
+  }
   return json({ workday: await getWorkday(db, id) });
+}
+
+async function claimRuntimeJob(db, data) {
+  if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
+    return json({ error: "A valid worker_id is required." }, 400);
+  }
+  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now)) ? new Date(data.now).toISOString() : new Date().toISOString();
+  const leaseSeconds = Number.isInteger(data.lease_seconds) ? Math.max(30, Math.min(900, data.lease_seconds)) : 120;
+  const leaseUntil = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
+  const job = await db.prepare(`
+    UPDATE company_runtime_jobs
+       SET status = 'running', worker_id = ?, lease_until = ?, attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP
+     WHERE job_id = (
+       SELECT job_id FROM company_runtime_jobs
+        WHERE (status = 'pending' AND run_at <= ?)
+           OR (status = 'running' AND lease_until <= ?)
+        ORDER BY run_at, created_at LIMIT 1
+     )
+     AND ((status = 'pending' AND run_at <= ?) OR (status = 'running' AND lease_until <= ?))
+     RETURNING job_id, workday_id, job_type, run_at, attempts
+  `).bind(data.worker_id, leaseUntil, now, now, now, now).first();
+  return json({ job: job || null, lease_until: job ? leaseUntil : null });
+}
+
+async function completeRuntimeJob(db, jobId, data) {
+  if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
+    return json({ error: "A valid worker_id is required." }, 400);
+  }
+  let result;
+  if (data.reschedule_at !== undefined) {
+    if (typeof data.reschedule_at !== "string" || !Number.isFinite(Date.parse(data.reschedule_at))) {
+      return json({ error: "reschedule_at must be a valid timestamp." }, 400);
+    }
+    result = await db.prepare(
+      "UPDATE company_runtime_jobs SET status = 'pending', run_at = ?, lease_until = NULL, worker_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ?"
+    ).bind(new Date(data.reschedule_at).toISOString(), jobId, data.worker_id).run();
+  } else {
+    result = await db.prepare(
+      "UPDATE company_runtime_jobs SET status = 'completed', lease_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ?"
+    ).bind(jobId, data.worker_id).run();
+  }
+  if (!result.meta?.changes) return json({ error: "Job lease was lost or job was not claimed by this worker." }, 409);
+  return json({ completed: data.reschedule_at === undefined, rescheduled: data.reschedule_at !== undefined });
 }
 
 export async function handleCompanyStateRequest(request, env, url) {
@@ -203,6 +252,13 @@ export async function handleCompanyStateRequest(request, env, url) {
     if (agent && !validWorkdayId(agent[1])) return json({ error: "Invalid workday date." }, 400);
     if (agent && request.method === "PUT") {
       return await transitionAgent(env.DB, agent[1], agent[2], await readJson(request));
+    }
+    if (url.pathname === "/api/company/state/jobs/claim" && request.method === "POST") {
+      return await claimRuntimeJob(env.DB, await readJson(request));
+    }
+    const jobComplete = url.pathname.match(/^\\/api\\/company\\/state\\/jobs\\/([a-zA-Z0-9:_-]{1,160})\\/complete$/);
+    if (jobComplete && request.method === "POST") {
+      return await completeRuntimeJob(env.DB, jobComplete[1], await readJson(request));
     }
     const events = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/events$/);
     if (events && !validWorkdayId(events[1])) return json({ error: "Invalid workday date." }, 400);
