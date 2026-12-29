@@ -760,6 +760,7 @@
         });
         approveBtn.addEventListener("click", async () => {
           approveBtn.disabled = true;
+          alwaysBtn.disabled = true;
           denyBtn.disabled = true;
           try {
             setStatus("approvals-status", "Executing approved action…");
@@ -773,6 +774,7 @@
         });
         denyBtn.addEventListener("click", async () => {
           approveBtn.disabled = true;
+          alwaysBtn.disabled = true;
           denyBtn.disabled = true;
           try {
             await api("/api/plugins/github/approvals/" + encodeURIComponent(item.id) + "/deny", {
