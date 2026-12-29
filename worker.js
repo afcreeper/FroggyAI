@@ -409,7 +409,7 @@ async function runWebFetchChat(env,messages,options={}){
 }
 
 function hasMcpProtocolLeak(text){
- return /\\bmcp_call\\s*:/i.test(String(text||""))||/FROGGYAI_GITHUB_TOOL\\s*:/i.test(String(text||""));
+ return /\bmcp_call\s*:/i.test(String(text||""))||/FROGGYAI_GITHUB_TOOL\s*:/i.test(String(text||""));
 }
 
 function isFabricatedApprovalReply(text){
