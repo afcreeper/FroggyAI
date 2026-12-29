@@ -1,0 +1,32 @@
+name: Company state API tests
+
+on:
+  push:
+    branches:
+      - company-state-api-integration
+      - company-runtime-integration
+    paths:
+      - "company_state.js"
+      - "company_state.test.js"
+      - ".github/workflows/company-state-tests.yml"
+  pull_request:
+    paths:
+      - "company_state.js"
+      - "company_state.test.js"
+      - ".github/workflows/company-state-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run Company state API tests
+        run: node --experimental-default-type=module --test company_state.test.js
