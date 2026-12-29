@@ -62,3 +62,18 @@ Still required before deployment:
 - `COMPANY_STATE_API_TOKEN`: service credential accepted only by the restricted Company state API.
 
 Do not add secret values to this repository. Do not create or deploy Render resources until the Blueprint, resource plans, and required secrets have been reviewed.
+
+## Tod test conversation
+
+The authenticated `POST /api/company/tod-chat` endpoint sends a message to the real Gemini model using Tod's test-chat instructions. It accepts a JSON body with a required `message` (maximum 2,000 characters) and an optional `history` array of up to 10 `{ "role": "user" | "model", "text": "..." }` entries.
+
+Example request:
+
+```sh
+curl -X POST "$COMPANY_WAKEUP_URL/api/company/tod-chat" \
+  -H "Authorization: Bearer $COMPANY_WORKFLOW_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Hello Tod! Introduce yourself and explain what The Pond does."}'
+```
+
+The response contains Tod's `reply` and `agents_changed: false`. This is a test conversation only; it does not start a workday, activate agents, or modify repository files. Keep `COMPANY_WORKFLOW_TOKEN` private and do not paste it into chat.
