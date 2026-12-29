@@ -146,6 +146,7 @@ export async function callCustomMcpTool(env, alias, args) {
   }
 }
 export async function handleCustomMcpRequest(request, env, url, auth) {
+  if (!auth || auth.mode === "guest") return json({ error: "Workspace owner access is required to manage custom MCP servers." }, 403);
   if (auth?.mode === "user") {
     const ownerEmail = String(env.WORKSPACE_OWNER_EMAIL || "").trim().toLowerCase();
     const email = String(auth.user?.email || "").trim().toLowerCase();
