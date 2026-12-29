@@ -1279,7 +1279,7 @@
           row.append(mark, copy);
           list.appendChild(row);
         });
-        heading.appendChild(state);
+        heading.append(headingTitle, state);
         activity.append(heading, list);
         pending.content.appendChild(activity);
       }
