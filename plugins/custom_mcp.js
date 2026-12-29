@@ -125,9 +125,11 @@ export async function getCustomMcpTools(env) {
   const tools = [];
   let rows = [];
   try { rows = await getRows(env); } catch (_e) { return tools; }
-  for (const row of rows.filter((item) => item.enabled).slice(0, MAX_SERVERS)) {
-    try { tools.push(...await toolsForServer(env, row)); } catch (_e) {}
-  }
+  const active = rows.filter((item) => item.enabled).slice(0, MAX_SERVERS);
+  const discovered = await Promise.all(active.map(async (row) => {
+    try { return await toolsForServer(env, row); } catch (_e) { return []; }
+  }));
+  for (const serverTools of discovered) tools.push(...serverTools);
   return tools.slice(0, MAX_TOOLS);
 }
 export async function callCustomMcpTool(env, alias, args) {
