@@ -90,6 +90,17 @@ export function createCompanyStateClient({
         body: { ...patch, expected_version: expectedVersion },
         idempotencyKey: patch.operation_id
       }
+    ),
+    claimJob: ({ workerId, now = new Date().toISOString(), leaseSeconds = 120 }) => request(
+      "/api/company/state/jobs/claim",
+      { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
+    ),
+    completeJob: (jobId, { workerId, rescheduleAt } = {}) => request(
+      `/api/company/state/jobs/${encodeURIComponent(jobId)}/complete`,
+      {
+        method: "POST",
+        body: { worker_id: workerId, ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}) }
+      }
     )
   });
 }
