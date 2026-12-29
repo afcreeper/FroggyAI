@@ -77,3 +77,18 @@ curl -X POST "$COMPANY_WAKEUP_URL/api/company/tod-chat" \
 ```
 
 The response contains Tod's `reply` and `agents_changed: false`. This is a test conversation only; it does not start a workday, activate agents, or modify repository files. Keep `COMPANY_WORKFLOW_TOKEN` private and do not paste it into chat.
+
+
+## Durable state client and wake orchestration (in progress)
+
+The Render API now has a resumable wake orchestrator and an authenticated state-client contract. The wake route calls Tod for a decision, persists the workday decision, and—only for approval—transitions the 15 agents sequentially. It records wake announcements and completion as idempotent events. Repeated requests for an already active or denied workday do not repeat agent transitions.
+
+The state client expects a restricted HTTPS Cloudflare Worker API at `COMPANY_STATE_API_URL`, authenticated with `COMPANY_STATE_API_TOKEN`. The API contract is:
+
+- `GET /api/company/state/workdays/:workday_id` — return the workday, its version, and the persisted agent statuses; return 404 when absent.
+- `POST /api/company/state/workdays` — create one workday using `workday_id`, `decision`, `reason`, `status`, and the 15-agent roster. Enforce a unique workday ID and return the existing record on an idempotent retry.
+- `PUT /api/company/state/workdays/:workday_id/agents/:agent_id` — persist one ordered agent transition, using the supplied idempotency key and sequence.
+- `POST /api/company/state/workdays/:workday_id/events` — append an event once by its stable `event_id`.
+- `PATCH /api/company/state/workdays/:workday_id` — update workday state only when `expected_version` matches; use `operation_id` for idempotency.
+
+The Cloudflare Worker endpoints and D1 migration are the next integration step. Until they are implemented and configured, the wake route continues to fail closed with HTTP 503. The Render service has not been redeployed with these latest commits, and no agents have been activated.
