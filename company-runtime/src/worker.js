@@ -6,16 +6,43 @@ import { runShutdownSequence } from "./shutdown-orchestrator.js";
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
 
+async function withLeaseHeartbeat({ state, jobId, workerId, work, intervalMs = 30_000, log = () => {} }) {
+  let renewalInFlight = false;
+  const timer = setInterval(async () => {
+    if (renewalInFlight) return;
+    renewalInFlight = true;
+    try {
+      await state.renewJobLease(jobId, { workerId, leaseSeconds: 120 });
+    } catch (error) {
+      log(`Could not renew Company job lease ${jobId}: ${error?.message || "unknown error"}`);
+    } finally {
+      renewalInFlight = false;
+    }
+  }, intervalMs);
+  timer.unref?.();
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    while (renewalInFlight) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 export async function processReviewJob({ state, job, workerId, decide, now = new Date() }) {
   if (!job || job.job_type !== "shutdown_review") {
     throw new TypeError("A claimed shutdown review job is required.");
   }
-  const result = await runShutdownSequence({
+  const result = await withLeaseHeartbeat({
     state,
-    workdayId: job.workday_id,
-    decide,
-    now,
-    reviewRequested: true
+    jobId: job.job_id,
+    workerId,
+    work: () => runShutdownSequence({
+      state,
+      workdayId: job.workday_id,
+      decide,
+      now,
+      reviewRequested: true
+    })
   });
 
   let rescheduleAt;
