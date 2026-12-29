@@ -43,7 +43,7 @@ function toolDefinitions() {
     ...GITHUB_TOOLS.map((tool) => ({
       name: tool.name,
       title: tool.name.replace(/_/g, " "),
-      description: tool.description + " Requires an authorized Connected Apps token with the appropriate GitHub scope. Repository allowlists and action approval policies are enforced.",
+      description: tool.description + " Requires an authorized Connected Apps token with the appropriate GitHub scope. Repository allowlists and Allow / Deny action policies are enforced; permitted writes execute without manual approval.",
       inputSchema: GITHUB_TOOL_SCHEMAS[tool.name],
     })),
     {
@@ -193,7 +193,7 @@ export async function handleMcpRequest(request, env, handlers = {}) {
       protocolVersion,
       capabilities: { tools: { listChanged: false } },
       serverInfo: SERVER_INFO,
-      instructions: "Public status and stateless chat are available without account access. Account tools require a Connected Apps bearer token approved by the account owner; read and write scopes are enforced separately.",
+      instructions: "Public status and stateless chat are available without account access. Account tools require a Connected Apps bearer token authorized by the account owner; read and write scopes are enforced separately.",
     }));
   }
 
