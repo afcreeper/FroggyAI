@@ -1038,8 +1038,46 @@
   });
   $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendMessage($("#message-input").value); });
   $("#stop-button").addEventListener("click", () => { if (state.abortController) state.abortController.abort(); });
-  $("#message-input").addEventListener("input", resizePrompt);
+  const messageInput = $("#message-input");
+  const slashCommandMenu = $("#slash-command-menu");
+  const githubCommandOption = $("#github-command-option");
+  const activeToolRow = $("#active-tool-row");
+  const removeGithubTool = $("#remove-github-tool");
+  function syncGithubMention() {
+    const value = messageInput.value;
+    const githubActive = /^\\/github(?:\\s|$)/i.test(value);
+    const partial = /^\\/(?:g(?:i(?:t(?:h(?:u(?:b)?)?)?)?)?)?$/i.test(value);
+    activeToolRow.classList.toggle("hidden", !githubActive);
+    slashCommandMenu.classList.toggle("hidden", !partial || githubActive);
+  }
+  githubCommandOption.addEventListener("mousedown", (event) => event.preventDefault());
+  githubCommandOption.addEventListener("click", () => {
+    const value = messageInput.value;
+    messageInput.value = /^\\/g/i.test(value) ? value.replace(/^\\/[^\\s]*/i, "/github ") : "/github ";
+    if (!messageInput.value.endsWith(" ")) messageInput.value += " ";
+    syncGithubMention();
+    resizePrompt();
+    messageInput.focus();
+    messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
+  });
+  removeGithubTool.addEventListener("click", () => {
+    messageInput.value = messageInput.value.replace(/^\\/github\\s*/i, "");
+    syncGithubMention();
+    resizePrompt();
+    messageInput.focus();
+  });
+  messageInput.addEventListener("input", () => { syncGithubMention(); resizePrompt(); });
   $("#message-input").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !slashCommandMenu.classList.contains("hidden")) {
+      e.preventDefault();
+      slashCommandMenu.classList.add("hidden");
+      return;
+    }
+    if (e.key === "Enter" && !slashCommandMenu.classList.contains("hidden")) {
+      e.preventDefault();
+      githubCommandOption.click();
+      return;
+    }
     if (e.key !== "Enter") return;
     if (state.sendMode === "mod-enter") {
       if (e.ctrlKey || e.metaKey) { e.preventDefault(); $("#chat-form").requestSubmit(); }
