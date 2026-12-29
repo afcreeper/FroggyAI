@@ -726,12 +726,47 @@
         text: "Approve always",
         title: "Save Allow for this action and agent" + (item.repo ? " in " + item.repo : "") + ", then execute this request."
       });
+      const denyAlwaysBtn = el("button", {
+        type: "button",
+        class: "btn btn-danger-outline btn-sm",
+        text: "Deny always",
+        title: "Save Deny for this action and agent" + (item.repo ? " in " + item.repo : "") + ", and reject this request."
+      });
       const denyBtn = el("button", {
         type: "button",
         class: "btn btn-danger-outline btn-sm",
         text: "Deny"
       });
       if (isPending) {
+        denyAlwaysBtn.addEventListener("click", async () => {
+          approveBtn.disabled = true;
+          alwaysBtn.disabled = true;
+          denyAlwaysBtn.disabled = true;
+          denyBtn.disabled = true;
+          try {
+            setStatus("approvals-status", "Saving persistent denial…");
+            const agentId = String(item.agentId || "default").toLowerCase();
+            const scopeType = item.repo ? "agent_repo" : "agent";
+            await api("/api/plugins/github/permissions", {
+              method: "PUT",
+              body: {
+                scopeType,
+                agentId,
+                repoFullName: item.repo || "",
+                rules: [{ action_id: item.actionId, decision: "deny" }]
+              }
+            });
+            await api("/api/plugins/github/approvals/" + encodeURIComponent(item.id) + "/deny", {
+              method: "POST",
+              body: { reason: "Permanently denied by user" }
+            });
+            await loadApprovals();
+            setStatus("Persistent denial saved. This action is now blocked in the selected scope.");
+          } catch (err) {
+            setStatus("Could not save persistent denial: " + err.message, true);
+            await loadApprovals();
+          }
+        });
         alwaysBtn.addEventListener("click", async () => {
           approveBtn.disabled = true;
           alwaysBtn.disabled = true;
@@ -776,6 +811,7 @@
           approveBtn.disabled = true;
           alwaysBtn.disabled = true;
           denyBtn.disabled = true;
+          denyAlwaysBtn.disabled = true;
           try {
             await api("/api/plugins/github/approvals/" + encodeURIComponent(item.id) + "/deny", {
               method: "POST",
@@ -785,13 +821,15 @@
           } catch (err) {
             setStatus("approvals-status", err.message, true);
             approveBtn.disabled = false;
+            alwaysBtn.disabled = false;
+            denyAlwaysBtn.disabled = false;
             denyBtn.disabled = false;
           }
         });
       }
 
       const actions = isPending
-        ? el("div", { class: "approval-actions" }, [approveBtn, alwaysBtn, denyBtn])
+        ? el("div", { class: "approval-actions" }, [approveBtn, alwaysBtn, denyBtn, denyAlwaysBtn])
         : el("span", { class: "plugin-pill " + statusCls, text: item.status });
 
       const resultText = item.error
