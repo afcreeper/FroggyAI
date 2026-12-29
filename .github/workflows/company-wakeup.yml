@@ -1,0 +1,73 @@
+name: Company Daily Wake-Up
+
+on:
+  # Runs every day, including weekends, at 08:00 Asia/Kolkata (02:30 UTC).
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: froggyai-company-workday
+  cancel-in-progress: false
+
+jobs:
+  request-wake-up:
+    name: Ask Gemini whether the Company should wake
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Company endpoint configuration
+        id: config
+        env:
+          COMPANY_WAKEUP_URL: ${{ vars.COMPANY_WAKEUP_URL }}
+          COMPANY_WORKFLOW_TOKEN: ${{ secrets.COMPANY_WORKFLOW_TOKEN }}
+        run: |
+          if [ -z "$COMPANY_WAKEUP_URL" ] || [ -z "$COMPANY_WORKFLOW_TOKEN" ]; then
+            echo "::warning::Company wake-up is not connected yet. Configure the COMPANY_WAKEUP_URL repository variable and COMPANY_WORKFLOW_TOKEN secret after the Company backend endpoint is implemented."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$COMPANY_WAKEUP_URL" in
+            https://*) ;;
+            *) echo "::error::COMPANY_WAKEUP_URL must use HTTPS."; exit 1 ;;
+          esac
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Request Gemini wake-up decision
+        if: steps.config.outputs.configured == 'true'
+        env:
+          COMPANY_WAKEUP_URL: ${{ vars.COMPANY_WAKEUP_URL }}
+          COMPANY_WORKFLOW_TOKEN: ${{ secrets.COMPANY_WORKFLOW_TOKEN }}
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          http_code="$(curl --silent --show-error \
+            --output "$response_file" \
+            --write-out "%{http_code}" \
+            --request POST "$COMPANY_WAKEUP_URL" \
+            --header "Authorization: Bearer $COMPANY_WORKFLOW_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data '{"trigger":"scheduled","source":"github-actions","include_weekends":true}')"
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            echo "::error::Company wake-up endpoint returned HTTP $http_code."
+            cat "$response_file"
+            exit 1
+          fi
+          python - "$response_file" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as response_file:
+              result = json.load(response_file)
+
+          decision = result.get("decision")
+          if decision == "approved":
+              print("Gemini approved the workday. The Company backend is responsible for waking agents sequentially and recording each state transition.")
+          elif decision == "denied":
+              print("Gemini denied the workday. Agents should remain in their default idle state.")
+          else:
+              raise SystemExit("Invalid wake-up response: expected decision 'approved' or 'denied'.")
+          PY
