@@ -144,3 +144,98 @@ test("rejects job completion without a worker ID before database access", async 
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: "A valid worker_id is required." });
 });
+
+
+function fakeJobDatabase(initialJobs = []) {
+  const jobs = initialJobs.map((job) => ({ attempts: 0, status: "pending", ...job }));
+  return {
+    jobs,
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async first() {
+          if (sql.includes("UPDATE company_runtime_jobs") && sql.includes("RETURNING")) {
+            const [workerId, leaseUntil, now1, now2] = values;
+            const job = jobs
+              .filter((item) => (item.status === "pending" && item.run_at <= now1) ||
+                (item.status === "running" && item.lease_until <= now2))
+              .sort((a, b) => a.run_at.localeCompare(b.run_at))[0];
+            if (!job) return null;
+            job.status = "running";
+            job.worker_id = workerId;
+            job.lease_until = leaseUntil;
+            job.attempts += 1;
+            return { job_id: job.job_id, workday_id: job.workday_id, job_type: job.job_type, run_at: job.run_at, attempts: job.attempts };
+          }
+          throw new Error("Unexpected fake D1 first query: " + sql);
+        },
+        async run() {
+          if (sql.includes("SET status = 'pending'")) {
+            const [runAt, jobId, workerId] = values;
+            const job = jobs.find((item) => item.job_id === jobId && item.status === "running" && item.worker_id === workerId);
+            if (!job) return { meta: { changes: 0 } };
+            Object.assign(job, { status: "pending", run_at: runAt, lease_until: null, worker_id: null });
+            return { meta: { changes: 1 } };
+          }
+          if (sql.includes("SET status = 'completed'")) {
+            const [jobId, workerId] = values;
+            const job = jobs.find((item) => item.job_id === jobId && item.status === "running" && item.worker_id === workerId);
+            if (!job) return { meta: { changes: 0 } };
+            Object.assign(job, { status: "completed", lease_until: null });
+            return { meta: { changes: 1 } };
+          }
+          throw new Error("Unexpected fake D1 run query: " + sql);
+        }
+      };
+    }
+  };
+}
+
+test("durable review jobs are claimed once, leased, and reclaimed after expiry", async () => {
+  const db = fakeJobDatabase([{
+    job_id: "shutdown-review:2026-12-29",
+    workday_id: "2026-12-29",
+    job_type: "shutdown_review",
+    run_at: "2026-12-29T13:00:00.000Z"
+  }]);
+  const call = async (workerId, now) => {
+    const req = request("/api/company/state/jobs/claim", {
+      method: "POST",
+      body: { worker_id: workerId, now, lease_seconds: 120 }
+    });
+    return handleCompanyStateRequest(req, { DB: db, COMPANY_STATE_API_TOKEN: token }, new URL(req.url));
+  };
+  const first = await call("worker-a", "2026-12-29T13:00:00.000Z");
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).job.attempts, 1);
+  const blocked = await call("worker-b", "2026-12-29T13:01:00.000Z");
+  assert.equal((await blocked.json()).job, null);
+  const reclaimed = await call("worker-b", "2026-12-29T13:02:01.000Z");
+  assert.equal((await reclaimed.json()).job.attempts, 2);
+  assert.equal(db.jobs[0].worker_id, "worker-b");
+});
+
+test("review jobs can only be completed or rescheduled by the current lease owner", async () => {
+  const db = fakeJobDatabase([{
+    job_id: "shutdown-review:2026-12-29",
+    workday_id: "2026-12-29",
+    job_type: "shutdown_review",
+    run_at: "2026-12-29T13:00:00.000Z",
+    status: "running",
+    worker_id: "worker-a",
+    lease_until: "2026-12-29T13:02:00.000Z"
+  }]);
+  const complete = async (workerId, rescheduleAt) => {
+    const req = request("/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+      method: "POST",
+      body: { worker_id: workerId, ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}) }
+    });
+    return handleCompanyStateRequest(req, { DB: db, COMPANY_STATE_API_TOKEN: token }, new URL(req.url));
+  };
+  assert.equal((await complete("worker-b")).status, 409);
+  const rescheduled = await complete("worker-a", "2026-12-29T14:00:00.000Z");
+  assert.deepEqual(await rescheduled.json(), { completed: false, rescheduled: true });
+  assert.equal(db.jobs[0].status, "pending");
+  assert.equal(db.jobs[0].run_at, "2026-12-29T14:00:00.000Z");
+});
