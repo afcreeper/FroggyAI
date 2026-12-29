@@ -117,14 +117,14 @@ test("parses a command when the model adds a preamble or Markdown fence", () => 
 
 test("parses only the first command from a multi-command model response", () => {
   assert.deepEqual(
-    parseMcpCallRequest('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.py")\\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="memory_store.py")'),
+    parseMcpCallRequest('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.py")\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="memory_store.py")'),
     { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "app.py" } }
   );
 });
 
 test("parses multiple MCP commands from one model response", () => {
   assert.deepEqual(
-    parseMcpCallRequests('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.js")\\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="worker.js")'),
+    parseMcpCallRequests('mcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="app.js")\nmcp_call: github_get_file_contents(owner="afcreeper", repo="FroggyAI", path="worker.js")'),
     [
       { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "app.js" } },
       { toolName: "github_read_file", params: { repo: "afcreeper/FroggyAI", path: "worker.js" } },
@@ -307,7 +307,7 @@ test("executes a model-generated mcp_call instead of displaying the command, the
       async run(_model, input) {
         modelInputs.push(input);
         if (modelInputs.length === 1) {
-          return { choices: [{ message: { content: "mcp_call: froggyai_status()\\nmcp_call: froggyai_status()" } }] };
+          return { choices: [{ message: { content: "mcp_call: froggyai_status()\nmcp_call: froggyai_status()" } }] };
         }
         return { choices: [{ message: { content: "FroggyAI is online and its status tool ran successfully." } }] };
       },
