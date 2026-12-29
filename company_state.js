@@ -256,7 +256,7 @@ export async function handleCompanyStateRequest(request, env, url) {
     if (url.pathname === "/api/company/state/jobs/claim" && request.method === "POST") {
       return await claimRuntimeJob(env.DB, await readJson(request));
     }
-    const jobComplete = url.pathname.match(/^\\/api\\/company\\/state\\/jobs\\/([a-zA-Z0-9:_-]{1,160})\\/complete$/);
+    const jobComplete = url.pathname.match(/^\/api\/company\/state\/jobs\/([a-zA-Z0-9:_-]{1,160})\/complete$/);
     if (jobComplete && request.method === "POST") {
       return await completeRuntimeJob(env.DB, jobComplete[1], await readJson(request));
     }
