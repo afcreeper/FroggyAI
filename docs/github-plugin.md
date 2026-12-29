@@ -1,6 +1,6 @@
 # FroggyAI GitHub Plugin — Setup & Reference
 
-FroggyAI's GitHub Plugin uses a **GitHub App** with fine-grained repository permissions, short-lived installation access tokens, and a server-side granular permission engine (**Allow / Deny** per action, AI agent, and repository). Ordinary permitted writes execute without manual approval; explicit denials and GitHub App/repository boundaries remain enforced. Ordinary permitted writes execute immediately without manual approval; explicit denials and platform permission boundaries remain enforced.
+FroggyAI's GitHub Plugin uses a **GitHub App** with fine-grained repository permissions, short-lived installation access tokens, and a server-side granular permission engine (**Allow / Deny** per action, AI agent, and repository). Ordinary permitted writes execute immediately without manual approval; explicit denials and GitHub App/repository boundaries remain enforced.
 
 No personal access tokens (PATs) are ever requested in chat, and private keys / installation tokens are never returned to frontend code or AI agents.
 
