@@ -27,6 +27,7 @@
     fontSize: "default",
     sendMode: "enter",
     backendStatus: null,
+    selectedModel: "",
     memories: [],
     timerId: null,
   };
@@ -55,6 +56,8 @@
       return false;
     }
   }
+
+  state.selectedModel = readStorage("froggy_model_choice_v1", "");
 
   const GEMMA_NEURON_DAILY_ALLOWANCE = 10000;
   const GEMMA_NEURON_STORAGE_KEY = "froggy_gemma_neurons_v1";
@@ -1215,6 +1218,7 @@
           signal: controller.signal,
           body: JSON.stringify({
             messages: payloadMessages,
+            model: state.selectedModel || (state.backendStatus && state.backendStatus.defaultModel) || "gemma",
             autoSaveMemories: $("#auto-memory") ? $("#auto-memory").checked : true,
           }),
         });
@@ -1395,13 +1399,26 @@
 
   function applyStatus(data) {
     state.backendStatus = data;
-    const modelName = data.model || "FCT";
+    const modelSelect = $("#model-selector");
+    if (modelSelect) {
+      const options = Array.from(modelSelect.options);
+      const fctOption = options.find((option) => option.value === "fct14");
+      const deepSeekOption = options.find((option) => option.value === "deepseek");
+      if (fctOption) { fctOption.disabled = !data.fct14Configured; fctOption.textContent = data.fct14Configured ? "FCT 1.4 · Experimental" : "FCT 1.4 · Not connected"; }
+      if (deepSeekOption) { deepSeekOption.disabled = !data.deepseekConfigured; deepSeekOption.textContent = data.deepseekConfigured ? "DeepSeek 1.5B" : "DeepSeek 1.5B · Not connected"; }
+      const allowed = ["gemma", ...(data.fct14Configured ? ["fct14"] : []), ...(data.deepseekConfigured ? ["deepseek"] : [])];
+      if (!allowed.includes(state.selectedModel)) state.selectedModel = data.defaultModel && allowed.includes(data.defaultModel) ? data.defaultModel : "gemma";
+      modelSelect.value = state.selectedModel;
+      writeStorage("froggy_model_choice_v1", state.selectedModel);
+    }
+    const modelName = data.model || "Gemma 4";
     const version = data.modelVersion ? ` v${data.modelVersion}` : "";
     const configured =
       modelName.toLowerCase().includes("deepseek") ? data.deepseekConfigured : data.fctConfigured;
 
     const topLabel = $("#topbar-model-label");
-    if (topLabel) topLabel.textContent = `${modelName}${version}`;
+    const selectedLabel = modelSelect && modelSelect.selectedOptions[0] ? modelSelect.selectedOptions[0].textContent : modelName;
+    if (topLabel) topLabel.textContent = `${selectedLabel}${state.selectedModel === data.defaultModel ? version : ""}`;
     const loginBadge = $("#login-model-badge");
     if (loginBadge) loginBadge.textContent = `${modelName}${version}`;
     const backendLabel = $("#backend-label");
@@ -1417,8 +1434,21 @@
     setText("#status-version", data.modelVersion || "Unknown");
     setText("#status-password", data.passwordConfigured ? "Configured" : "Not configured");
     setText("#status-memory", data.memoryEnabled ? "Connected (D1)" : "Unavailable");
-    setText("#status-fct", data.fctConfigured ? "Configured" : "Not configured");
+    setText("#status-fct", data.fctConfigured ? "Legacy endpoint configured" : "Not configured");
+    setText("#status-fct14", data.fct14Configured ? "Connected" : "Not connected — requires a trained FCT 1.4 checkpoint and inference service");
     setText("#status-deepseek", data.deepseekConfigured ? "Configured" : "Not configured");
+  }
+
+  const modelSelector = $("#model-selector");
+  if (modelSelector) {
+    modelSelector.addEventListener("change", () => {
+      state.selectedModel = modelSelector.value;
+      writeStorage("froggy_model_choice_v1", state.selectedModel);
+      const label = modelSelector.selectedOptions[0] ? modelSelector.selectedOptions[0].textContent : "Model";
+      const topLabel = $("#topbar-model-label");
+      if (topLabel) topLabel.textContent = label;
+      showToast("Model set to " + label + " for new messages");
+    });
   }
 
   async function checkStatus() {
