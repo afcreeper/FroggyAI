@@ -57,9 +57,10 @@ function parseRpcResponse(text, contentType) {
   for (let i = records.length - 1; i >= 0; i--) { try { return JSON.parse(records[i]); } catch (_e) {} }
   throw new Error("The MCP server returned an unsupported response. Expected JSON or Streamable HTTP SSE.");
 }
-async function rpc(env, server, method, params = {}, token = "") {
+async function rpc(env, server, method, params = {}, token = "", sessionId = "") {
   const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
   if (token) headers.authorization = "Bearer " + token;
+  if (sessionId) headers["mcp-session-id"] = sessionId;
   const response = await fetch(server.endpoint, {
     method: "POST", redirect: "manual", signal: AbortSignal.timeout(12000), headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
@@ -68,12 +69,20 @@ async function rpc(env, server, method, params = {}, token = "") {
   if (!response.ok) throw new Error("MCP server returned HTTP " + response.status + ".");
   const payload = parseRpcResponse(await response.text(), response.headers.get("content-type") || "");
   if (payload.error) throw new Error(String(payload.error.message || "MCP request failed."));
-  return payload.result || {};
+  return { ...(payload.result || {}), __sessionId: response.headers.get("mcp-session-id") || sessionId };
+}
+async function rpcNotification(server, token, sessionId) {
+  const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+  if (token) headers.authorization = "Bearer " + token;
+  if (sessionId) headers["mcp-session-id"] = sessionId;
+  const response = await fetch(server.endpoint, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(12000), headers, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }) });
+  if (response.status >= 300 && response.status < 400) throw new Error("MCP redirects are not followed. Use the final HTTPS endpoint.");
+  if (!response.ok && response.status !== 202) throw new Error("MCP initialization notification failed (HTTP " + response.status + ").");
 }
 async function initializeAndCall(env, server, method, params = {}, token = "") {
   const init = await rpc(env, server, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "FroggyAI", version: "1.0.0" } }, token);
-  await rpc(env, server, "notifications/initialized", {}, token).catch(() => ({}));
-  return rpc(env, server, method, params, token);
+  await rpcNotification(server, token, init.__sessionId);
+  return rpc(env, server, method, params, token, init.__sessionId);
 }
 async function getRows(env) {
   await ensureSchema(env.DB);
@@ -142,6 +151,13 @@ export async function handleCustomMcpRequest(request, env, url, auth) {
       await env.DB.prepare("INSERT INTO custom_mcp_servers (id,name,endpoint,token_cipher,enabled) VALUES(?,?,?,?,1)").bind(id, name, endpoint.toString(), tokenCipher).run();
       return json({ server: { id, name, endpoint: endpoint.toString(), enabled: true, unofficial: true, hasCredential: Boolean(tokenCipher), toolCount: tools.length }, tools: tools.map((t) => ({ name: String(t.name || ""), description: String(t.description || "").slice(0, 300) })) }, 201);
     }
+    const toolsMatch = path.match(/^\/api\/mcp\/servers\/([a-f0-9]{8})\/tools$/);
+    if (toolsMatch && request.method === "GET") {
+      const rows = await getRows(env), row = rows.find((entry) => entry.id === toolsMatch[1]);
+      if (!row) return json({ error: "Custom MCP server not found." }, 404);
+      const tools = await toolsForServer(env, row);
+      return json({ tools: tools.map(({ alias, remoteName, description, inputSchema }) => ({ alias, name: remoteName, description, inputSchema })) });
+    }
     const item = path.match(/^\/api\/mcp\/servers\/([a-f0-9]{8})$/);
     if (item && request.method === "PATCH") {
       const data = await request.json().catch(() => ({}));
@@ -156,12 +172,6 @@ export async function handleCustomMcpRequest(request, env, url, auth) {
       const result = await env.DB.prepare("DELETE FROM custom_mcp_servers WHERE id=?").bind(item[1]).run();
       if (!result?.meta?.changes) return json({ error: "Custom MCP server not found." }, 404);
       return json({ deleted: true });
-    }
-    if (item && path.endsWith("/tools") && request.method === "GET") {
-      const rows = await getRows(env), row = rows.find((entry) => entry.id === item[1]);
-      if (!row) return json({ error: "Custom MCP server not found." }, 404);
-      const tools = await toolsForServer(env, row);
-      return json({ tools: tools.map(({ alias, remoteName, description, inputSchema }) => ({ alias, name: remoteName, description, inputSchema })) });
     }
     return json({ error: "Custom MCP route not found." }, 404);
   } catch (error) { return json({ error: String(error.message || "Custom MCP request failed.").slice(0, 500) }, 502); }
