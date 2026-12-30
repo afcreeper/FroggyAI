@@ -93,3 +93,30 @@ test("bounds the number of model tool-call rounds", async () => {
     maxToolRounds: 1
   }), /maximum tool-call rounds/);
 });
+
+
+test("does not allow model arguments to override the agent identity or tool name", async () => {
+  let captured;
+  const fetchImpl = async () => geminiResponse([{
+    functionCall: {
+      name: "repository_read",
+      args: { path: "README.md", agentId: "S2", tool: "repository.propose_patch" }
+    }
+  }]);
+  await assert.rejects(executeGeminiAgentTask({
+    apiKey: "test-key",
+    agentId: "M1",
+    task: { title: "Read the README" },
+    repositoryAdapter: {
+      execute: async (request) => {
+        captured = request;
+        return { ok: true, result: "read" };
+      }
+    },
+    fetchImpl,
+    maxToolRounds: 1
+  }), /maximum tool-call rounds/);
+  assert.equal(captured.agentId, "M1");
+  assert.equal(captured.tool, "repository.read");
+  assert.deepEqual(Object.keys(captured).sort(), ["agentId", "path", "tool"]);
+});
