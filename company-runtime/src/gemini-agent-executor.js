@@ -173,7 +173,9 @@ export async function executeGeminiAgentTask({
       await audit({ event: "agent_tool_call", agentId, taskId: task.id ?? null, tool: permission, args });
       let result;
       try {
-        result = await repositoryAdapter.execute({ agentId, taskId: task.id ?? task.task_id ?? null, tool: permission, ...args });
+        result = await repositoryAdapter.execute({
+          agentId, taskId: task.id ?? task.task_id ?? null, tool: permission, ...args, signal
+        });
       } catch (error) {
         if (error instanceof AuditWriteError) throw error;
         result = { ok: false, error: error?.message || "Tool operation failed." };
