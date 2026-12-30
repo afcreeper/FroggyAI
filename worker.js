@@ -72,7 +72,7 @@ function normalizeChatMessages(rawMessages){
  }
  // Detect and strip portable /think on the raw latest user turn BEFORE merging
  // consecutive turns so a preceding unanswered user turn cannot mask /think.
- let slashThink=false,slashGithub=false;
+ let slashThink=false,slashGithub=false,slashSearch=false;
  if(/^\/think(?:\s|$)/i.test(rawLastText)){
   rawLastText=rawLastText.replace(/^\/think\s*/i,"").trim();
   if(!rawLastText)return {ok:false,error:"Add a message after /think, for example: /think explain how neural networks learn."};
@@ -82,6 +82,11 @@ function normalizeChatMessages(rawMessages){
   rawLastText=rawLastText.replace(/^\/github\s*/i,"").trim();
   if(!rawLastText)return {ok:false,error:"Add a GitHub request after /github, for example: /github read the README.md file."};
   slashGithub=true;
+ }
+ if(/^\/search(?:\s|$)/i.test(rawLastText)){
+  rawLastText=rawLastText.replace(/^\/search\s*/i,"").trim();
+  if(!rawLastText)return {ok:false,error:"Add a search query after /search, for example: /search latest Cloudflare Workers updates."};
+  slashSearch=true;
  }
  // Explicit MCP-style commands enter the authorized MCP console flow.
  let isMcpCall=false;
@@ -113,7 +118,7 @@ function normalizeChatMessages(rawMessages){
  if(!normalized.length||normalized[normalized.length-1].role!=="user"){
   return {ok:false,error:"Your latest message must be a user message."};
  }
- return {ok:true,messages:normalized,slashThink,slashGithub,isMcpCall};
+ return {ok:true,messages:normalized,slashThink,slashGithub,slashSearch,isMcpCall};
 }
 function looksLikeEmptyMessageReply(text){
  if(typeof text!=="string")return false;
@@ -1107,6 +1112,7 @@ async function api(request,env,url){
   const messages=normalized.messages;
   const slashThink=normalized.slashThink;
   const slashGithub=normalized.slashGithub;
+  const slashSearch=normalized.slashSearch;
   const isMcpCall=normalized.isMcpCall;
   const latestUserMessage=messages[messages.length-1].content;
   const requestedModel=String(data.model||"").toLowerCase();
@@ -1156,8 +1162,11 @@ async function api(request,env,url){
     }else{
      const chatOptions={model:backend,max_newTokens:4096,maxTokens:4096,thinkingMode,temperature:backend==="deepseek"?0.6:backend==="gemma"?0.7:0.8};
      emitStatus("Thinking…");
-     let result=await runWebFetchChat(env,[{role:"system",content:assistantSystem+"\n\nIf current information is needed or you do not know an answer, reply exactly SEARCH: followed by a short search query. Otherwise answer normally."},...messages],chatOptions);
-     result=await runGeneratedMcpCalls(env,[{role:"system",content:assistantSystem+"\n\nIf current information is needed or you do not know an answer, reply exactly SEARCH: followed by a short search query. Otherwise answer normally."},...messages],chatOptions,request,auth,result,{onActivity:track,onStatus:emitStatus});
+     const searchInstruction=slashSearch
+      ? "\n\nThe user explicitly selected @Search. You MUST search the web for the user's query. Reply exactly SEARCH: followed by a concise search query and nothing else. Do not answer from memory."
+      : "\n\nIf current information is needed or you do not know an answer, reply exactly SEARCH: followed by a short search query. Otherwise answer normally.";
+     let result=await runWebFetchChat(env,[{role:"system",content:assistantSystem+searchInstruction},...messages],chatOptions);
+     result=await runGeneratedMcpCalls(env,[{role:"system",content:assistantSystem+searchInstruction},...messages],chatOptions,request,auth,result,{onActivity:track,onStatus:emitStatus});
      reply=result.reply;
      githubActivities=trackedActivities.length?trackedActivities:(result.githubActivities||[]);
      if(Number.isFinite(result.neurons))gemmaNeurons=result.neurons;
