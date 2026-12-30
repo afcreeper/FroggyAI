@@ -187,3 +187,10 @@ This module does not itself contain GitHub credentials or perform GitHub API cal
 The adapter does not create or hold credentials. The injected client must be provisioned outside the agent runtime with a GitHub App installation/token whose repository permissions are least-privilege and whose branch rules prevent writes outside the intended archive branch. A branch name in this adapter is a code-level destination guard, not a substitute for GitHub-side token/branch restrictions. The current GitHub connector used for repository development is not passed into The Pond runtime and is not an archive credential.
 
 The adapter and composed writer have mocked contract tests, including fixed-branch targeting, path rejection, expected-SHA updates, conflict handling, and event append. They have not been connected to a real GitHub App client, no credential has been created, and no archive branch/file has been written. Before production wiring, verify the selected GitHub App permission model and branch protection, then implement a backend-only client that satisfies this interface. Audit callbacks must remain awaited and fail-closed.
+
+
+## Durable task poller boundary
+
+`src/agent-task-poller.js` adds a host-side poller for queued tasks in a specified workday. It lists durable task records, selects queued or running records (the state API decides whether a running lease is reclaimable), and delegates each attempt to the composed execution service using the task's assigned agent identity. It processes one task at a time and records an error result when execution or audit persistence fails; it does not mark a task complete itself.
+
+This poller is not yet connected to the Render worker loop. It requires an explicitly provisioned execution service, isolated workspaces, proposal storage, sandbox runner, and protected audit writer. The worker must not instantiate it with placeholder dependencies or treat an audit failure as a successful task. No coding agents are running as a result of this module.
