@@ -174,7 +174,8 @@ export async function executeGeminiAgentTask({
       let result;
       try {
         result = await repositoryAdapter.execute({
-          agentId, taskId: task.id ?? task.task_id ?? null, tool: permission, ...args, signal
+          agentId, taskId: task.id ?? task.task_id ?? null, tool: permission, ...args,
+          ...(signal ? { signal } : {})
         });
       } catch (error) {
         if (error instanceof AuditWriteError) throw error;
