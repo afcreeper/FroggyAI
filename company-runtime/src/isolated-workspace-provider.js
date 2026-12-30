@@ -65,9 +65,15 @@ export function createIsolatedWorkspaceProvider({
     if (typeof configuredRoot !== "string" || !path.isAbsolute(configuredRoot)) {
       throw new Error("Agent workspace root is unavailable.");
     }
+    const configuredInfo = await lstat(configuredRoot);
+    if (!configuredInfo.isDirectory() || configuredInfo.isSymbolicLink()) {
+      throw new Error("Agent workspace root must be a real directory.");
+    }
     const root = await realpath(configuredRoot);
     const info = await lstat(root);
-    if (!info.isDirectory()) throw new Error("Agent workspace root is not a directory.");
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      throw new Error("Agent workspace root is not a real directory.");
+    }
     return root;
   }
 
@@ -142,14 +148,16 @@ export function createIsolatedWorkspaceProvider({
           };
         },
 
-        async runTests({ workspace, command }) {
+        async runTests({ workspace, command, signal }) {
+          if (signal?.aborted) throw signal.reason || new Error("Sandbox execution cancelled.");
           const root = await rootFor(agentId);
           const result = await sandboxRunner.runTests({
             agentId,
             workspaceRoot: root,
             workspace,
             command,
-            timeoutMs: testTimeoutMs
+            timeoutMs: testTimeoutMs,
+            signal
           });
           return result;
         }
