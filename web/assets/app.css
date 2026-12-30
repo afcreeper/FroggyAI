@@ -1571,3 +1571,38 @@ body.light-mode .github-activity-heading { color: #666; }
   .github-activity-item { gap: 10px; font-size: 13px; }
   .github-activity-copy strong { font-size: 13px; }
 }
+
+
+/* Interactive SVG code and preview */
+.code-header-actions { display: inline-flex; align-items: center; gap: 8px; }
+.svg-code-tabs { display: inline-flex; align-items: center; gap: 3px; }
+.svg-code-tab {
+  height: 26px; padding: 0 9px; border-radius: var(--radius-xs);
+  color: #a9bdb1; font-size: 11.5px; font-weight: 600;
+  transition: background var(--transition), color var(--transition);
+}
+.svg-code-tab:hover { background: rgba(255,255,255,.08); color: #fff; }
+.svg-code-tab.active { color: #fff; background: rgba(92,214,146,.17); }
+.svg-code-editor {
+  display: block; width: 100%; min-height: 230px; max-height: 560px;
+  resize: vertical; border: 0; border-radius: 0; outline: none;
+  padding: 14px 16px; background: var(--bg-code); color: #e6f0ea;
+  font: 12.5px/1.58 var(--font-mono); tab-size: 2; white-space: pre;
+  overflow: auto;
+}
+.svg-code-editor:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.svg-code-preview { position: relative; min-height: 230px; height: 340px; background: #fff; }
+.svg-code-preview[hidden], .svg-code-editor[hidden] { display: none; }
+.svg-code-preview::after {
+  content: attr(data-error); position: absolute; inset: 0; display: grid;
+  place-items: center; padding: 20px; color: #7f1d1d; font: 13px/1.5 var(--font-sans);
+  text-align: center; pointer-events: none;
+}
+.svg-code-preview:not([data-error])::after { content: none; }
+.svg-preview-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+@media (max-width: 520px) {
+  .svg-code-editor { min-height: 190px; font-size: 11.5px; }
+  .svg-code-preview { height: 260px; }
+  .svg-code-tabs { gap: 0; }
+  .svg-code-tab { padding: 0 7px; }
+}
