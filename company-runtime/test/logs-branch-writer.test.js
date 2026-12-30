@@ -37,7 +37,7 @@ test("appends observable events as JSONL and redacts credential-like values", as
   assert.equal(result.status, "appended");
   assert.match(storage.content, /Visible report/);
   assert.doesNotMatch(storage.content, /super-secret-value/);
-  assert.match(storage.content, /\\[REDACTED\\]/);
+  assert.match(storage.content, /\[REDACTED\]/);
   assert.equal(storage.content.trim().split("\n").length, 1);
 });
 
