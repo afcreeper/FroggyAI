@@ -86,5 +86,5 @@ test("rejects non-logs paths and traversal attempts before GitHub access", async
 });
 
 test("requires a complete GitHub client contract", () => {
-  assert.throws(() => createGitHubLogsStorageAdapter({ client: {} }), /getFile, createFile, updateFile/);
+  assert.throws(() => createGitHubLogsStorageAdapter({ client: {} }), /getFile.*createFile.*updateFile/);
 });
