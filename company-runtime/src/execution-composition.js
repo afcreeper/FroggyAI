@@ -17,6 +17,7 @@ export async function createCompanyExecutionService({
   state,
   workdayId,
   workspaceRootForAgent,
+  workspaceProvisioner,
   sandboxRunner,
   audit,
   fetchImpl = fetch,
@@ -29,6 +30,16 @@ export async function createCompanyExecutionService({
   }
   if (typeof workdayId !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(workdayId)) {
     throw new TypeError("A valid workdayId (YYYY-MM-DD) is required.");
+  }
+  if (workspaceProvisioner && workspaceRootForAgent) {
+    throw new TypeError("Provide workspaceProvisioner or workspaceRootForAgent, not both.");
+  }
+  if (workspaceProvisioner) {
+    if (typeof workspaceProvisioner.forAgent !== "function" || typeof workspaceProvisioner.provisionAll !== "function") {
+      throw new TypeError("A trusted agent workspace provisioner is required.");
+    }
+    await workspaceProvisioner.provisionAll();
+    workspaceRootForAgent = (agentId) => workspaceProvisioner.forAgent(agentId);
   }
   if (typeof workspaceRootForAgent !== "function") {
     throw new TypeError("A trusted per-agent workspace provisioner is required.");
@@ -91,12 +102,16 @@ export async function createCompanyExecutionService({
     testTimeoutMs
   });
 
-  return createAgentExecutionService({
+  const service = createAgentExecutionService({
     apiKey: env.GEMINI_API_KEY,
     model: env.GEMINI_MODEL,
     workspaceProvider,
     audit,
     fetchImpl,
     maxToolRounds
+  });
+  return Object.freeze({
+    ...service,
+    ...(workspaceProvisioner ? { dispose: () => workspaceProvisioner.dispose() } : {})
   });
 }
