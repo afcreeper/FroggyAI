@@ -77,7 +77,17 @@ export async function runCompanyWorker({
   log("The Pond background worker started.");
   while (!shouldStop()) {
     try {
-      if (executionService) {\n        const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });\n        const workday = await state.getWorkday(workdayId);\n        if (workday?.status === "active" && workday?.approved === true) {\n          const taskResults = await processPendingAgentTasks({ state, executionService, workdayId, workerId, log });\n          if (taskResults.some((item) => item.status === "completed" || item.status === "failed" || item.status === "error")) {\n            log(`Processed ${taskResults.length} eligible Company task(s).`);\n          }\n        }\n      }\n      const claimed = await state.claimJob({ workerId, leaseSeconds: 120 });
+      if (executionService) {
+        const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const workday = await state.getWorkday(workdayId);
+        if (workday?.status === "active" && workday?.approved === true) {
+          const taskResults = await processPendingAgentTasks({ state, executionService, workdayId, workerId, log });
+          if (taskResults.some((item) => item.status === "completed" || item.status === "failed" || item.status === "error")) {
+            log(`Processed ${taskResults.length} eligible Company task(s).`);
+          }
+        }
+      }
+      const claimed = await state.claimJob({ workerId, leaseSeconds: 120 });
       if (claimed.job) {
         log(`Claimed Company job ${claimed.job.job_id}.`);
         const result = await processReviewJob({
