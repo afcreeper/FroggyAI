@@ -257,10 +257,10 @@
 
     const pattern = new RegExp(
       [
-        "(\\/\\/[^\\n]*)",
+        "(\/\/[^\\n]*)",
         hashComments ? "(#[^\\n]*)" : "",
         sqlComments ? "(--[^\\n]*)" : "",
-        "(\\/\\*[\\s\\S]*?\\*\\/)",
+        "(\/\\*[\s\\S]*?\\*\/)",
         '("(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`)',
         "(\\b\\d+(?:\\.\\d+)?\\b)",
         "(\\b[A-Za-z_][A-Za-z0-9_]*\\b)",
@@ -451,7 +451,7 @@
 
           function renderSvgPreview() {
             const source = editor.value;
-            if (!/^\\s*<svg(?:\\s|>)/i.test(source) || !/<\\/svg>\\s*$/i.test(source)) {
+            if (!/^\s*<svg(?:\s|>)/i.test(source) || !/<\/svg>\s*$/i.test(source)) {
               preview.dataset.error = "Enter a complete SVG document to see its preview.";
               return;
             }
