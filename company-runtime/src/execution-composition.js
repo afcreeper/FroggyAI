@@ -27,7 +27,7 @@ export async function createCompanyExecutionService({
   if (!state || typeof state.createPatchProposal !== "function") {
     throw new TypeError("A durable Company state client is required.");
   }
-  if (typeof workdayId !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(workdayId)) {
+  if (typeof workdayId !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(workdayId)) {
     throw new TypeError("A valid workdayId (YYYY-MM-DD) is required.");
   }
   if (typeof workspaceRootForAgent !== "function") {
