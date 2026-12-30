@@ -820,12 +820,61 @@
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
         signal: controller.signal,
-        body: JSON.stringify({ messages: state.history, thinkingMode: Boolean($("#thinking-mode-toggle")?.checked) }),
+        body: JSON.stringify({ messages: state.history, thinkingMode: Boolean($("#thinking-mode-toggle")?.checked), stream: true }),
       });
-      const data = await response.json().catch(() => ({ error: "Unexpected response." }));
-      if (!response.ok) throw new Error(data.error || "Something went wrong.");
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({ error: "Unexpected response." }));
+        throw new Error(failure.error || "Something went wrong.");
+      }
+      if (!response.body) throw new Error("Live activity stream is unavailable. Please try again.");
+      const activityItems = [];
+      let data = null;
+      let buffer = "";
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const processEvent = (raw) => {
+        if (!raw.trim()) return;
+        let eventName = "message";
+        const dataLines = [];
+        raw.split(/\r?\n/).forEach((line) => {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        });
+        if (!dataLines.length) return;
+        let payload;
+        try { payload = JSON.parse(dataLines.join("\n")); } catch (_error) { return; }
+        if (eventName === "status") {
+          const statusText = String(payload.text || "Working…");
+          if (lblEl) lblEl.textContent = statusText;
+          $("#status").textContent = statusText;
+        } else if (eventName === "activity") {
+          const index = activityItems.findIndex((item) => item.id && item.id === payload.id);
+          if (index >= 0) activityItems[index] = payload;
+          else activityItems.push(payload);
+          const oldPanel = pending.content.querySelector(".command-activity");
+          if (oldPanel) oldPanel.remove();
+          renderCommandActivity(pending.content, activityItems);
+        } else if (eventName === "final") {
+          data = payload;
+        } else if (eventName === "error") {
+          const error = new Error(payload.error || "Something went wrong.");
+          error.githubActivities = payload.githubActivities || [];
+          throw error;
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split(/\r?\n\r?\n/);
+        buffer = chunks.pop() || "";
+        chunks.forEach(processEvent);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) processEvent(buffer);
+      if (!data) throw new Error("The response stream ended before FroggyAI returned an answer.");
       const entry = { role: "assistant", content: data.reply };
       if (Array.isArray(data.sources) && data.sources.length) entry.sources = data.sources;
       if (Array.isArray(data.githubActivities) && data.githubActivities.length) entry.activities = data.githubActivities;
