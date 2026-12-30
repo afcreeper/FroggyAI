@@ -42,7 +42,7 @@ export function createRepositoryWorkspaceAdapter({
   }
 
   return Object.freeze({
-    async execute({ agentId, taskId, ...request }) {
+    async execute({ agentId, taskId, signal, ...request }) {
       if (typeof agentId !== "string" || !agentId.trim()) {
         throw new TypeError("A valid agent ID is required.");
       }
@@ -66,7 +66,7 @@ export function createRepositoryWorkspaceAdapter({
       }
 
       const args = authorized.tool === "repository.run_tests"
-        ? { workspace: authorized.workspace, command: authorized.command }
+        ? { workspace: authorized.workspace, command: authorized.command, signal }
         : authorized.tool === "repository.propose_patch"
           ? { path: authorized.path, content: authorized.content, ...(taskId ? { taskId } : {}) }
           : { path: authorized.path };
