@@ -152,13 +152,19 @@ test("real SQLite lease expiry permits recovery and blocks the former owner", as
       method: "POST", body: { worker_id: "worker-a" }
     });
     assert.equal(staleCompletion.status, 409);
+    const expiredOwnerCompletion = await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+      method: "POST",
+      body: { worker_id: "worker-b", now: "2026-12-29T13:04:01.000Z" }
+    });
+    assert.equal(expiredOwnerCompletion.status, 409);
     const ownerRenewal = await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/renew", {
       method: "POST",
       body: { worker_id: "worker-b", now: "2026-12-29T13:02:30.000Z", lease_seconds: 120 }
     });
     assert.equal(ownerRenewal.status, 200);
     const completed = await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
-      method: "POST", body: { worker_id: "worker-b" }
+      method: "POST",
+      body: { worker_id: "worker-b", now: "2026-12-29T13:02:31.000Z" }
     });
     assert.equal(completed.status, 200);
     const stored = await db.prepare("SELECT status, attempts FROM company_runtime_jobs").bind().first();
