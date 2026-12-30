@@ -1,5 +1,5 @@
 const LOGS_BRANCH = "logs";
-const LOG_PATH = /^logs\\/\\d{4}-\\d{2}-\\d{2}\\.jsonl$/;
+const LOG_PATH = /^logs\/\d{4}-\d{2}-\d{2}\.jsonl$/;
 
 function isNotFound(error) {
   return error?.status === 404 || error?.statusCode === 404;
