@@ -103,6 +103,23 @@ export function createCompanyStateClient({
       if (Number.isInteger(limit)) params.set("limit", String(Math.max(1, Math.min(500, limit))));
       return request(`/api/company/state/audit-events?${params.toString()}`);
     },
+    getLogsArchive: (date) => request(
+      `/api/company/state/logs-archive/${encodeURIComponent(date)}`
+    ),
+    compareAndSwapLogsArchive: (date, { expectedSha, content, message }) => request(
+      `/api/company/state/logs-archive/${encodeURIComponent(date)}/cas`,
+      {
+        method: "PUT",
+        body: { expected_sha: expectedSha, content, ...(message ? { message } : {}) }
+      }
+    ),
+    verifyConsoleSession: ({ sessionToken, now }) => request(
+      "/api/company/state/console-auth/verify",
+      {
+        method: "POST",
+        body: { session_token: sessionToken, ...(now ? { now } : {}) }
+      }
+    ),
     appendEvent: (workdayId, event, lease) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}/events`,
       {

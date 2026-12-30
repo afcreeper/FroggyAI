@@ -75,10 +75,12 @@
   }
 
   async function pondFetch(path, options = {}) {
+    const authHeaders = state.token ? { authorization: `Bearer ${state.token}` } : {};
     const response = await fetch(`${state.apiUrl}${path}`, {
       ...options,
+      credentials: "include",
       headers: {
-        authorization: `Bearer ${state.token}`,
+        ...authHeaders,
         accept: "application/json",
         ...(options.body ? { "content-type": "application/json" } : {}),
         ...(options.headers || {})
@@ -207,7 +209,8 @@
     $("#disconnect-btn").classList.remove("hidden");
     const badge = $("#connection-badge");
     badge.className = "pill pill-active";
-    badge.textContent = `Connected · ${data.workday_id || ""}`;
+    const actorLabel = data.user?.role ? ` · ${data.user.role}` : "";
+    badge.textContent = `Connected${actorLabel} · ${data.workday_id || ""}`;
 
     const tod = data.tod || {};
     $("#tod-status").textContent = tod.status || "unknown";
@@ -247,7 +250,7 @@
   }
 
   async function refreshConsole() {
-    if (!state.apiUrl || !state.token) return;
+    if (!state.apiUrl) return;
     const query = state.workdayId ? `?workday_id=${encodeURIComponent(state.workdayId)}` : "";
     const data = await pondFetch(`/api/company/console${query}`);
     renderConsole(data);
@@ -272,10 +275,10 @@
       state.apiUrl = validateApiUrl($("#api-url").value);
       state.token = $("#api-token").value.trim();
       state.workdayId = $("#workday-filter").value.trim();
-      if (!state.token) throw new Error("Workflow bearer token is required.");
       await refreshConsole();
       safeStorageSet(SESSION_URL_KEY, state.apiUrl);
-      safeStorageSet(SESSION_TOKEN_KEY, state.token);
+      if (state.token) safeStorageSet(SESSION_TOKEN_KEY, state.token);
+      else safeStorageRemove(SESSION_TOKEN_KEY);
     } catch (error) {
       setBanner($("#status-banner"), error.message || "Failed to connect.", "error");
     }
@@ -364,9 +367,9 @@
   } catch (_e) {}
   const savedUrl = safeStorageGet(SESSION_URL_KEY);
   const savedToken = safeStorageGet(SESSION_TOKEN_KEY);
-  if (savedUrl && savedToken) {
+  if (savedUrl) {
     $("#api-url").value = savedUrl;
-    $("#api-token").value = savedToken;
+    if (savedToken) $("#api-token").value = savedToken;
     state.apiUrl = savedUrl;
     state.token = savedToken;
     refreshConsole().catch(() => {});

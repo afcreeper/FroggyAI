@@ -25,15 +25,15 @@
 
     <section id="auth-panel" class="card">
       <h2>Connect to The Pond API</h2>
-      <p class="muted">Enter your Render Company API base URL and workflow bearer token. Credentials are kept in memory / session storage for this tab only and are never sent to agents.</p>
+      <p class="muted">Enter your Render Company API base URL. Authenticate with your FroggyAI session cookie (preferred) or paste a FroggyAI session token or service bearer token. Credentials are kept in memory / session storage for this tab only and are never sent to agents.</p>
       <form id="connect-form" class="connect-grid" autocomplete="off">
         <label>
           <span>Company API URL (HTTPS)</span>
           <input id="api-url" type="url" placeholder="https://your-pond-api.onrender.com" required />
         </label>
         <label>
-          <span>Workflow Bearer Token</span>
-          <input id="api-token" type="password" placeholder="COMPANY_WORKFLOW_TOKEN" required />
+          <span>Session / Bearer Token (optional if using cookie)</span>
+          <input id="api-token" type="password" placeholder="FroggyAI session cookie or token" />
         </label>
         <label>
           <span>Workday ID (optional, IST)</span>

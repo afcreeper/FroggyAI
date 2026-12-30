@@ -26,10 +26,95 @@ function corsHeaders(request, env) {
   if (!allowed || !origin || origin !== allowed) return {};
   return {
     "access-control-allow-origin": allowed,
-    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-credentials": "true",
+    "access-control-allow-headers": "authorization, content-type, x-froggy-session",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "vary": "origin"
   };
+}
+
+const ROLE_RANK = Object.freeze({ viewer: 1, operator: 2, admin: 3, service: 3 });
+
+function readCookie(request, name) {
+  const header = String(request.headers.cookie || "");
+  if (!header) return "";
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return "";
+}
+
+function readUserSessionToken(request) {
+  const headerToken = String(request.headers["x-froggy-session"] || "").trim();
+  if (headerToken) return headerToken;
+  const cookieToken = readCookie(request, "froggy_session");
+  if (cookieToken) return cookieToken;
+  const auth = String(request.headers.authorization || "");
+  const match = /^Bearer (\S+)$/.exec(auth);
+  return match?.[1] || "";
+}
+
+async function authenticateRequest(request, { env, dependencies, minRole, allowUserSession = true }) {
+  // Internal service-to-service token always grants full service access.
+  if (authorized(request, env.COMPANY_WORKFLOW_TOKEN)) {
+    return { ok: true, actor: { type: "service", id: "system", role: "service" } };
+  }
+  if (!allowUserSession) {
+    return { ok: false, status: 401, error: "Unauthorized." };
+  }
+  const sessionToken = readUserSessionToken(request);
+  if (!sessionToken) {
+    return { ok: false, status: 401, error: "Unauthorized." };
+  }
+  const state = (() => {
+    try { return buildStateClient(env, dependencies); } catch { return null; }
+  })();
+  if (!state || typeof state.verifyConsoleSession !== "function") {
+    return { ok: false, status: 401, error: "Unauthorized." };
+  }
+  try {
+    const verified = await state.verifyConsoleSession({ sessionToken });
+    const role = verified?.user?.role;
+    if (!verified?.authenticated || !role || !(role in ROLE_RANK)) {
+      return { ok: false, status: 401, error: "Unauthorized." };
+    }
+    if (ROLE_RANK[role] < ROLE_RANK[minRole]) {
+      return {
+        ok: false,
+        status: 403,
+        error: `Insufficient console permissions: '${minRole}' role required.`,
+        actor: { type: "user", id: verified.user.id, email: verified.user.email, role }
+      };
+    }
+    return {
+      ok: true,
+      actor: { type: "user", id: verified.user.id, email: verified.user.email, role }
+    };
+  } catch (error) {
+    if (error?.status === 403) {
+      return { ok: false, status: 403, error: error.message || "Console role is not assigned." };
+    }
+    return { ok: false, status: 401, error: "Unauthorized." };
+  }
+}
+
+async function emitConsoleAudit(state, { event, actor, route, outcome, status, workdayId = null }) {
+  if (!state || typeof state.appendAuditEvent !== "function") return;
+  const eventId = `console:${event}:${randomUUID()}`;
+  await state.appendAuditEvent({
+    event,
+    eventId,
+    workdayId,
+    agentId: "system",
+    actorType: actor?.type || "anonymous",
+    actorId: actor?.id || "anonymous",
+    actorRole: actor?.role || "none",
+    route,
+    outcome,
+    status
+  }).catch(() => {});
 }
 
 function json(response, status, body, extraHeaders = {}) {
@@ -99,6 +184,15 @@ const PROTECTED_ROUTES = new Set([
   "/api/company/shutdown"
 ]);
 
+const ROUTE_MIN_ROLE = Object.freeze({
+  "/api/company/console": { minRole: "viewer", allowUserSession: true },
+  "/api/company/tod-chat": { minRole: "operator", allowUserSession: true },
+  "/api/company/plan": { minRole: "operator", allowUserSession: true },
+  "/api/company/shutdown": { minRole: "admin", allowUserSession: true },
+  "/api/company/wakeup": { minRole: "service", allowUserSession: false },
+  "/api/company/gemini-check": { minRole: "service", allowUserSession: false }
+});
+
 export function createCompanyServer(env = process.env, dependencies = {}) {
   const decide = dependencies.decide || requestWorkdayDecision;
   const shutdownDecide = dependencies.shutdownDecide || requestShutdownDecision;
@@ -131,9 +225,29 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
     if (!isConsoleGet && !isProtectedPost) {
       return json(response, 404, { error: "Not found." }, extraHeaders);
     }
-    if (!authorized(request, env.COMPANY_WORKFLOW_TOKEN)) {
-      return json(response, 401, { error: "Unauthorized." }, extraHeaders);
+    const policy = ROUTE_MIN_ROLE[url.pathname];
+    const authResult = await authenticateRequest(request, {
+      env,
+      dependencies,
+      minRole: policy.minRole,
+      allowUserSession: policy.allowUserSession
+    });
+    if (!authResult.ok) {
+      const auditState = (() => {
+        try { return buildStateClient(env, dependencies); } catch { return null; }
+      })();
+      if (authResult.status === 403) {
+        await emitConsoleAudit(auditState, {
+          event: "console_action_denied",
+          actor: authResult.actor,
+          route: url.pathname,
+          outcome: "forbidden",
+          status: 403
+        });
+      }
+      return json(response, authResult.status, { error: authResult.error }, extraHeaders);
     }
+    const requestActor = authResult.actor;
 
     try {
       // Authenticated live Company Console view backed strictly by durable D1 state.
@@ -228,6 +342,12 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           recovery: {
             shutdown_in_progress: Boolean(workday?.shutdown_started_at && workday?.status !== "shutdown"),
             wake_in_progress: Boolean(workday?.status === "waking")
+          },
+          user: {
+            type: requestActor.type,
+            id: requestActor.id,
+            role: requestActor.role,
+            ...(requestActor.email ? { email: requestActor.email } : {})
           }
         }, extraHeaders);
       }
@@ -264,6 +384,16 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           model: env.GEMINI_MODEL,
           message: body?.message,
           history: body?.history || []
+        });
+        const auditState = (() => {
+          try { return buildStateClient(env, dependencies); } catch { return null; }
+        })();
+        await emitConsoleAudit(auditState, {
+          event: "console_tod_chat",
+          actor: requestActor,
+          route: url.pathname,
+          outcome: "ok",
+          status: 200
         });
         return json(response, 200, {
           status: "ok",
@@ -309,6 +439,14 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           objective: requestBody.objective.trim(),
           repositoryContext: typeof requestBody.repository_context === "string" ? requestBody.repository_context : "",
           audit: dependencies.audit || null
+        });
+        await emitConsoleAudit(state, {
+          event: "console_plan_requested",
+          actor: requestActor,
+          route: url.pathname,
+          outcome: "planned",
+          status: 200,
+          workdayId
         });
         return json(response, 200, {
           status: "planned",
@@ -435,6 +573,14 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           rescheduleAt,
           now: nowFn().toISOString(),
           ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
+        });
+        await emitConsoleAudit(state, {
+          event: "console_shutdown_requested",
+          actor: requestActor,
+          route: url.pathname,
+          outcome: result.status,
+          status: 200,
+          workdayId: result.workdayId
         });
         return json(response, 200, {
           status: result.status,

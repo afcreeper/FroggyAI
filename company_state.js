@@ -1459,12 +1459,108 @@ async function listCanonicalAuditEvents(db, searchParams) {
   return json({ events });
 }
 
+const MAX_LOG_ARCHIVE_BYTES = 4 * 1024 * 1024;
+const LOG_SHA_RE = /^[a-f0-9]{64}$/;
+
+async function getLogsArchive(db, date) {
+  if (!validWorkdayId(date)) return json({ error: "Invalid log archive date." }, 400);
+  const logPath = `logs/${date}.jsonl`;
+  const row = await db.prepare(
+    "SELECT log_path, content, version_sha, byte_length, updated_at FROM company_log_archives WHERE log_path = ?"
+  ).bind(logPath).first();
+  if (!row) return json({ error: "Log archive not found." }, 404);
+  return json({
+    path: row.log_path,
+    content: row.content,
+    sha: row.version_sha,
+    byte_length: row.byte_length,
+    updated_at: row.updated_at
+  });
+}
+
+async function casLogsArchive(db, date, data) {
+  if (!validWorkdayId(date)) return json({ error: "Invalid log archive date." }, 400);
+  const expectedSha = data.expected_sha;
+  if (expectedSha !== null && (typeof expectedSha !== "string" || !LOG_SHA_RE.test(expectedSha))) {
+    return json({ error: "expected_sha must be null or a 64-character SHA-256 hex digest." }, 400);
+  }
+  if (typeof data.content !== "string") {
+    return json({ error: "Archive content must be a UTF-8 string." }, 400);
+  }
+  const byteLength = new TextEncoder().encode(data.content).byteLength;
+  if (byteLength > MAX_LOG_ARCHIVE_BYTES) {
+    return json({ error: "Log archive exceeds maximum allowed size." }, 413);
+  }
+  const logPath = `logs/${date}.jsonl`;
+  const nextSha = await sha256Hex(data.content);
+  const result = expectedSha === null
+    ? await db.prepare(
+        "INSERT INTO company_log_archives (log_path, content, version_sha, byte_length) VALUES (?, ?, ?, ?) ON CONFLICT(log_path) DO NOTHING"
+      ).bind(logPath, data.content, nextSha, byteLength).run()
+    : await db.prepare(
+        "UPDATE company_log_archives SET content = ?, version_sha = ?, byte_length = ?, updated_at = CURRENT_TIMESTAMP WHERE log_path = ? AND version_sha = ?"
+      ).bind(data.content, nextSha, byteLength, logPath, expectedSha).run();
+  if (result.meta?.changes === 1) {
+    return json({ status: "success", path: logPath, sha: nextSha, byte_length: byteLength });
+  }
+  if (result.meta?.changes === 0) {
+    return json({ status: "conflict", error: "Log archive version conflict." }, 409);
+  }
+  return json({ error: "Log archive CAS could not be verified." }, 500);
+}
+
+async function verifyConsoleSession(db, data) {
+  const token = typeof data.session_token === "string" ? data.session_token.trim() : "";
+  if (!token || token.length < 16 || token.length > 512) {
+    return json({ authenticated: false, error: "Invalid session token." }, 401);
+  }
+  const parsedNow = parseOptionalNow(data.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const tokenHash = await sha256Hex(token);
+  const row = await db.prepare(`
+    SELECT u.id, u.email, u.display_name, u.role AS user_role, u.status AS user_status,
+           s.expires_at, s.revoked_at, r.role AS console_role
+      FROM user_sessions s
+      JOIN users u ON u.id = s.user_id
+      LEFT JOIN company_console_roles r ON r.user_id = u.id
+     WHERE s.token_hash = ?
+  `).bind(tokenHash).first();
+  if (!row || row.revoked_at !== null || row.user_status !== "active" ||
+      typeof row.expires_at !== "string" || row.expires_at <= parsedNow.now) {
+    return json({ authenticated: false, error: "Session is invalid, revoked, or expired." }, 401);
+  }
+  const role = row.console_role || (row.user_role === "owner" ? "admin" : null);
+  if (!role || !["viewer", "operator", "admin"].includes(role)) {
+    return json({ authenticated: false, error: "Console role is not assigned to this user." }, 403);
+  }
+  return json({
+    authenticated: true,
+    user: {
+      id: row.id,
+      email: row.email,
+      display_name: row.display_name || "",
+      role
+    }
+  });
+}
+
 export async function handleCompanyStateRequest(request, env, url) {
   if (!env.DB) return json({ error: "Durable D1 database binding is unavailable." }, 503);
   if (!env.COMPANY_STATE_API_TOKEN) return json({ error: "Company state API is not configured." }, 503);
   if (!safeEqual(readBearer(request), env.COMPANY_STATE_API_TOKEN)) return json({ error: "Unauthorized." }, 401);
 
   try {
+    if (url.pathname === "/api/company/state/console-auth/verify" && request.method === "POST") {
+      return await verifyConsoleSession(env.DB, await readJson(request));
+    }
+    const logsArchiveGet = url.pathname.match(/^\/api\/company\/state\/logs-archive\/(\d{4}-\d{2}-\d{2})$/);
+    if (logsArchiveGet && request.method === "GET") {
+      return await getLogsArchive(env.DB, logsArchiveGet[1]);
+    }
+    const logsArchiveCas = url.pathname.match(/^\/api\/company\/state\/logs-archive\/(\d{4}-\d{2}-\d{2})\/cas$/);
+    if (logsArchiveCas && request.method === "PUT") {
+      return await casLogsArchive(env.DB, logsArchiveCas[1], await readJson(request, MAX_LOG_ARCHIVE_BYTES + 4096));
+    }
     if (url.pathname === "/api/company/state/audit-events" && request.method === "POST") {
       return await appendCanonicalAuditEvent(env.DB, await readJson(request, 80 * 1024));
     }
