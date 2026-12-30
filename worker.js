@@ -61,7 +61,7 @@ function shouldAutoSearchWeb(message){
  if(text.length<4)return false;
  if(/\b(?:open|read|fetch|summari[sz]e)\b.{0,80}https?:\/\//i.test(text))return false;
  if(/^search:\s*/i.test(text))return true;
- const explicit=/\b(search the web|search the internet|search for|look up|browse for)\b/i;
+ const explicit=/\b(search the web|search the internet|search for|look up|browse for|find (?:me )?.{1,80}\b(?:online|on the web|on the internet)\b)/i;
  const reddit=/\b(reddit|reddit post|reddit thread|forum post|discussion thread)\b/i;
  const fresh=/\b(latest|newest|recent|current|right now|today|this week|breaking news|updates|trending|what are people saying)\b/i;
  return explicit.test(text)||(reddit.test(text)&&/\b(find|show|give|get|look|search|post|thread|comments?)\b/i.test(text))||fresh.test(text);
@@ -1173,7 +1173,7 @@ async function api(request,env,url){
      const chatOptions={model:backend,max_newTokens:4096,maxTokens:4096,thinkingMode,temperature:backend==="deepseek"?0.6:backend==="gemma"?0.7:0.8};
      emitStatus("Thinking…");
      const searchInstruction=slashSearch
-      ? "\n\nThe user explicitly selected @Search. You MUST search the web for the user's query. Reply exactly SEARCH: followed by a concise search query and nothing else. Do not answer from memory."
+      ? "\n\nThe user explicitly requested a live web search, either through @Search or natural language. You MUST search the web for the user's query. Reply exactly SEARCH: followed by a concise search query and nothing else. Do not answer from memory."
       : "\n\nAutomatically use live Web Search for natural-language requests to search the web, search for something, look something up, browse, find online material (including Reddit posts or threads), or get latest, recent, current, today, news, updates, or trending information. The user does not need to type SEARCH: or /search. For these requests, reply exactly SEARCH: followed by a concise query and nothing else. Never claim to have searched the web, browsed Reddit, or checked live information unless the search tool actually ran and returned results. For requests to open, read, or summarize a specific supplied URL, use the separate Web Fetch tool instead. Otherwise answer normally.";
      let result=await runWebFetchChat(env,[{role:"system",content:assistantSystem+searchInstruction},...messages],chatOptions);
      result=await runGeneratedMcpCalls(env,[{role:"system",content:assistantSystem+searchInstruction},...messages],chatOptions,request,auth,result,{onActivity:track,onStatus:emitStatus});
