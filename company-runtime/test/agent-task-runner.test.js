@@ -87,3 +87,18 @@ test("requires an explicit trusted executor", async () => {
     /trusted task executor/
   );
 });
+
+
+test("does not report a durable failure when failure persistence itself fails", async () => {
+  const state = makeState({
+    async finishTask() { throw new Error("state API unavailable"); }
+  });
+  const logs = [];
+  const result = await processAgentTask({
+    state, taskId: "task-2", agentId: "J2", workerId: "worker-2",
+    executeTask: async () => { throw new Error("executor unavailable"); },
+    log: (message) => logs.push(message)
+  });
+  assert.deepEqual(result, { status: "failure_persistence_pending" });
+  assert.equal(logs.some((message) => message.includes("lease will expire for recovery")), true);
+});
