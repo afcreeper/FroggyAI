@@ -70,6 +70,14 @@ export function createAgentWorkspaceProvisioner({
   let provisioned = null;
   let provisioning = null;
 
+  async function ensureProvisioned() {
+    if (provisioned) return provisioned;
+    if (!provisioning) {
+      provisioning = provision().finally(() => { provisioning = null; });
+    }
+    return provisioning;
+  }
+
   async function provision() {
     const sourceInputInfo = await lstat(sourceSnapshotRoot);
     if (sourceInputInfo.isSymbolicLink()) throw new Error("Trusted source snapshot cannot be a symbolic link.");
@@ -124,17 +132,13 @@ export function createAgentWorkspaceProvisioner({
 
   return Object.freeze({
     async provisionAll() {
-      if (provisioned) return provisioned;
-      if (!provisioning) {
-        provisioning = provision().finally(() => { provisioning = null; });
-      }
-      return provisioning;
+      return ensureProvisioned();
     },
     async forAgent(agentId) {
       if (!COMPANY_AGENTS.some((agent) => agent.id === agentId)) {
         throw new Error("Unknown Pond agent.");
       }
-      const session = provisioned || await (provisioning || provision());
+      const session = await ensureProvisioned();
       return Object.freeze({
         root: session.roots.get(agentId),
         sourceBranch: session.sourceBranch,
