@@ -35,7 +35,7 @@ function dependencies(roots, overrides = {}) {
     env: { GEMINI_API_KEY: "test-key" },
     state,
     workdayId: "2026-12-30",
-    workspaceRootForAgent: async (id) => roots.get(id),
+    workspaceRootForAgent: async (id) => ({ root: roots.get(id), sourceBranch: "company-runtime-integration" }),
     sandboxRunner: { isolationVerified: true, runTests: async () => ({ exitCode: 0 }) },
     audit: Object.assign(async () => {}, { failClosed: true }),
     ...overrides
@@ -73,5 +73,28 @@ test("composition root rejects shared agent workspace roots", async (t) => {
   await assert.rejects(
     createCompanyExecutionService(dependencies(roots, { workspaceRootForAgent: async () => shared })),
     /overlap/
+  );
+});
+
+
+test("composition root rejects any workspace sourced from main", async (t) => {
+  const roots = await rootsFixture(t);
+  await assert.rejects(
+    createCompanyExecutionService(dependencies(roots, {
+      workspaceRootForAgent: async (id) => ({
+        root: roots.get(id),
+        sourceBranch: "main"
+      })
+    })),
+    /main and other branches are forbidden/
+  );
+});
+
+test("composition root rejects workspaces containing Git metadata", async (t) => {
+  const roots = await rootsFixture(t);
+  await mkdir(path.join(roots.get("J1"), ".git"));
+  await assert.rejects(
+    createCompanyExecutionService(dependencies(roots)),
+    /must not contain Git metadata/
   );
 });
