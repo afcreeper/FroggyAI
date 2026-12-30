@@ -18,6 +18,7 @@ export async function createCompanyExecutionService({
   workdayId,
   workspaceRootForAgent,
   workspaceProvisioner,
+  expectedSourceCommitSha,
   sandboxRunner,
   audit,
   fetchImpl = fetch,
@@ -30,6 +31,10 @@ export async function createCompanyExecutionService({
   }
   if (typeof workdayId !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(workdayId)) {
     throw new TypeError("A valid workdayId (YYYY-MM-DD) is required.");
+  }
+  if (expectedSourceCommitSha !== undefined &&
+      (typeof expectedSourceCommitSha !== "string" || !/^[0-9a-f]{40}$/i.test(expectedSourceCommitSha))) {
+    throw new TypeError("expectedSourceCommitSha must be a full 40-character commit SHA.");
   }
   if (workspaceProvisioner && workspaceRootForAgent) {
     throw new TypeError("Provide workspaceProvisioner or workspaceRootForAgent, not both.");
@@ -55,13 +60,20 @@ export async function createCompanyExecutionService({
   // Resolve all 15 roots up front and reject shared/nested paths. This is a
   // configuration sanity check, not a substitute for OS/container isolation.
   const roots = new Map();
+  let sourceCommitSha = expectedSourceCommitSha?.toLowerCase() || null;
   for (const agent of COMPANY_AGENTS) {
     const provisioned = await workspaceRootForAgent(agent.id);
     if (!provisioned || typeof provisioned !== "object" ||
         provisioned.sourceBranch !== "company-runtime-integration" ||
+        typeof provisioned.commitSha !== "string" || !/^[0-9a-f]{40}$/i.test(provisioned.commitSha) ||
         typeof provisioned.root !== "string" || !path.isAbsolute(provisioned.root)) {
       throw new Error(`Workspace for ${agent.id} must be a snapshot of company-runtime-integration; main and other branches are forbidden.`);
     }
+    const reportedCommit = provisioned.commitSha.toLowerCase();
+    if (sourceCommitSha && reportedCommit !== sourceCommitSha) {
+      throw new Error(`Workspace for ${agent.id} does not match the approved source commit.`);
+    }
+    sourceCommitSha ||= reportedCommit;
     const configured = provisioned.root;
     const info = await lstat(configured);
     if (info.isSymbolicLink() || !info.isDirectory()) {
