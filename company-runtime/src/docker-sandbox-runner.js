@@ -175,6 +175,9 @@ export function createDockerSandboxRunner({
         }, effectiveTimeout);
         timer.unref?.();
         signal?.addEventListener("abort", onAbort, { once: true });
+        // Abort may occur during async workspace validation, before the listener exists.
+        // Re-check after registration so that cancellation cannot be lost in that window.
+        if (signal?.aborted) void onAbort();
         child.stdout?.on("data", (chunk) => { stdout = appendBounded(stdout, chunk); });
         child.stderr?.on("data", (chunk) => { stderr = appendBounded(stderr, chunk); });
         child.once("error", () => finish(reject, new Error("Docker sandbox process failed to start.")));
