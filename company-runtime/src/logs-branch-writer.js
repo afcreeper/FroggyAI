@@ -24,6 +24,21 @@ const ALLOWED_EVENTS = new Set([
   "workday_plan_created",
   "workday_shutdown_announced",
   "workday_shutdown_completed",
+  "break_scheduled",
+  "break_announced",
+  "break_agent_checkpointed",
+  "break_agent_paused",
+  "break_started",
+  "break_resume_announced",
+  "break_agent_resumed",
+  "break_completed",
+  "break_cancelled",
+  "console_action_denied",
+  "console_tod_chat",
+  "console_plan_requested",
+  "console_shutdown_requested",
+  "console_break_scheduled",
+  "console_break_resumed",
   "decision_recorded"
 ]);
 

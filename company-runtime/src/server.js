@@ -9,6 +9,7 @@ import { withLeaseHeartbeat } from "./worker.js";
 import { createTodTaskPlan } from "./tod-task-planner.js";
 import { listAgentProfiles } from "./agent-profiles.js";
 import { COMPANY_AGENTS, MINIMUM_WORK_DURATION_MS, TARGET_WORK_DURATION_MS, evaluateShutdownRequest, getWorkdayTiming } from "./workday-policy.js";
+import { getBreakTotals, runBreakEntrySequence, runBreakResumeSequence, scheduleBreakSequence } from "./break-orchestrator.js";
 
 function authorized(request, expectedToken) {
   if (!expectedToken) return false;
@@ -181,13 +182,19 @@ const PROTECTED_ROUTES = new Set([
   "/api/company/tod-chat",
   "/api/company/console",
   "/api/company/plan",
-  "/api/company/shutdown"
+  "/api/company/shutdown",
+  "/api/company/breaks/schedule",
+  "/api/company/breaks/start",
+  "/api/company/breaks/resume"
 ]);
 
 const ROUTE_MIN_ROLE = Object.freeze({
   "/api/company/console": { minRole: "viewer", allowUserSession: true },
   "/api/company/tod-chat": { minRole: "operator", allowUserSession: true },
   "/api/company/plan": { minRole: "operator", allowUserSession: true },
+  "/api/company/breaks/schedule": { minRole: "operator", allowUserSession: true },
+  "/api/company/breaks/start": { minRole: "operator", allowUserSession: true },
+  "/api/company/breaks/resume": { minRole: "operator", allowUserSession: true },
   "/api/company/shutdown": { minRole: "admin", allowUserSession: true },
   "/api/company/wakeup": { minRole: "service", allowUserSession: false },
   "/api/company/gemini-check": { minRole: "service", allowUserSession: false }
@@ -295,9 +302,17 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
         }
 
         let timing = null;
+        const { completedBreakMs, activeBreakStartedAt } = getBreakTotals(workday);
         if (workday?.started_at) {
-          try { timing = getWorkdayTiming(workday.started_at, now); } catch { timing = null; }
+          try {
+            timing = getWorkdayTiming(workday.started_at, now, {
+              totalBreakMs: completedBreakMs,
+              activeBreakStartedAt
+            });
+          } catch { timing = null; }
         }
+        const activeBreak = workday?.active_break || null;
+        const breakInProgress = Boolean(activeBreak && ["entering", "active", "resuming"].includes(activeBreak.status));
 
         return json(response, 200, {
           company: "The Pond",
@@ -314,7 +329,9 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
                 ? "awaiting_wakeup"
                 : workday.shutdown_started_at && workday.status !== "shutdown"
                   ? "shutting_down"
-                  : workday.status
+                  : breakInProgress
+                    ? "on_break"
+                    : workday.status
           },
           workday: workday
             ? {
@@ -327,9 +344,12 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
                 version: workday.version ?? null,
                 minimum_duration_ms: MINIMUM_WORK_DURATION_MS,
                 target_review_ms: TARGET_WORK_DURATION_MS,
+                total_break_ms: completedBreakMs,
                 timing
               }
             : null,
+          breaks: Array.isArray(workday?.breaks) ? workday.breaks : [],
+          active_break: activeBreak,
           agents,
           agent_counts: {
             total: COMPANY_AGENTS.length,
@@ -341,6 +361,7 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           events,
           recovery: {
             shutdown_in_progress: Boolean(workday?.shutdown_started_at && workday?.status !== "shutdown"),
+            break_in_progress: breakInProgress,
             wake_in_progress: Boolean(workday?.status === "waking")
           },
           user: {
@@ -368,8 +389,58 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
         if (typeof requestBody?.objective !== "string" || !requestBody.objective.trim()) {
           return json(response, 400, { error: "Planning requires a non-empty objective." }, extraHeaders);
         }
-      } else if (url.pathname === "/api/company/shutdown") {
+      } else if (url.pathname === "/api/company/shutdown" || url.pathname.startsWith("/api/company/breaks/")) {
         requestBody = await readJson(request).catch(() => ({}));
+      }
+
+      if (url.pathname.startsWith("/api/company/breaks/")) {
+        const state = buildStateClient(env, dependencies);
+        const now = nowFn();
+        const workdayId = resolveRequestedWorkdayId(requestBody?.workday_id, now);
+        if (url.pathname === "/api/company/breaks/schedule") {
+          const result = await scheduleBreakSequence({
+            state,
+            workdayId,
+            breakId: typeof requestBody?.break_id === "string" ? requestBody.break_id.trim() : undefined,
+            scheduledStartAt: typeof requestBody?.scheduled_start_at === "string" ? requestBody.scheduled_start_at : now.toISOString(),
+            scheduledEndAt: typeof requestBody?.scheduled_end_at === "string" ? requestBody.scheduled_end_at : null,
+            reason: typeof requestBody?.reason === "string" ? requestBody.reason : "Scheduled company break",
+            now
+          });
+          await emitConsoleAudit(state, {
+            event: "console_break_scheduled",
+            actor: requestActor,
+            route: url.pathname,
+            outcome: result.status,
+            status: 200,
+            workdayId
+          });
+          return json(response, 200, result, extraHeaders);
+        }
+        const breakId = typeof requestBody?.break_id === "string" ? requestBody.break_id.trim() : "";
+        if (!breakId) return json(response, 400, { error: "break_id is required." }, extraHeaders);
+        if (url.pathname === "/api/company/breaks/start") {
+          const result = await runBreakEntrySequence({ state, workdayId, breakId, now });
+          await emitConsoleAudit(state, {
+            event: "break_started",
+            actor: requestActor,
+            route: url.pathname,
+            outcome: result.status,
+            status: 200,
+            workdayId
+          });
+          return json(response, 200, result, extraHeaders);
+        }
+        const result = await runBreakResumeSequence({ state, workdayId, breakId, now });
+        await emitConsoleAudit(state, {
+          event: "console_break_resumed",
+          actor: requestActor,
+          route: url.pathname,
+          outcome: result.status,
+          status: 200,
+          workdayId
+        });
+        return json(response, 200, result, extraHeaders);
       }
 
       if (!geminiConfigured) {
@@ -495,11 +566,24 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           }, extraHeaders);
         }
         if (!workday.shutdown_started_at && workday.started_at) {
+          const { completedBreakMs, activeBreakStartedAt } = getBreakTotals(workday);
           const precheck = evaluateShutdownRequest({
             startedAt: workday.started_at,
             now,
-            geminiDecision: "continue"
+            geminiDecision: "continue",
+            totalBreakMs: completedBreakMs,
+            activeBreakStartedAt
           }).timing;
+          if (workday.active_break && ["entering", "active", "resuming"].includes(workday.active_break.status)) {
+            return json(response, 200, {
+              status: "break_in_progress",
+              workday_id: workdayId,
+              reason: "",
+              agents_changed: false,
+              resumed: false,
+              timing: precheck
+            }, extraHeaders);
+          }
           if (!precheck.minimumReached) {
             return json(response, 200, {
               status: "minimum_not_reached",

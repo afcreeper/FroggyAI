@@ -6,6 +6,7 @@ import { runShutdownSequence } from "./shutdown-orchestrator.js";
 import { processPendingAgentTasks } from "./agent-task-poller.js";
 import { getWorkdayId } from "./wake-orchestrator.js";
 import { createWorkerRuntimeOptions } from "./production-worker-bootstrap.js";
+import { runBreakEntrySequence, runBreakResumeSequence } from "./break-orchestrator.js";
 
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
@@ -112,7 +113,23 @@ export async function runCompanyWorker({
             if (error?.status === 404) return null;
             throw error;
           });
-          const eligible = workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at;
+          const activeBreak = workday?.active_break || null;
+          const breakOpen = Boolean(activeBreak && ["entering", "active", "resuming"].includes(activeBreak.status));
+          if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at && breakOpen) {
+            if (activeBreak.status === "entering") {
+              await runBreakEntrySequence({ state, workdayId, breakId: activeBreak.break_id, now: new Date() });
+              log(`Recovered break entry sequence for ${activeBreak.break_id}.`);
+            } else if (activeBreak.status === "resuming") {
+              await runBreakResumeSequence({ state, workdayId, breakId: activeBreak.break_id, now: new Date() });
+              log(`Recovered break resume sequence for ${activeBreak.break_id}.`);
+            } else if (activeBreak.status === "active" && activeBreak.scheduled_end_at && Date.parse(activeBreak.scheduled_end_at) <= Date.now()) {
+              await runBreakResumeSequence({ state, workdayId, breakId: activeBreak.break_id, now: new Date() });
+              log(`Resumed agents sequentially after scheduled break ${activeBreak.break_id}.`);
+            } else {
+              log(`Break ${activeBreak.break_id} is active; no new tasks will start.`);
+            }
+          }
+          const eligible = workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at && !breakOpen;
           if (eligible) {
             if (executionServiceFactory && activeExecutionWorkdayId !== workdayId) {
               if (factoryManagedExecutionService) await disposeExecutionService(activeExecutionService, log);
@@ -139,7 +156,7 @@ export async function runCompanyWorker({
                 log(`Processed ${taskResults.length} eligible Company task(s).`);
               }
             }
-          } else if (factoryManagedExecutionService) {
+          } else if (factoryManagedExecutionService && !breakOpen) {
             await disposeExecutionService(activeExecutionService, log);
             activeExecutionService = null;
             activeExecutionWorkdayId = null;

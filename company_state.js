@@ -49,7 +49,32 @@ async function getWorkday(db, id) {
   const { results = [] } = await db.prepare(
     "SELECT agent_id, name, role, status, sequence FROM company_agents WHERE workday_id = ? ORDER BY sequence"
   ).bind(id).all();
-  return { ...row, agents: results };
+  const { results: breaks = [] } = await db.prepare(
+    "SELECT break_id, workday_id, status, scheduled_start_at, scheduled_end_at, started_at, resume_started_at, ended_at, duration_ms, reason, announced_by, version, created_at, updated_at FROM company_workday_breaks WHERE workday_id = ? ORDER BY scheduled_start_at ASC, break_id ASC"
+  ).bind(id).all();
+  const totalBreakMs = breaks
+    .filter((item) => item.status === "completed")
+    .reduce((sum, item) => sum + Math.max(0, Number(item.duration_ms) || 0), 0);
+  const openBreak = breaks.find((item) => ["entering", "active", "resuming"].includes(item.status)) || null;
+  let activeBreak = null;
+  if (openBreak) {
+    const { results: agentStates = [] } = await db.prepare(
+      "SELECT agent_id, sequence, status, checkpoint_json, checkpointed_at, entered_break_at, resumed_at FROM company_agent_break_states WHERE break_id = ? ORDER BY sequence ASC"
+    ).bind(openBreak.break_id).all();
+    activeBreak = {
+      ...openBreak,
+      agent_states: agentStates.map((s) => ({
+        agent_id: s.agent_id,
+        sequence: s.sequence,
+        status: s.status,
+        checkpoint: safeJsonParse(s.checkpoint_json, {}),
+        checkpointed_at: s.checkpointed_at || null,
+        entered_break_at: s.entered_break_at || null,
+        resumed_at: s.resumed_at || null
+      }))
+    };
+  }
+  return { ...row, agents: results, breaks, active_break: activeBreak, total_break_ms: totalBreakMs };
 }
 
 async function createWorkday(db, data) {
@@ -532,6 +557,11 @@ async function claimCompanyTask(db, data) {
       AND NOT EXISTS (
         SELECT 1 FROM company_task_dependencies d JOIN company_tasks parent ON parent.task_id = d.depends_on_task_id
         WHERE d.task_id = company_tasks.task_id AND parent.status <> 'completed'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM company_workday_breaks b
+        WHERE b.workday_id = company_tasks.workday_id
+          AND b.status IN ('entering', 'active', 'resuming')
       )
     RETURNING task_id, workday_id, title, description, priority, assigned_agent_id, attempt_count, max_attempts, lease_until
   `).bind(workerId, leaseUntil, now, taskId, agentId, now, now, agentId).first();
@@ -1544,6 +1574,265 @@ async function verifyConsoleSession(db, data) {
   });
 }
 
+const BREAK_SEQUENCE_AGENTS = [
+  "M1", "M2", "S1", "S2", "S3", "S4", "S5",
+  "J1", "J2", "J3", "J4", "J5", "J6", "J7", "J8"
+];
+
+async function hydrateBreak(db, workdayId, breakId) {
+  const row = await db.prepare(
+    "SELECT break_id, workday_id, status, scheduled_start_at, scheduled_end_at, started_at, resume_started_at, ended_at, duration_ms, reason, announced_by, version, created_at, updated_at FROM company_workday_breaks WHERE workday_id = ? AND break_id = ?"
+  ).bind(workdayId, breakId).first();
+  if (!row) return null;
+  const { results: agentStates = [] } = await db.prepare(
+    "SELECT agent_id, sequence, status, checkpoint_json, checkpointed_at, entered_break_at, resumed_at FROM company_agent_break_states WHERE break_id = ? ORDER BY sequence ASC"
+  ).bind(breakId).all();
+  return {
+    ...row,
+    agent_states: agentStates.map((s) => ({
+      agent_id: s.agent_id,
+      sequence: s.sequence,
+      status: s.status,
+      checkpoint: safeJsonParse(s.checkpoint_json, {}),
+      checkpointed_at: s.checkpointed_at || null,
+      entered_break_at: s.entered_break_at || null,
+      resumed_at: s.resumed_at || null
+    }))
+  };
+}
+
+async function scheduleWorkdayBreak(db, workdayId, data) {
+  const breakId = typeof data.break_id === "string" ? data.break_id.trim() : "";
+  if (!validId(breakId, 160)) return json({ error: "A valid break_id is required." }, 400);
+  if (typeof data.scheduled_start_at !== "string" || !Number.isFinite(Date.parse(data.scheduled_start_at))) {
+    return json({ error: "A valid scheduled_start_at timestamp is required." }, 400);
+  }
+  const scheduledStartAt = new Date(data.scheduled_start_at).toISOString();
+  let scheduledEndAt = null;
+  if (data.scheduled_end_at !== undefined && data.scheduled_end_at !== null) {
+    if (typeof data.scheduled_end_at !== "string" || !Number.isFinite(Date.parse(data.scheduled_end_at))) {
+      return json({ error: "scheduled_end_at must be a valid timestamp." }, 400);
+    }
+    scheduledEndAt = new Date(data.scheduled_end_at).toISOString();
+    if (Date.parse(scheduledEndAt) <= Date.parse(scheduledStartAt)) {
+      return json({ error: "scheduled_end_at must be after scheduled_start_at." }, 400);
+    }
+  }
+  const reason = typeof data.reason === "string" ? data.reason.trim().slice(0, 500) : "";
+
+  const existing = await hydrateBreak(db, workdayId, breakId);
+  if (existing) return json({ break: existing, created: false });
+
+  const workday = await db.prepare(
+    "SELECT status, decision, shutdown_started_at FROM company_workdays WHERE workday_id = ?"
+  ).bind(workdayId).first();
+  if (!workday) return json({ error: "Workday not found." }, 404);
+  if (workday.status !== "active" || workday.decision !== "approved" || workday.shutdown_started_at) {
+    return json({ error: "Breaks can only be scheduled for an active, approved workday not shutting down." }, 409);
+  }
+
+  const statements = [
+    db.prepare(
+      "INSERT INTO company_workday_breaks (break_id, workday_id, status, scheduled_start_at, scheduled_end_at, reason, announced_by) VALUES (?, ?, 'scheduled', ?, ?, ?, 'Tod') ON CONFLICT(break_id) DO NOTHING"
+    ).bind(breakId, workdayId, scheduledStartAt, scheduledEndAt, reason),
+    ...BREAK_SEQUENCE_AGENTS.map((agentId, index) => db.prepare(
+      "INSERT OR IGNORE INTO company_agent_break_states (break_id, workday_id, agent_id, sequence, status) VALUES (?, ?, ?, ?, 'active')"
+    ).bind(breakId, workdayId, agentId, index + 1))
+  ];
+  await db.batch(statements);
+  const created = await hydrateBreak(db, workdayId, breakId);
+  if (!created) return json({ error: "Break creation could not be confirmed." }, 500);
+  return json({ break: created, created: true }, 201);
+}
+
+async function beginWorkdayBreak(db, workdayId, breakId, data) {
+  const parsedNow = parseOptionalNow(data?.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const now = parsedNow.now;
+
+  const existing = await hydrateBreak(db, workdayId, breakId);
+  if (!existing) return json({ error: "Break not found." }, 404);
+  if (existing.status === "entering") return json({ break: existing, already_entering: true });
+  if (existing.status === "active") return json({ break: existing, already_active: true });
+  if (existing.status !== "scheduled") {
+    return json({ error: `Cannot begin break in status '${existing.status}'.` }, 409);
+  }
+
+  try {
+    const result = await db.prepare(`
+      UPDATE company_workday_breaks
+         SET status = 'entering', started_at = COALESCE(started_at, ?), version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE workday_id = ? AND break_id = ? AND status = 'scheduled'
+         AND EXISTS (SELECT 1 FROM company_workdays w WHERE w.workday_id = company_workday_breaks.workday_id AND w.status = 'active' AND w.shutdown_started_at IS NULL)
+    `).bind(now, workdayId, breakId).run();
+    if (!result.meta?.changes) {
+      return json({ error: "Break could not be started because the workday is inactive or shutting down." }, 409);
+    }
+  } catch (error) {
+    if (String(error?.message || "").includes("UNIQUE")) {
+      return json({ error: "Another break is already open for this workday." }, 409);
+    }
+    throw error;
+  }
+  return json({ break: await hydrateBreak(db, workdayId, breakId), already_entering: false });
+}
+
+async function transitionBreakAgent(db, workdayId, breakId, agentId, data) {
+  if (!AGENT_IDS.has(agentId)) return json({ error: "Unknown agent." }, 404);
+  const action = data?.action;
+  const sequence = data?.sequence;
+  if (!["checkpoint", "pause", "resume"].includes(action)) {
+    return json({ error: "action must be 'checkpoint', 'pause', or 'resume'." }, 400);
+  }
+  if (!Number.isInteger(sequence) || sequence < 1 || sequence > 15 ||
+      BREAK_SEQUENCE_AGENTS[sequence - 1] !== agentId) {
+    return json({ error: "Agent sequence does not match roster order." }, 400);
+  }
+  const parsedNow = parseOptionalNow(data?.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const now = parsedNow.now;
+
+  if (action === "checkpoint") {
+    const rawCheckpoint = data.checkpoint && typeof data.checkpoint === "object" && !Array.isArray(data.checkpoint)
+      ? data.checkpoint
+      : {};
+    const safeCheckpoint = JSON.stringify(redactAuditValue(rawCheckpoint));
+    if (new TextEncoder().encode(safeCheckpoint).byteLength > 16 * 1024) {
+      return json({ error: "Checkpoint payload exceeds maximum allowed size." }, 413);
+    }
+    const result = await db.prepare(`
+      UPDATE company_agent_break_states
+         SET status = 'checkpointed', checkpoint_json = ?, checkpointed_at = ?
+       WHERE break_id = ? AND workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'active'
+         AND EXISTS (SELECT 1 FROM company_workday_breaks b WHERE b.break_id = company_agent_break_states.break_id AND b.status = 'entering')
+    `).bind(safeCheckpoint, now, breakId, workdayId, agentId, sequence).run();
+    if (result.meta?.changes) return json({ transitioned: true, status: "checkpointed" });
+    const row = await db.prepare("SELECT status FROM company_agent_break_states WHERE break_id = ? AND agent_id = ?").bind(breakId, agentId).first();
+    if (!row) return json({ error: "Agent break state not found." }, 404);
+    if (row.status === "checkpointed" || row.status === "on_break" || row.status === "resumed") {
+      return json({ transitioned: false, status: row.status, already_checkpointed: true });
+    }
+    return json({ error: "Break is not in 'entering' state." }, 409);
+  }
+
+  if (action === "pause") {
+    // Requires checkpointed status and all earlier agents in sequence already on_break.
+    const result = await db.prepare(`
+      UPDATE company_agent_break_states
+         SET status = 'on_break', entered_break_at = ?
+       WHERE break_id = ? AND workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'checkpointed'
+         AND EXISTS (SELECT 1 FROM company_workday_breaks b WHERE b.break_id = company_agent_break_states.break_id AND b.status = 'entering')
+         AND NOT EXISTS (
+           SELECT 1 FROM company_agent_break_states earlier
+            WHERE earlier.break_id = company_agent_break_states.break_id
+              AND earlier.sequence < company_agent_break_states.sequence
+              AND earlier.status NOT IN ('on_break', 'resumed')
+         )
+    `).bind(now, breakId, workdayId, agentId, sequence).run();
+    if (result.meta?.changes) return json({ transitioned: true, status: "on_break" });
+    const row = await db.prepare("SELECT status FROM company_agent_break_states WHERE break_id = ? AND agent_id = ?").bind(breakId, agentId).first();
+    if (!row) return json({ error: "Agent break state not found." }, 404);
+    if (row.status === "on_break" || row.status === "resumed") {
+      return json({ transitioned: false, status: row.status, already_paused: true });
+    }
+    return json({ error: "Agent must checkpoint first and pause sequentially after earlier agents." }, 409);
+  }
+
+  // action === "resume"
+  const result = await db.prepare(`
+    UPDATE company_agent_break_states
+       SET status = 'resumed', resumed_at = ?
+     WHERE break_id = ? AND workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'on_break'
+       AND EXISTS (SELECT 1 FROM company_workday_breaks b WHERE b.break_id = company_agent_break_states.break_id AND b.status = 'resuming')
+       AND NOT EXISTS (
+         SELECT 1 FROM company_agent_break_states earlier
+          WHERE earlier.break_id = company_agent_break_states.break_id
+            AND earlier.sequence < company_agent_break_states.sequence
+            AND earlier.status <> 'resumed'
+       )
+  `).bind(now, breakId, workdayId, agentId, sequence).run();
+  if (result.meta?.changes) return json({ transitioned: true, status: "resumed" });
+  const row = await db.prepare("SELECT status FROM company_agent_break_states WHERE break_id = ? AND agent_id = ?").bind(breakId, agentId).first();
+  if (!row) return json({ error: "Agent break state not found." }, 404);
+  if (row.status === "resumed") return json({ transitioned: false, status: "resumed", already_resumed: true });
+  return json({ error: "Break must be resuming and earlier agents must resume sequentially first." }, 409);
+}
+
+async function activateWorkdayBreak(db, workdayId, breakId) {
+  const existing = await hydrateBreak(db, workdayId, breakId);
+  if (!existing) return json({ error: "Break not found." }, 404);
+  if (existing.status === "active") return json({ break: existing, already_active: true });
+  const result = await db.prepare(`
+    UPDATE company_workday_breaks
+       SET status = 'active', version = version + 1, updated_at = CURRENT_TIMESTAMP
+     WHERE workday_id = ? AND break_id = ? AND status = 'entering'
+       AND NOT EXISTS (
+         SELECT 1 FROM company_agent_break_states s
+          WHERE s.break_id = company_workday_breaks.break_id AND s.status <> 'on_break'
+       )
+  `).bind(workdayId, breakId).run();
+  if (!result.meta?.changes) {
+    return json({ error: "All 15 agents must checkpoint and enter break state before activating the break." }, 409);
+  }
+  return json({ break: await hydrateBreak(db, workdayId, breakId) });
+}
+
+async function startWorkdayBreakResume(db, workdayId, breakId, data) {
+  const parsedNow = parseOptionalNow(data?.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const now = parsedNow.now;
+  const existing = await hydrateBreak(db, workdayId, breakId);
+  if (!existing) return json({ error: "Break not found." }, 404);
+  if (existing.status === "resuming") return json({ break: existing, already_resuming: true });
+  if (existing.status === "completed") return json({ break: existing, already_completed: true });
+  const result = await db.prepare(`
+    UPDATE company_workday_breaks
+       SET status = 'resuming', resume_started_at = COALESCE(resume_started_at, ?), version = version + 1, updated_at = CURRENT_TIMESTAMP
+     WHERE workday_id = ? AND break_id = ? AND status = 'active'
+  `).bind(now, workdayId, breakId).run();
+  if (!result.meta?.changes) {
+    return json({ error: `Cannot resume break from status '${existing.status}'.` }, 409);
+  }
+  return json({ break: await hydrateBreak(db, workdayId, breakId), already_resuming: false });
+}
+
+async function completeWorkdayBreak(db, workdayId, breakId, data) {
+  const parsedNow = parseOptionalNow(data?.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const now = parsedNow.now;
+  const existing = await hydrateBreak(db, workdayId, breakId);
+  if (!existing) return json({ error: "Break not found." }, 404);
+  if (existing.status === "completed") return json({ break: existing, already_completed: true });
+  const startedMs = existing.started_at ? Date.parse(existing.started_at) : Date.parse(now);
+  const durationMs = Math.max(0, Date.parse(now) - (Number.isFinite(startedMs) ? startedMs : Date.parse(now)));
+  const result = await db.prepare(`
+    UPDATE company_workday_breaks
+       SET status = 'completed', ended_at = ?, duration_ms = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+     WHERE workday_id = ? AND break_id = ? AND status = 'resuming'
+       AND NOT EXISTS (
+         SELECT 1 FROM company_agent_break_states s
+          WHERE s.break_id = company_workday_breaks.break_id AND s.status <> 'resumed'
+       )
+  `).bind(now, durationMs, workdayId, breakId).run();
+  if (!result.meta?.changes) {
+    return json({ error: "All 15 agents must resume sequentially before completing the break." }, 409);
+  }
+  return json({ break: await hydrateBreak(db, workdayId, breakId) });
+}
+
+async function cancelWorkdayBreak(db, workdayId, breakId) {
+  const existing = await hydrateBreak(db, workdayId, breakId);
+  if (!existing) return json({ error: "Break not found." }, 404);
+  if (existing.status === "cancelled") return json({ break: existing, already_cancelled: true });
+  const result = await db.prepare(
+    "UPDATE company_workday_breaks SET status = 'cancelled', version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND break_id = ? AND status = 'scheduled'"
+  ).bind(workdayId, breakId).run();
+  if (!result.meta?.changes) {
+    return json({ error: "Only scheduled breaks that have not started can be cancelled." }, 409);
+  }
+  return json({ break: await hydrateBreak(db, workdayId, breakId) });
+}
+
 export async function handleCompanyStateRequest(request, env, url) {
   if (!env.DB) return json({ error: "Durable D1 database binding is unavailable." }, 503);
   if (!env.COMPANY_STATE_API_TOKEN) return json({ error: "Company state API is not configured." }, 503);
@@ -1566,6 +1855,32 @@ export async function handleCompanyStateRequest(request, env, url) {
     }
     if (url.pathname === "/api/company/state/audit-events" && request.method === "GET") {
       return await listCanonicalAuditEvents(env.DB, url.searchParams);
+    }
+    const breakSchedule = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/breaks$/);
+    if (breakSchedule && !validWorkdayId(breakSchedule[1])) return json({ error: "Invalid workday date." }, 400);
+    if (breakSchedule && request.method === "POST") {
+      return await scheduleWorkdayBreak(env.DB, breakSchedule[1], await readJson(request));
+    }
+    const breakAgent = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/breaks\/([^/]+)\/agents\/([A-Z][0-9]+)$/);
+    if (breakAgent && request.method === "PUT") {
+      if (!validWorkdayId(breakAgent[1])) return json({ error: "Invalid workday date." }, 400);
+      let breakId;
+      try { breakId = decodeURIComponent(breakAgent[2]); } catch { return json({ error: "Invalid break ID." }, 400); }
+      if (!validId(breakId, 160)) return json({ error: "Invalid break ID." }, 400);
+      return await transitionBreakAgent(env.DB, breakAgent[1], breakId, breakAgent[3], await readJson(request, 32 * 1024));
+    }
+    const breakAction = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/breaks\/([^/]+)\/(begin|activate|start-resume|complete|cancel)$/);
+    if (breakAction && request.method === "POST") {
+      if (!validWorkdayId(breakAction[1])) return json({ error: "Invalid workday date." }, 400);
+      let breakId;
+      try { breakId = decodeURIComponent(breakAction[2]); } catch { return json({ error: "Invalid break ID." }, 400); }
+      if (!validId(breakId, 160)) return json({ error: "Invalid break ID." }, 400);
+      const body = await readJson(request).catch(() => ({}));
+      if (breakAction[3] === "begin") return await beginWorkdayBreak(env.DB, breakAction[1], breakId, body);
+      if (breakAction[3] === "activate") return await activateWorkdayBreak(env.DB, breakAction[1], breakId);
+      if (breakAction[3] === "start-resume") return await startWorkdayBreakResume(env.DB, breakAction[1], breakId, body);
+      if (breakAction[3] === "complete") return await completeWorkdayBreak(env.DB, breakAction[1], breakId, body);
+      return await cancelWorkdayBreak(env.DB, breakAction[1], breakId);
     }
     const base = "/api/company/state/workdays";
     if (url.pathname === base && request.method === "POST") {

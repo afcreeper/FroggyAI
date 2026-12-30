@@ -1,4 +1,5 @@
 import { COMPANY_AGENTS, evaluateShutdownRequest } from "./workday-policy.js";
+import { getBreakTotals } from "./break-orchestrator.js";
 
 function statusOf(workday, agentId) {
   return workday?.agents?.find((agent) => agent.agent_id === agentId)?.status;
@@ -53,11 +54,24 @@ export async function runShutdownSequence({
   let timing;
   let reason = "";
   const resuming = Boolean(workday.shutdown_started_at);
+  const { completedBreakMs, activeBreakStartedAt } = getBreakTotals(workday);
   if (!resuming) {
+    if (workday.active_break && ["entering", "active", "resuming"].includes(workday.active_break.status)) {
+      timing = evaluateShutdownRequest({
+        startedAt: workday.started_at,
+        now,
+        geminiDecision: "continue",
+        totalBreakMs: completedBreakMs,
+        activeBreakStartedAt
+      }).timing;
+      return { workdayId, status: "break_in_progress", agentsChanged: false, timing };
+    }
     timing = evaluateShutdownRequest({
       startedAt: workday.started_at,
       now,
-      geminiDecision: "continue"
+      geminiDecision: "continue",
+      totalBreakMs: completedBreakMs,
+      activeBreakStartedAt
     }).timing;
 
     if (!timing.minimumReached) {
@@ -73,7 +87,9 @@ export async function runShutdownSequence({
     const evaluation = evaluateShutdownRequest({
       startedAt: workday.started_at,
       now,
-      geminiDecision: decision?.decision
+      geminiDecision: decision?.decision,
+      totalBreakMs: completedBreakMs,
+      activeBreakStartedAt
     });
     if (!evaluation.allowed) {
       return {
@@ -98,7 +114,9 @@ export async function runShutdownSequence({
     timing = evaluateShutdownRequest({
       startedAt: workday.started_at,
       now,
-      geminiDecision: "end"
+      geminiDecision: "end",
+      totalBreakMs: completedBreakMs,
+      activeBreakStartedAt
     }).timing;
   }
 

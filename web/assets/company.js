@@ -225,11 +225,12 @@
     const timing = wd && wd.timing;
     if (timing) {
       $("#timing-elapsed").textContent = formatDuration(timing.elapsedMs);
-      $("#timing-meta").textContent = timing.targetReached
+      const breakNote = timing.totalBreakMs > 0 ? ` (${formatDuration(timing.totalBreakMs)} break excluded)` : "";
+      $("#timing-meta").textContent = (timing.targetReached
         ? "5h review checkpoint reached (not auto-shutdown)"
         : timing.minimumReached
           ? `2h minimum met · ${formatDuration(timing.targetRemainingMs)} to 5h review`
-          : `${formatDuration(timing.minimumRemainingMs)} until 2h minimum`;
+          : `${formatDuration(timing.minimumRemainingMs)} until 2h minimum`) + breakNote;
     } else {
       $("#timing-elapsed").textContent = "—";
       $("#timing-meta").textContent = "2h minimum · 5h review checkpoint";
@@ -240,9 +241,11 @@
     const rec = data.recovery || {};
     $("#recovery-meta").textContent = rec.shutdown_in_progress
       ? "Resumable shutdown in progress"
-      : rec.wake_in_progress
-        ? "Sequential wake-up in progress"
-        : "No active recovery";
+      : rec.break_in_progress
+        ? `Break ${data.active_break?.status || "active"} (tasks paused)`
+        : rec.wake_in_progress
+          ? "Sequential wake-up in progress"
+          : "No active recovery";
 
     renderAgents(data.agents);
     renderTasks(data.tasks, data.task_counts);

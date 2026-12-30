@@ -120,6 +120,38 @@ export function createCompanyStateClient({
         body: { session_token: sessionToken, ...(now ? { now } : {}) }
       }
     ),
+    scheduleBreak: (workdayId, payload) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/breaks`,
+      {
+        method: "POST",
+        body: payload,
+        idempotencyKey: `break-schedule:${workdayId}:${payload.break_id}`
+      }
+    ),
+    beginBreak: (workdayId, breakId, payload = {}) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/breaks/${encodeURIComponent(breakId)}/begin`,
+      { method: "POST", body: payload }
+    ),
+    transitionBreakAgent: (workdayId, breakId, agentId, payload) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/breaks/${encodeURIComponent(breakId)}/agents/${encodeURIComponent(agentId)}`,
+      { method: "PUT", body: payload }
+    ),
+    activateBreak: (workdayId, breakId, payload = {}) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/breaks/${encodeURIComponent(breakId)}/activate`,
+      { method: "POST", body: payload }
+    ),
+    startBreakResume: (workdayId, breakId, payload = {}) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/breaks/${encodeURIComponent(breakId)}/start-resume`,
+      { method: "POST", body: payload }
+    ),
+    completeBreak: (workdayId, breakId, payload = {}) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/breaks/${encodeURIComponent(breakId)}/complete`,
+      { method: "POST", body: payload }
+    ),
+    cancelBreak: (workdayId, breakId, payload = {}) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/breaks/${encodeURIComponent(breakId)}/cancel`,
+      { method: "POST", body: payload }
+    ),
     appendEvent: (workdayId, event, lease) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}/events`,
       {
