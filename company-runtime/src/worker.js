@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createCompanyStateClient } from "./state-client.js";
 import { requestShutdownDecision } from "./gemini-boss.js";
 import { runShutdownSequence } from "./shutdown-orchestrator.js";
+import { processPendingAgentTasks } from "./agent-task-poller.js";
 
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
@@ -62,6 +63,7 @@ export async function runCompanyWorker({
     token: env.COMPANY_STATE_API_TOKEN
   }),
   decide = requestShutdownDecision,
+  executionService = null,
   workerId = `pond-worker:${randomUUID()}`,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   shouldStop = () => false,
@@ -75,7 +77,7 @@ export async function runCompanyWorker({
   log("The Pond background worker started.");
   while (!shouldStop()) {
     try {
-      const claimed = await state.claimJob({ workerId, leaseSeconds: 120 });
+      if (executionService) {\n        const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });\n        const workday = await state.getWorkday(workdayId);\n        if (workday?.status === "active" && workday?.approved === true) {\n          const taskResults = await processPendingAgentTasks({ state, executionService, workdayId, workerId, log });\n          if (taskResults.some((item) => item.status === "completed" || item.status === "failed" || item.status === "error")) {\n            log(`Processed ${taskResults.length} eligible Company task(s).`);\n          }\n        }\n      }\n      const claimed = await state.claimJob({ workerId, leaseSeconds: 120 });
       if (claimed.job) {
         log(`Claimed Company job ${claimed.job.job_id}.`);
         const result = await processReviewJob({
