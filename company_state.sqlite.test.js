@@ -18,6 +18,7 @@ const roster = [
 function createD1() {
   const sqlite = new DatabaseSync(":memory:");
   let lastError = null;
+  sqlite.exec(readFileSync(new URL("./migrations/0002_auth_system.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0004_company_runtime.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0005_company_runtime_jobs.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0006_company_shutdown_recovery.sql", import.meta.url), "utf8"));
@@ -25,6 +26,8 @@ function createD1() {
   sqlite.exec(readFileSync(new URL("./migrations/0008_company_task_retries.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0009_company_patch_reviews.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0010_company_audit_events.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0011_company_logs_archive.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0012_company_console_roles.sql", import.meta.url), "utf8"));
   const db = {
     prepare(sql) {
       let values = [];
@@ -1033,6 +1036,145 @@ test("canonical D1 audit ingestion rejects invalid agent and malformed workday",
       body: { event_id: "audit-invalid-date", workday_id: "2026-99-99", event_type: "agent_task_started", agent_id: "J1", payload: {} }
     });
     assert.equal(invalidDate.status, 400);
+  } finally {
+    db.close();
+  }
+});
+
+test("logs archive CAS creates, updates, rejects stale SHA conflicts, and enforces bounds", async () => {
+  const db = createD1();
+  try {
+    const missing = await call(db, "/api/company/state/logs-archive/2026-12-30");
+    assert.equal(missing.status, 404);
+
+    const badDate = await call(db, "/api/company/state/logs-archive/2026-99-99");
+    assert.equal(badDate.status, 400);
+
+    const badSha = await call(db, "/api/company/state/logs-archive/2026-12-30/cas", {
+      method: "PUT",
+      body: { expected_sha: "not-a-sha", content: "{}\n" }
+    });
+    assert.equal(badSha.status, 400);
+
+    const line1 = JSON.stringify({ event_id: "ev-1", event: "workday_started" }) + "\n";
+    const createRes = await call(db, "/api/company/state/logs-archive/2026-12-30/cas", {
+      method: "PUT",
+      body: { expected_sha: null, content: line1 }
+    });
+    assert.equal(createRes.status, 200);
+    const created = await createRes.json();
+    assert.equal(created.status, "success");
+    assert.match(created.sha, /^[a-f0-9]{64}$/);
+
+    // Duplicate create with expected_sha: null must conflict
+    const dupCreate = await call(db, "/api/company/state/logs-archive/2026-12-30/cas", {
+      method: "PUT",
+      body: { expected_sha: null, content: line1 }
+    });
+    assert.equal(dupCreate.status, 409);
+
+    // Concurrent updates against the same expected SHA: exactly one wins
+    const line2a = line1 + JSON.stringify({ event_id: "ev-2a" }) + "\n";
+    const line2b = line1 + JSON.stringify({ event_id: "ev-2b" }) + "\n";
+    const [resA, resB] = await Promise.all([
+      call(db, "/api/company/state/logs-archive/2026-12-30/cas", {
+        method: "PUT",
+        body: { expected_sha: created.sha, content: line2a }
+      }),
+      call(db, "/api/company/state/logs-archive/2026-12-30/cas", {
+        method: "PUT",
+        body: { expected_sha: created.sha, content: line2b }
+      })
+    ]);
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [200, 409]);
+
+    const fetched = await call(db, "/api/company/state/logs-archive/2026-12-30");
+    assert.equal(fetched.status, 200);
+    const archive = await fetched.json();
+    assert.equal(archive.path, "logs/2026-12-30.jsonl");
+    assert.match(archive.sha, /^[a-f0-9]{64}$/);
+    assert.equal(archive.content.trim().split("\n").length, 2);
+
+    const oversized = await call(db, "/api/company/state/logs-archive/2026-12-30/cas", {
+      method: "PUT",
+      body: { expected_sha: archive.sha, content: "x".repeat(4 * 1024 * 1024 + 1) }
+    });
+    assert.equal(oversized.status, 413);
+  } finally {
+    db.close();
+  }
+});
+
+test("console session verification validates FroggyAI sessions and enforces RBAC roles", async () => {
+  const { createHash } = await import("node:crypto");
+  const hash = (tokenValue) => createHash("sha256").update(tokenValue).digest("hex");
+  const db = createD1();
+  const now = "2026-12-30T10:00:00.000Z";
+  const future = "2026-12-31T10:00:00.000Z";
+  const past = "2026-12-29T10:00:00.000Z";
+  try {
+    await db.prepare("INSERT INTO users (id, email, display_name, role, status) VALUES (?, ?, ?, ?, ?)").bind("u-viewer", "viewer@pond.test", "Viewer", "user", "active").run();
+    await db.prepare("INSERT INTO users (id, email, display_name, role, status) VALUES (?, ?, ?, ?, ?)").bind("u-op", "op@pond.test", "Operator", "user", "active").run();
+    await db.prepare("INSERT INTO users (id, email, display_name, role, status) VALUES (?, ?, ?, ?, ?)").bind("u-owner", "owner@pond.test", "Owner", "owner", "active").run();
+    await db.prepare("INSERT INTO users (id, email, display_name, role, status) VALUES (?, ?, ?, ?, ?)").bind("u-none", "none@pond.test", "Unassigned", "user", "active").run();
+    await db.prepare("INSERT INTO users (id, email, display_name, role, status) VALUES (?, ?, ?, ?, ?)").bind("u-disabled", "off@pond.test", "Disabled", "user", "disabled").run();
+
+    await db.prepare("INSERT INTO company_console_roles (user_id, role, granted_by) VALUES (?, ?, ?)").bind("u-viewer", "viewer", "u-owner").run();
+    await db.prepare("INSERT INTO company_console_roles (user_id, role, granted_by) VALUES (?, ?, ?)").bind("u-op", "operator", "u-owner").run();
+    await db.prepare("INSERT INTO company_console_roles (user_id, role, granted_by) VALUES (?, ?, ?)").bind("u-disabled", "admin", "u-owner").run();
+
+    const sessions = [
+      ["s-viewer", "u-viewer", "tok_viewer_1234567890", future, null],
+      ["s-op", "u-op", "tok_operator_1234567890", future, null],
+      ["s-owner", "u-owner", "tok_owner_1234567890", future, null],
+      ["s-none", "u-none", "tok_unassigned_1234567890", future, null],
+      ["s-disabled", "u-disabled", "tok_disabled_1234567890", future, null],
+      ["s-expired", "u-viewer", "tok_expired_1234567890", past, null],
+      ["s-revoked", "u-viewer", "tok_revoked_1234567890", future, now]
+    ];
+    for (const [id, userId, tok, exp, rev] of sessions) {
+      await db.prepare(
+        "INSERT INTO user_sessions (id, user_id, token_hash, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?)"
+      ).bind(id, userId, hash(tok), exp, rev).run();
+    }
+
+    const viewerRes = await call(db, "/api/company/state/console-auth/verify", {
+      method: "POST", body: { session_token: "tok_viewer_1234567890", now }
+    });
+    assert.equal(viewerRes.status, 200);
+    assert.equal((await viewerRes.json()).user.role, "viewer");
+
+    const opRes = await call(db, "/api/company/state/console-auth/verify", {
+      method: "POST", body: { session_token: "tok_operator_1234567890", now }
+    });
+    assert.equal(opRes.status, 200);
+    assert.equal((await opRes.json()).user.role, "operator");
+
+    // Owner inherits admin without requiring a separate row in company_console_roles
+    const ownerRes = await call(db, "/api/company/state/console-auth/verify", {
+      method: "POST", body: { session_token: "tok_owner_1234567890", now }
+    });
+    assert.equal(ownerRes.status, 200);
+    assert.equal((await ownerRes.json()).user.role, "admin");
+
+    const unassignedRes = await call(db, "/api/company/state/console-auth/verify", {
+      method: "POST", body: { session_token: "tok_unassigned_1234567890", now }
+    });
+    assert.equal(unassignedRes.status, 403);
+
+    for (const badToken of [
+      "tok_disabled_1234567890",
+      "tok_expired_1234567890",
+      "tok_revoked_1234567890",
+      "tok_unknown_1234567890",
+      "short"
+    ]) {
+      const res = await call(db, "/api/company/state/console-auth/verify", {
+        method: "POST", body: { session_token: badToken, now }
+      });
+      assert.equal(res.status, 401, `expected 401 for ${badToken}`);
+    }
   } finally {
     db.close();
   }

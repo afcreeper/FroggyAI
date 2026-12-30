@@ -432,3 +432,54 @@ Do **not** activate Tod or the 15 execution agents against real repositories or 
 
 No deployment, production D1 migration, Render environment change, GitHub branch-rule change, or real agent activation was performed.
 
+## First Real Activation Preparation Report — 2026-12-30
+
+### Final Verdict: **NOT READY FOR FIRST ACTIVATION**
+
+Engineering integration in the repository is complete and verified against disposable SQLite and real dev-VM Docker, but real activation remains **blocked** by external infrastructure, GitHub permissions, production D1 migration approval, and the unresolved 1h-vs-2h session duration policy decision.
+
+### 1. Code implemented in this pass
+- **Cross-process atomic CAS logs archive (`migrations/0011_company_logs_archive.sql`, `company_state.js`, `company-runtime/src/state-client.js`, `company-runtime/src/state-api-logs-archive-client.js`):**
+  - Added `company_log_archives` (PK `log_path`, `content`, `version_sha`, `byte_length`, `updated_at`) and `company_log_archive_events` in D1 migration `0011`.
+  - Added authenticated `GET /api/company/state/logs-archive/:date` and `PUT /api/company/state/logs-archive/:date/cas` using single-statement conditional SQL (`INSERT ... ON CONFLICT(log_path) DO NOTHING` for create, `UPDATE ... WHERE log_path = ? AND version_sha = ?` for update), returning `409` on conflict and `413` above 4 MiB.
+  - Added `createStateApiLogsArchiveClient({ state })` compatible with `createGitHubLogsStorageAdapter` and `createLogsArchiveExporter`, strictly locked to `ref/branch === "logs"` and `logs/YYYY-MM-DD.jsonl`.
+  - **Scope note:** This establishes atomic cross-process CAS in D1 as the canonical archive store. Mirroring finalized daily archives out to the GitHub `logs` branch still requires a dedicated least-privilege GitHub App and GitHub branch protection rules.
+- **FroggyAI user-level Console authentication & RBAC (`migrations/0012_company_console_roles.sql`, `company_state.js`, `company-runtime/src/state-client.js`, `company-runtime/src/server.js`, `web/company.html`, `web/assets/company.js`):**
+  - Added `company_console_roles(user_id PRIMARY KEY FK -> users(id), role IN ('viewer','operator','admin'), granted_by, created_at, updated_at)` referencing FroggyAI's existing `0002_auth_system.sql` schema without modifying chatbot auth tables.
+  - Added authenticated `POST /api/company/state/console-auth/verify` matching `auth/service.js` (`sha256Hex(token)` against `user_sessions.token_hash`), rejecting invalid/expired/revoked sessions and disabled users (`401`) and unassigned console roles (`403`). Users with `users.role = 'owner'` inherit `admin`.
+  - Enforced per-route RBAC in `company-runtime/src/server.js`:
+    - `GET /api/company/console` — min `viewer` (returns `user` role summary; no secrets)
+    - `POST /api/company/tod-chat`, `POST /api/company/plan` — min `operator`
+    - `POST /api/company/shutdown` — min `admin`
+    - `POST /api/company/wakeup`, `POST /api/company/gemini-check` — `service` only (`COMPANY_WORKFLOW_TOKEN`; user sessions rejected with `401`)
+  - Enabled credentialed CORS (`access-control-allow-credentials: true`, `x-froggy-session`) and emitted durable canonical audit events (`console_action_denied`, `console_tod_chat`, `console_plan_requested`, `console_shutdown_requested`).
+  - Updated `web/company.html` and `web/assets/company.js` to support FroggyAI cookie sessions (`credentials: "include"`) and optional session/bearer tokens using pure DOM (zero `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`).
+- **Production worker execution composition (`company-runtime/src/production-worker-bootstrap.js`, `company-runtime/src/worker.js`):**
+  - Added `validateProductionExecutionConfig`, `createProductionExecutionFactory`, and `createWorkerRuntimeOptions` composing `createAgentWorkspaceProvisioner` (trusted `company-runtime-integration` snapshot + commit SHA verification), `createDockerSandboxRunner` (pinned `@sha256:<64 hex>` digest enforced), `createStateApiAuditWriter` (fail-closed D1 canonical audit), and `createCompanyExecutionService` (durable D1 patch review + Gemini agent executor + task runner).
+  - Strictly gated **OFF by default**: returns `null` unless `COMPANY_EXECUTION_ENABLED === "true"` and every required setting is valid.
+  - Wired `createWorkerRuntimeOptions()` and `SIGINT`/`SIGTERM` graceful shutdown handlers into the `company-runtime/src/worker.js` executable entrypoint (`pathToFileURL` check).
+- **CI workflow triggers (`.github/workflows/company-runtime-tests.yml`, `.github/workflows/company-state-tests.yml`):** added `migrations/0011_company_logs_archive.sql` and `migrations/0012_company_console_roles.sql`.
+
+### 2. Tests executed and actual evidence
+- **`npm --prefix company-runtime test`:** **158/158 passed** (0 failed, 0 skipped).
+- **`node --experimental-sqlite --experimental-default-type=module --test company_state.test.js company_state.sqlite.test.js`:** **40/40 passed** (0 failed, 0 skipped).
+- **Real multi-process concurrent CAS test (`company-runtime/test/logs-archive-concurrency.test.js`):**
+  - Spawned **5 independent OS Node processes** concurrently appending distinct and shared duplicate `event_id`s through `createStateApiLogsArchiveClient` → `createGitHubLogsStorageAdapter` → `createLogsBranchWriter` over HTTP against a shared WAL-mode temp SQLite DB file (`PRAGMA busy_timeout = 5000`), followed by a fresh restart writer retrying duplicates and appending a final shutdown event.
+  - Verified **12 unique JSONL lines**, **0 lost updates**, **0 duplicate `eventId`s**, valid SHA-256 progression, secret redaction (`sk-...`, `github_pat_...`), and `[STRIPPED_PRIVATE_REASONING]`.
+- **Console RBAC & audit test (`company-runtime/test/console-rbac.test.js`):** verified `401`/`403` boundaries, cookie auth, `viewer`/`operator`/`admin` matrices, user-session rejection on `/wakeup` & `/gemini-check`, service-token preservation, and durable audit events.
+- **Bootstrap composition test (`company-runtime/test/production-worker-bootstrap.test.js`):** verified disabled-by-default gate, fail-closed rejection of unpinned tags (`node:22-alpine`) and invalid paths/SHA, commit SHA mismatch rejection, and composition with real `createCompanyStateClient`.
+- **Console DOM safety test (`company-runtime/test/integration-lifecycle.test.js`):** passed with zero `innerHTML`/unsafe sinks.
+- **Real Docker sandbox check (from previous pass on dev VM Engine `29.10.0`):** `CapEff=0000000000000000`, `NoNewPrivs=1`, `uid/gid=65534`, `EROFS` on workspace & rootfs, `ENETUNREACH`/`EAI_AGAIN`, zero host secrets, symlink/traversal blocked, cancellation cleaned up; `docker ps -a --filter name=pond-agent-` confirmed **zero leftover containers**.
+
+### 3. Mocked vs real infrastructure distinction
+- **Verified on real local infrastructure:** Node.js HTTP servers, real multi-process OS concurrency (`child_process.spawn`), real SQLite WAL database (`0002` + `0004`–`0012`), and real Docker Engine `29.10.0` on this Ubuntu 24.04 dev VM (lacks AppArmor/SELinux).
+- **Mocked / NOT verified against live external services:** Cloudflare D1/Miniflare emulation (`wrangler` is not installed in this VM), live Gemini API execution (`GEMINI_API_KEY` absent and agent activation prohibited), target production hardened Docker host, and GitHub `logs` branch mirroring App.
+
+### 4. Remaining external blockers (why verdict is **NOT READY FOR FIRST ACTIVATION**)
+1. **Production D1 migrations `0004`–`0012` unverified/unapplied** on `froggyai-memory` (requires explicit owner approval and disposable Cloudflare D1 test via `wrangler`).
+2. **GitHub `logs` branch is unprotected** (`protected: false` at `37062a4677deef4c591e748be6a2846109a03b39`) and no dedicated least-privilege GitHub App exists to mirror finalized daily D1 archives to GitHub.
+3. **Target production hardened sandbox host is not provisioned** (standard Render web/worker services do not provide a hardened Docker daemon; dev VM lacks AppArmor/SELinux; no FroggyAI-approved sandbox image digest has been published).
+4. **Live Gemini execution key and controlled staging environment** are not configured for real agent execution (`COMPANY_EXECUTION_ENABLED` remains unset/OFF).
+5. **Duration policy conflict unresolved:** requested 1-hour controlled test conflicts with `MINIMUM_WORK_DURATION_MS = 2h` in `company-runtime/src/workday-policy.js`. Preserved at 2 hours pending explicit policy authorization.
+
+No deployment, production D1 migration, production Render env var change, GitHub branch protection edit, `main` branch access, or real agent activation was performed.
