@@ -2,6 +2,7 @@
 
 import { redactSecrets } from "./plugins/github/client.js";
 import { GITHUB_TOOLS, GITHUB_TOOL_SCHEMAS } from "./plugins/github/tools.js";
+import { BROWSER_TOOLS, BROWSER_TOOL_SCHEMAS } from "./plugins/browser/index.js";
 
 const SERVER_INFO = { name: "froggyai-mcp", version: "1.1.0" };
 const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"];
@@ -40,6 +41,12 @@ function textResult(text, structuredContent, isError = false) {
 
 function toolDefinitions() {
   return [
+    ...BROWSER_TOOLS.map((tool) => ({
+      name: tool.name,
+      title: tool.name.replace(/_/g, " "),
+      description: tool.description,
+      inputSchema: BROWSER_TOOL_SCHEMAS[tool.name],
+    })),
     ...GITHUB_TOOLS.map((tool) => ({
       name: tool.name,
       title: tool.name.replace(/_/g, " "),
@@ -253,6 +260,19 @@ export async function handleMcpRequest(request, env, handlers = {}) {
           { error: "chat_failed" },
           true
         )));
+      }
+    }
+
+    if (name.startsWith("browser_")) {
+      if (typeof handlers.browser !== "function") return response(jsonRpc(id, textResult("Browser tools are unavailable.", { error: "browser_unavailable" }, true)));
+      try {
+        const result = await handlers.browser(name, args);
+        const safeResult = redactSecrets(result || {});
+        if (!result || result.ok === false) return response(jsonRpc(id, textResult(safeResult.message || "Browser request failed.", safeResult, true)));
+        return response(jsonRpc(id, textResult(safeResult.message || "Browser request completed.", safeResult.data || {})));
+      } catch (err) {
+        const safeMessage = redactSecrets(err?.message || "Browser request failed.");
+        return response(jsonRpc(id, textResult(safeMessage, { error: "browser_request_failed" }, true)));
       }
     }
 

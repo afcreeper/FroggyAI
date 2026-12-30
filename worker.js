@@ -4,6 +4,7 @@ import { handleCustomMcpRequest, getCustomMcpTools, callCustomMcpTool } from "./
 import { handleGithubCallback, handlePluginsRequest, invokeGithubTool } from "./plugins/github/api.js";
 import { redactSecrets } from "./plugins/github/client.js";
 import { GITHUB_TOOLS } from "./plugins/github/tools.js";
+import { invokeBrowserTool } from "./plugins/browser/index.js";
 import "./plugins/web_fetch/index.js";
 import { invokePluginTool } from "./plugins/manager.js";
 import { authenticateRequest, corsHeaders, ensureAuthSchema, handleAuthRequest, isEmailConfigured, isGoogleOAuthConfigured } from "./auth/service.js";
@@ -669,6 +670,7 @@ function canUseGithubChat(auth,env){
 }
 function createMcpHandlers(env,{consoleAuth=null,enforceConsoleRepoBoundary=false}={}){
  return {
+  browser:async(toolName,args)=>invokeBrowserTool(env,toolName,args),
   chat:async(message)=>{
    if(isRestrictedSearchRequest([{role:"user",content:message}]))throw new Error("This request cannot be handled.");
    const model=selectedChatModel(env);
