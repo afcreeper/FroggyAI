@@ -56,7 +56,7 @@ function extractMessageText(content){
  }
  return "";
 }
-function normalizeChatMessages(rawMessages){
+function shouldAutoSearchWeb(message){\n const text=String(message||"").trim();\n if(text.length<4)return false;\n if(/\\b(?:open|read|fetch|summari[sz]e)\\b.{0,80}https?:\\/\\//i.test(text))return false;\n if(/^search:\\s*/i.test(text))return true;\n const explicit=/\\b(search the web|search the internet|search for|look up|browse for)\\b/i;\n const reddit=/\\b(reddit|reddit post|reddit thread|forum post|discussion thread)\\b/i;\n const fresh=/\\b(latest|newest|recent|current|right now|today|this week|breaking news|updates|trending|what are people saying)\\b/i;\n return explicit.test(text)||(reddit.test(text)&&/\\b(find|show|give|get|look|search|post|thread|comments?)\\b/i.test(text))||fresh.test(text);\n}\nfunction normalizeChatMessages(rawMessages){
  if(!Array.isArray(rawMessages)||!rawMessages.length){
   return {ok:false,error:"Please send a message."};
  }
@@ -118,7 +118,7 @@ function normalizeChatMessages(rawMessages){
  if(!normalized.length||normalized[normalized.length-1].role!=="user"){
   return {ok:false,error:"Your latest message must be a user message."};
  }
- return {ok:true,messages:normalized,slashThink,slashGithub,slashSearch,isMcpCall};
+ return {ok:true,messages:normalized,slashThink,slashGithub,slashSearch:slashSearch||shouldAutoSearchWeb(rawLastText),isMcpCall};
 }
 function looksLikeEmptyMessageReply(text){
  if(typeof text!=="string")return false;
@@ -1164,7 +1164,7 @@ async function api(request,env,url){
      emitStatus("Thinking…");
      const searchInstruction=slashSearch
       ? "\n\nThe user explicitly selected @Search. You MUST search the web for the user's query. Reply exactly SEARCH: followed by a concise search query and nothing else. Do not answer from memory."
-      : "\n\nIf current information is needed or you do not know an answer, reply exactly SEARCH: followed by a short search query. Otherwise answer normally.";
+      : "\n\nAutomatically use live Web Search for natural-language requests to search the web, search for something, look something up, browse, find online material (including Reddit posts or threads), or get latest, recent, current, today, news, updates, or trending information. The user does not need to type SEARCH: or /search. For these requests, reply exactly SEARCH: followed by a concise query and nothing else. Never claim to have searched the web, browsed Reddit, or checked live information unless the search tool actually ran and returned results. For requests to open, read, or summarize a specific supplied URL, use the separate Web Fetch tool instead. Otherwise answer normally.";
      let result=await runWebFetchChat(env,[{role:"system",content:assistantSystem+searchInstruction},...messages],chatOptions);
      result=await runGeneratedMcpCalls(env,[{role:"system",content:assistantSystem+searchInstruction},...messages],chatOptions,request,auth,result,{onActivity:track,onStatus:emitStatus});
      reply=result.reply;
