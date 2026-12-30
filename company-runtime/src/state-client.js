@@ -106,6 +106,10 @@ export function createCompanyStateClient({
       `/api/company/state/tasks/${encodeURIComponent(taskId)}/finish`,
       { method: "POST", body: { worker_id: workerId, status, result_summary: resultSummary, now } }
     ),
+    renewTaskLease: (taskId, { workerId, now = new Date().toISOString(), leaseSeconds = 120 } = {}) => request(
+      `/api/company/state/tasks/${encodeURIComponent(taskId)}/renew`,
+      { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
+    ),
     claimJob: ({ workerId, now = new Date().toISOString(), leaseSeconds = 120 }) => request(
       "/api/company/state/jobs/claim",
       { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
