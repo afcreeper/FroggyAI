@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { createDockerSandboxRunner } from "../src/docker-sandbox-runner.js";
+
+const image = "node@sha256:" + "a".repeat(64);
+
+function fakeSpawn({ code = 0 } = {}) {
+  const calls = [];
+  const spawn = (binary, args, options) => {
+    calls.push({ binary, args, options });
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.killed = false;
+    child.kill = () => { child.killed = true; return true; };
+    queueMicrotask(() => {
+      child.stdout.write("tests passed");
+      child.stdout.end();
+      child.stderr.end();
+      child.emit("close", code, null);
+    });
+    return child;
+  };
+  return { spawn, calls };
+}
+
+test("Docker runner launches only the pinned image with restrictive container settings", async (t) => {
+  const root = await import("node:fs/promises").then(async fs => {
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pond-docker-test-"));
+    await fs.mkdir(path.join(dir, "company-runtime"));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    return dir;
+  });
+  const fake = fakeSpawn();
+  const runner = createDockerSandboxRunner({ image, spawn: fake.spawn });
+  const result = await runner.runTests({
+    agentId: "J1", workspaceRoot: root,
+    workspace: "company-runtime", command: "npm test"
+  });
+  assert.equal(runner.isolationVerified, true);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.output, "tests passed");
+  const call = fake.calls[0];
+  assert.equal(call.binary, "docker");
+  assert.equal(call.options.shell, false);
+  assert.equal(call.args.includes("--network=none"), true);
+  assert.equal(call.args.includes("--read-only"), true);
+  assert.equal(call.args.includes("--cap-drop=ALL"), true);
+  assert.equal(call.args.includes("--pull=never"), true);
+  assert.equal(call.args.includes(image), true);
+  assert.equal(call.args.at(-1), "test");
+  assert.equal(call.args.some((arg) => arg.includes("GEMINI_API_KEY")), false);
+});
+
+test("Docker runner rejects unapproved commands and workspaces before launching a process", async () => {
+  const fake = fakeSpawn();
+  const runner = createDockerSandboxRunner({ image, spawn: fake.spawn });
+  await assert.rejects(runner.runTests({
+    agentId: "J1", workspaceRoot: "/tmp", workspace: "company-runtime",
+    command: "npm test && curl example.com"
+  }), /not approved/);
+  assert.equal(fake.calls.length, 0);
+});
+
+test("Docker runner requires an image pinned by digest", () => {
+  assert.throws(() => createDockerSandboxRunner({ image: "node:22" }), /pinned by sha256 digest/);
+});
+
+test("Docker runner propagates nonzero test exit codes", async (t) => {
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "pond-docker-fail-"));
+  await fs.mkdir(path.join(root, "company-runtime"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const fake = fakeSpawn({ code: 7 });
+  const runner = createDockerSandboxRunner({ image, spawn: fake.spawn });
+  const result = await runner.runTests({
+    agentId: "S5", workspaceRoot: root,
+    workspace: "company-runtime", command: "npm test"
+  });
+  assert.equal(result.exitCode, 7);
+});
