@@ -32,7 +32,7 @@ test("inserts an audit event using a stable primary-key idempotency key", async 
   const writer = createD1AuditWriter({ db, now: () => new Date("2026-12-30T12:00:00.000Z") });
   assert.deepEqual(await writer.audit(event), { status: "appended", eventId: event.eventId });
   assert.match(db.calls[0].sql, /INSERT INTO company_audit_events/);
-  assert.match(db.calls[0].sql, /ON CONFLICT\\(event_id\\) DO NOTHING/);
+  assert.match(db.calls[0].sql, /ON CONFLICT\(event_id\) DO NOTHING/);
   assert.equal(db.calls[0].args[0], event.eventId);
   assert.equal(db.calls[0].args[1], event.workdayId);
   assert.equal(db.calls[0].args[5], "2026-12-30");
