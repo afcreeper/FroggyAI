@@ -72,12 +72,20 @@ export async function processAgentTask({
   } catch (error) {
     if (leaseLost || error instanceof TaskLeaseLostError) throw new TaskLeaseLostError();
     try {
-      await state.finishTask(taskId, {
+      const persisted = await state.finishTask(taskId, {
         workerId,
         status: "failed",
         resultSummary: "Task executor failed; detailed diagnostics remain in the trusted backend.",
         now: now().toISOString()
       });
+      if (persisted?.status === "queued") {
+        return {
+          status: "retry_queued",
+          nextAttemptAt: persisted.next_attempt_at || null,
+          attemptCount: persisted.attempt_count,
+          maxAttempts: persisted.max_attempts
+        };
+      }
       return { status: "failed" };
     } catch {
       log("Could not persist Company task failure; its lease will expire for recovery.");
