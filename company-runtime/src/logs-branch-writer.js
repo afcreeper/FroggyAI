@@ -55,11 +55,6 @@ function validateEvent(event) {
   return { safe, line };
 }
 
-function enqueue(previous, operation) {
-  const next = previous.then(operation, operation);
-  return next.catch(() => {});
-}
-
 /**
  * Backend-only append writer. The storage adapter must implement atomic
  * compare-and-swap against the current blob/version SHA across all processes.
@@ -118,14 +113,11 @@ export function createLogsBranchWriter({
     append(event) {
       const operation = () => append(event);
       const result = queue.then(operation, operation);
-      queue = enqueue(queue, operation);
+      queue = result.catch(() => {});
       return result;
     },
     audit(event) {
-      return this.append({
-        ...event,
-        eventId: event.eventId || event.event_id || `${event.taskId || "task"}:${event.agentId || "unknown"}:${event.event || "event"}:${now().getTime()}`
-      });
+      return append(event);
     }
   });
 }
