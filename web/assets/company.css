@@ -1,0 +1,215 @@
+:root {
+  --bg: #0b110e;
+  --surface: #121b16;
+  --surface-alt: #18251e;
+  --border: #273a30;
+  --text: #e7f2eb;
+  --muted: #93aba0;
+  --accent: #4ade80;
+  --accent-ink: #072011;
+  --warn: #eab308;
+  --danger: #f87171;
+  --info: #60a5fa;
+  --radius: 12px;
+  --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body.light-mode {
+  --bg: #f4f7f5;
+  --surface: #ffffff;
+  --surface-alt: #ebf1ed;
+  --border: #d2ddd6;
+  --text: #102018;
+  --muted: #52685b;
+  --accent: #16a34a;
+  --accent-ink: #ffffff;
+  --warn: #a16207;
+  --danger: #dc2626;
+  --info: #2563eb;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  line-height: 1.5;
+}
+
+.hidden { display: none !important; }
+.muted { color: var(--muted); font-size: 13px; margin: 0; }
+
+.console-shell {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 18px 48px;
+  display: grid;
+  gap: 16px;
+}
+
+.console-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-mark {
+  display: grid; place-items: center;
+  width: 44px; height: 44px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 22px;
+}
+.brand h1 { margin: 0; font-size: 20px; }
+.subtitle { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.header-actions { display: flex; align-items: center; gap: 10px; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+.card h2 { margin: 0 0 8px; font-size: 16px; }
+
+.connect-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  align-items: end;
+}
+label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+input, textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+}
+input:focus, textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.connect-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.btn {
+  padding: 9px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn-primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.btn-ghost { background: var(--surface-alt); color: var(--text); }
+.btn-danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+
+.banner {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+.banner.is-error { border-color: var(--danger); color: var(--danger); }
+.banner.is-ok { border-color: var(--accent); color: var(--accent); }
+
+main { display: grid; gap: 16px; }
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+.stat-card { display: grid; gap: 4px; }
+.stat-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.stat-value { font-size: 20px; }
+
+.controls-header, .section-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.control-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.plan-objective { flex: 1 1 320px; }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+.pill-muted { color: var(--muted); background: var(--surface-alt); }
+.pill-active { color: var(--accent); border-color: var(--accent); }
+.pill-warn { color: var(--warn); border-color: var(--warn); }
+.pill-danger { color: var(--danger); border-color: var(--danger); }
+.pill-info { color: var(--info); border-color: var(--info); }
+
+.agents-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.agent-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+}
+.agent-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.agent-name { font-weight: 700; font-size: 14px; }
+.agent-role { font-size: 12px; color: var(--muted); }
+.agent-tools { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+
+.counter-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.table-wrap { overflow-x: auto; }
+.tasks-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tasks-table th, .tasks-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.tasks-table th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.task-summary { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.mono { font-family: var(--mono); font-size: 12px; }
+
+.events-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.event-row {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 4px;
+}
+.event-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.event-msg { font-size: 13px; overflow-wrap: anywhere; }
+.empty-state { padding: 14px 0 4px; text-align: center; }
+
+@media (max-width: 600px) {
+  .console-shell { padding: 14px 12px 36px; }
+  .control-buttons, .connect-buttons { width: 100%; }
+  .control-buttons .btn, .connect-buttons .btn { flex: 1 1 auto; }
+}

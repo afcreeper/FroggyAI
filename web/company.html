@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>The Pond — FroggyAI Company Console</title>
+  <link rel="stylesheet" href="assets/company.css" />
+</head>
+<body>
+  <div class="console-shell">
+    <header class="console-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">🐸</span>
+        <div>
+          <h1>The Pond</h1>
+          <p class="subtitle">FroggyAI Multi-Agent Company Console · Tod (powered by Gemini)</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="connection-badge" class="pill pill-muted">Not connected</span>
+        <button id="theme-toggle" type="button" class="btn btn-ghost">Light theme</button>
+      </div>
+    </header>
+
+    <section id="auth-panel" class="card">
+      <h2>Connect to The Pond API</h2>
+      <p class="muted">Enter your Render Company API base URL and workflow bearer token. Credentials are kept in memory / session storage for this tab only and are never sent to agents.</p>
+      <form id="connect-form" class="connect-grid" autocomplete="off">
+        <label>
+          <span>Company API URL (HTTPS)</span>
+          <input id="api-url" type="url" placeholder="https://your-pond-api.onrender.com" required />
+        </label>
+        <label>
+          <span>Workflow Bearer Token</span>
+          <input id="api-token" type="password" placeholder="COMPANY_WORKFLOW_TOKEN" required />
+        </label>
+        <label>
+          <span>Workday ID (optional, IST)</span>
+          <input id="workday-filter" type="text" placeholder="YYYY-MM-DD (defaults to today)" pattern="\d{4}-\d{2}-\d{2}" />
+        </label>
+        <div class="connect-buttons">
+          <button type="submit" class="btn btn-primary">Connect &amp; Load</button>
+          <button id="disconnect-btn" type="button" class="btn btn-ghost hidden">Disconnect</button>
+        </div>
+      </form>
+      <p id="status-banner" class="banner hidden" role="status" aria-live="polite"></p>
+    </section>
+
+    <main id="console-main" class="hidden">
+      <section class="summary-grid">
+        <article class="card stat-card">
+          <span class="stat-label">Tod (Boss · Gemini)</span>
+          <strong id="tod-status" class="stat-value">—</strong>
+          <small id="tod-meta" class="muted">—</small>
+        </article>
+        <article class="card stat-card">
+          <span class="stat-label">Workday Status</span>
+          <strong id="workday-status" class="stat-value">—</strong>
+          <small id="workday-meta" class="muted">—</small>
+        </article>
+        <article class="card stat-card">
+          <span class="stat-label">Session Timing</span>
+          <strong id="timing-elapsed" class="stat-value">—</strong>
+          <small id="timing-meta" class="muted">2h minimum · 5h review checkpoint</small>
+        </article>
+        <article class="card stat-card">
+          <span class="stat-label">Active Agents</span>
+          <strong id="agent-counts" class="stat-value">0 / 15</strong>
+          <small id="recovery-meta" class="muted">No active recovery</small>
+        </article>
+      </section>
+
+      <section class="card controls-card">
+        <div class="controls-header">
+          <h2>Administrative Controls</h2>
+          <div class="control-buttons">
+            <button id="refresh-btn" type="button" class="btn btn-ghost">Refresh</button>
+            <button id="gemini-check-btn" type="button" class="btn btn-ghost">Check Gemini</button>
+            <button id="shutdown-review-btn" type="button" class="btn btn-danger">Request Shutdown Review</button>
+          </div>
+        </div>
+        <form id="plan-form" class="plan-form">
+          <label class="plan-objective">
+            <span>Workday Objective for Tod's Real Gemini Task Planner</span>
+            <textarea id="plan-objective" rows="2" maxlength="4000" placeholder="Describe the concrete development objective for Tod to break into dependency-aware tasks…" required></textarea>
+          </label>
+          <button id="plan-submit-btn" type="submit" class="btn btn-primary">Ask Tod to Plan Tasks</button>
+        </form>
+        <p id="action-feedback" class="banner hidden" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="card">
+        <div class="section-header">
+          <h2>The Pond Roster (15 Execution Agents)</h2>
+          <span class="muted">Statuses loaded live from D1</span>
+        </div>
+        <div id="agents-grid" class="agents-grid"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-header">
+          <h2>Tasks &amp; Dependencies</h2>
+          <div id="task-counters" class="counter-strip"></div>
+        </div>
+        <div class="table-wrap">
+          <table class="tasks-table">
+            <thead>
+              <tr>
+                <th>Priority</th>
+                <th>Task</th>
+                <th>Assignee</th>
+                <th>Dependencies</th>
+                <th>Attempts</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="tasks-tbody"></tbody>
+          </table>
+        </div>
+        <p id="tasks-empty" class="muted empty-state">No tasks recorded for this workday.</p>
+      </section>
+
+      <section class="card">
+        <div class="section-header">
+          <h2>Recent Observable Activity</h2>
+          <span class="muted">Exact recorded events from D1 (no hidden reasoning)</span>
+        </div>
+        <ul id="events-list" class="events-list"></ul>
+        <p id="events-empty" class="muted empty-state">No observable events recorded for this workday.</p>
+      </section>
+    </main>
+  </div>
+  <script src="assets/company.js"></script>
+</body>
+</html>

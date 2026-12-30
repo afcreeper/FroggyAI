@@ -83,6 +83,10 @@ export function createCompanyStateClient({
         idempotencyKey: event.event_id
       }
     ),
+    listEvents: (workdayId, { limit = 100 } = {}) => {
+      const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(200, limit)) : 100;
+      return request(`/api/company/state/workdays/${encodeURIComponent(workdayId)}/events?limit=${safeLimit}`);
+    },
     updateWorkday: (workdayId, patch, expectedVersion) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}`,
       {

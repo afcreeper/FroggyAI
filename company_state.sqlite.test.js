@@ -323,3 +323,30 @@ test("failed tasks use capped retry backoff and become terminal after max attemp
     assert.equal(terminal.next_attempt_at, null);
   } finally { db.close(); }
 });
+
+test("GET events returns persisted observable events newest-first with bounded limit", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await call(db, "/api/company/state/workdays/2026-12-29/events", {
+      method: "POST",
+      body: { event_id: "evt-1", type: "tod_wake_announcement", speaker: "Tod", message: "Wake started." }
+    });
+    await call(db, "/api/company/state/workdays/2026-12-29/events", {
+      method: "POST",
+      body: { event_id: "evt-2", type: "wake_sequence_completed", speaker: "Tod", message: "All 15 active." }
+    });
+    const res = await call(db, "/api/company/state/workdays/2026-12-29/events?limit=1");
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.events.length, 1);
+    assert.equal(body.events[0].event_id, "evt-2");
+
+    const allRes = await call(db, "/api/company/state/workdays/2026-12-29/events");
+    assert.equal((await allRes.json()).events.length, 2);
+
+    const missing = await call(db, "/api/company/state/workdays/2026-12-31/events");
+    assert.equal(missing.status, 404);
+  } finally { db.close(); }
+});
+

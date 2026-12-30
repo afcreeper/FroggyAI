@@ -202,4 +202,39 @@ This poller is not yet connected to the Render worker loop. It requires an expli
 
 `src/tod-task-planner.js` composes Tod's structured Gemini task-plan request with the durable Company state client. It supplies the complete 15-agent role roster and a bounded summary of existing work, validates task IDs, assignments, priorities, attempt limits, dependency references, and cycles, then persists tasks in topological dependency order. Each planned task uses a stable per-workday idempotency key, so a repeated plan submission does not intentionally create duplicate queue entries.
 
-This module only creates durable queued task records. It does not wake agents, run repository tools, approve code, or claim tasks were completed. It is not yet connected to a public API route or the Render worker loop; a trusted orchestration entry point and explicit workday objective are still required. Existing state API authorization and approved-active-workday checks remain authoritative.
+This module only creates durable queued task records. It does not wake agents, run repository tools, approve code, or claim tasks were completed. It is now wired into the authenticated `POST /api/company/plan` endpoint on the Render Web Service (active, approved workdays only), deduplicates normalized titles against existing `queued`/`running`/`completed` tasks, includes failed-task summaries for Tod re-planning, and persists a `workday_plan_created` observable event.
+
+
+## Completed integration slice (`company-runtime-integration`)
+
+- **Fixed baseline bugs:**
+  - `src/gemini-boss.js`: corrected double-escaped `/^\d{4}-\d{2}-\d{2}$/` regex in `requestTodTaskPlan` and `\n` join in `requestShutdownDecision`; added bounded failure summaries (`result_summary`, `attempt_count`, `max_attempts`) to Tod's planning context for re-planning.
+  - `src/worker.js`: aligned task polling gate with `company_state.js` (`workday.status === "active" && workday.decision === "approved" && !workday.shutdown_started_at`) so polling works against real D1 responses and pauses once shutdown begins.
+  - `src/server.js`: `/api/company/wakeup` now returns both `decision` (`"approved" | "denied"`, matching `.github/workflows/company-wakeup.yml`) and `status`; `/healthz` reports honest `orchestration`, `gemini_configured`, `state_api_configured`, and `logs_archive_configured` flags.
+  - `src/logs-branch-writer.js`: routed `audit()` through the serialized in-process queue (fixing concurrent write races), expanded `ALLOWED_EVENTS` to cover workday lifecycle, task transitions, and patch reviews, allowed `Tod`/`system` actor IDs, and expanded credential redaction (`sk-`, `github_pat_`, `cookie`, `private_key`).
+  - `src/github-logs-storage-adapter.js`: returns the created blob `sha` from `createFile` when provided.
+  - `src/agent-execution-service.js`: uses monotonic per-execution deterministic sequence prefixes on audit event IDs.
+- **Controlled patch validation & review gate (`src/patch-review.js`):**
+  - Validates relative paths, UTF-8 text (no binary NUL bytes), size caps, and embedded secret patterns before accepting proposals.
+  - Flags security-sensitive paths (`auth/`, `plugins/`, `migrations/`, `.github/workflows/`, `wrangler.toml`, `worker.js`, `company_state.js`, and core security/audit modules).
+  - Enforces separation of duties: no agent may approve or verify tests on its own patch; security-sensitive patches require Kael (`S2`) approval; promotion requires Lyra (`S5`) approval plus independent passing sandboxed test results.
+- **State API & Console endpoints:**
+  - `company_state.js` + `src/state-client.js`: added authenticated `GET /api/company/state/workdays/:workday_id/events?limit=1..200` returning newest-first observable events.
+  - `GET /api/company/console`: authenticated live Company Console view (Tod status, workday timing/2h minimum/5h checkpoint, all 15 agents, tasks & dependencies & counts, recent D1 events, recovery status; zero fake data).
+  - `POST /api/company/plan`: authenticated Tod real-Gemini planning endpoint (active, approved workdays only; deduplicates titles).
+  - `POST /api/company/shutdown`: authenticated shutdown review endpoint enforcing the 2-hour minimum, 5-hour checkpoint, and resumable reverse-order transitions.
+  - Optional exact-origin CORS via `COMPANY_CONSOLE_ORIGIN` (never `*`).
+- **Company Console UI (`web/company.html`, `web/assets/company.js`, `web/assets/company.css`):**
+  - Separate from the normal FroggyAI chatbot (`Gemma 4 26B A4B` untouched). Pure DOM (`zero innerHTML`), responsive dark/light theme, session-scoped auth token entry, live D1 data only.
+
+## Remaining external configuration (not yet activated in production)
+
+Do **not** activate live agents until each item below is provisioned and reviewed by the human owner:
+
+1. **D1 migrations:** apply `migrations/0004_company_runtime.sql` through `migrations/0008_company_task_retries.sql` to `froggyai-memory` (not applied by this branch).
+2. **Cloudflare Worker routing:** deploy the branch containing `company_state.js` only after owner approval, with `COMPANY_STATE_API_TOKEN` configured as a Worker secret.
+3. **Render secrets / env vars (names only):** `COMPANY_WORKFLOW_TOKEN`, `GEMINI_API_KEY`, `GEMINI_MODEL` (optional), `COMPANY_STATE_API_URL`, `COMPANY_STATE_API_TOKEN`, `COMPANY_CONSOLE_ORIGIN` (optional, exact HTTPS origin).
+4. **GitHub `logs` branch protection & App permissions:** provision a separate backend-only GitHub App/token restricted to contents write on the `logs` branch, enable branch protection preventing force-pushes/deletions, and wire its client into `createGitHubLogsAuditWriter()`.
+5. **Agent execution infrastructure:** provision isolated per-agent workspace roots, durable `proposalStore` (backed by `createPatchReviewStore` + durable storage), and a real container/VM-isolated `sandboxRunner` (never an unsandboxed child process in Render).
+6. **GitHub Actions wake-up variables:** set `COMPANY_WAKEUP_URL` (repository variable) and `COMPANY_WORKFLOW_TOKEN` (repository secret) to enable the 08:00 Asia/Kolkata daily schedule (`30 2 * * *` UTC).
+

@@ -17,7 +17,10 @@ test("health endpoint reports orchestration is not connected", async () => {
     assert.deepEqual(await response.json(), {
       status: "ok",
       service: "froggyai-company-runtime",
-      orchestration: "not_connected"
+      orchestration: "not_connected",
+      gemini_configured: false,
+      state_api_configured: false,
+      logs_archive_configured: false
     });
   });
 });

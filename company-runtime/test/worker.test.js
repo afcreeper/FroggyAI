@@ -91,7 +91,7 @@ test("background worker polls active workday tasks only when a trusted execution
   const logs = [];
   let stop = false;
   const state = {
-    async getWorkday() { return { status: "active", approved: true }; },
+    async getWorkday() { return { status: "active", decision: "approved" }; },
     async listTasks() {
       return { tasks: [{ task_id: "task-1", assigned_agent_id: "J1", status: "queued" }] };
     },

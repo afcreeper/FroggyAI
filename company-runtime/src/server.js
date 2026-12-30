@@ -1,9 +1,13 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { requestTodReply, requestWorkdayDecision } from "./gemini-boss.js";
+import { requestShutdownDecision, requestTodReply, requestWorkdayDecision } from "./gemini-boss.js";
 import { createCompanyStateClient } from "./state-client.js";
-import { runWakeSequence } from "./wake-orchestrator.js";
+import { getWorkdayId, runWakeSequence } from "./wake-orchestrator.js";
+import { runShutdownSequence } from "./shutdown-orchestrator.js";
+import { createTodTaskPlan } from "./tod-task-planner.js";
+import { listAgentProfiles } from "./agent-profiles.js";
+import { COMPANY_AGENTS, MINIMUM_WORK_DURATION_MS, TARGET_WORK_DURATION_MS, getWorkdayTiming } from "./workday-policy.js";
 
 function authorized(request, expectedToken) {
   if (!expectedToken) return false;
@@ -15,15 +19,28 @@ function authorized(request, expectedToken) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-function json(response, status, body) {
+function corsHeaders(request, env) {
+  const allowed = String(env.COMPANY_CONSOLE_ORIGIN || "").trim();
+  const origin = String(request.headers.origin || "").trim();
+  if (!allowed || !origin || origin !== allowed) return {};
+  return {
+    "access-control-allow-origin": allowed,
+    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "vary": "origin"
+  };
+}
+
+function json(response, status, body, extraHeaders = {}) {
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store"
+    "cache-control": "no-store",
+    ...extraHeaders
   });
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request, maxBytes = 4096) {
+async function readJson(request, maxBytes = 16384) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -35,34 +52,207 @@ async function readJson(request, maxBytes = 4096) {
   catch { throw Object.assign(new Error("Request body must be valid JSON."), { status: 400 }); }
 }
 
+function buildStateClient(env, dependencies) {
+  if (dependencies.state) return dependencies.state;
+  if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) {
+    throw Object.assign(new Error("Company durable state API is not configured; no workday was modified."), { status: 503 });
+  }
+  return createCompanyStateClient({
+    baseUrl: env.COMPANY_STATE_API_URL,
+    token: env.COMPANY_STATE_API_TOKEN
+  });
+}
+
+function resolveRequestedWorkdayId(rawId, fallbackDate) {
+  if (rawId === undefined || rawId === null || rawId === "") {
+    return getWorkdayId(fallbackDate, "Asia/Kolkata");
+  }
+  if (typeof rawId !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rawId)) {
+    throw Object.assign(new Error("workday_id must use YYYY-MM-DD."), { status: 400 });
+  }
+  return rawId;
+}
+
+function summarizeTasks(tasks) {
+  const completedIds = new Set(tasks.filter((task) => task.status === "completed").map((task) => task.task_id));
+  const counts = { total: tasks.length, queued: 0, running: 0, completed: 0, failed: 0, blocked: 0 };
+  for (const task of tasks) {
+    if (task.status === "completed") counts.completed += 1;
+    else if (task.status === "running") counts.running += 1;
+    else if (task.status === "failed") counts.failed += 1;
+    else if (task.status === "queued") {
+      const deps = Array.isArray(task.depends_on) ? task.depends_on : [];
+      if (deps.some((id) => !completedIds.has(id))) counts.blocked += 1;
+      else counts.queued += 1;
+    }
+  }
+  return counts;
+}
+
+const PROTECTED_ROUTES = new Set([
+  "/api/company/wakeup",
+  "/api/company/gemini-check",
+  "/api/company/tod-chat",
+  "/api/company/console",
+  "/api/company/plan",
+  "/api/company/shutdown"
+]);
+
 export function createCompanyServer(env = process.env, dependencies = {}) {
   const decide = dependencies.decide || requestWorkdayDecision;
+  const shutdownDecide = dependencies.shutdownDecide || requestShutdownDecision;
+  const nowFn = dependencies.now || (() => new Date());
+
   return createServer(async (request, response) => {
     const url = new URL(request.url || "/", "http://localhost");
-    if (request.method === "GET" && url.pathname === "/healthz") {
-      return json(response, 200, { status: "ok", service: "froggyai-company-runtime", orchestration: "not_connected" });
+    const extraHeaders = corsHeaders(request, env);
+    if (request.method === "OPTIONS" && PROTECTED_ROUTES.has(url.pathname)) {
+      response.writeHead(204, extraHeaders);
+      return response.end();
     }
-    if (request.method !== "POST" || !["/api/company/wakeup", "/api/company/gemini-check", "/api/company/tod-chat"].includes(url.pathname)) {
-      return json(response, 404, { error: "Not found." });
+
+    const stateConfigured = Boolean(dependencies.state || (env.COMPANY_STATE_API_URL && env.COMPANY_STATE_API_TOKEN));
+    const geminiConfigured = Boolean(env.GEMINI_API_KEY?.trim());
+
+    if (request.method === "GET" && url.pathname === "/healthz") {
+      return json(response, 200, {
+        status: "ok",
+        service: "froggyai-company-runtime",
+        orchestration: stateConfigured && geminiConfigured ? "connected" : "not_connected",
+        gemini_configured: geminiConfigured,
+        state_api_configured: stateConfigured,
+        logs_archive_configured: Boolean(dependencies.audit)
+      }, extraHeaders);
+    }
+
+    const isConsoleGet = request.method === "GET" && url.pathname === "/api/company/console";
+    const isProtectedPost = request.method === "POST" && PROTECTED_ROUTES.has(url.pathname) && url.pathname !== "/api/company/console";
+    if (!isConsoleGet && !isProtectedPost) {
+      return json(response, 404, { error: "Not found." }, extraHeaders);
     }
     if (!authorized(request, env.COMPANY_WORKFLOW_TOKEN)) {
-      return json(response, 401, { error: "Unauthorized." });
+      return json(response, 401, { error: "Unauthorized." }, extraHeaders);
     }
+
     try {
+      // Authenticated live Company Console view backed strictly by durable D1 state.
+      if (isConsoleGet) {
+        const state = buildStateClient(env, dependencies);
+        const now = nowFn();
+        const workdayId = resolveRequestedWorkdayId(url.searchParams.get("workday_id"), now);
+        let workday = null;
+        try {
+          workday = await state.getWorkday(workdayId);
+        } catch (error) {
+          if (error?.status !== 404) throw error;
+        }
+        const profiles = listAgentProfiles();
+        const statusByAgent = new Map(
+          Array.isArray(workday?.agents)
+            ? workday.agents.map((agent) => [agent.agent_id, agent.status])
+            : []
+        );
+        const agents = profiles.map((profile, index) => ({
+          id: profile.id,
+          name: profile.name,
+          role: profile.role,
+          objective: profile.objective,
+          allowed_tools: profile.allowedTools,
+          sequence: index + 1,
+          status: statusByAgent.get(profile.id) || "idle"
+        }));
+
+        let tasks = [];
+        let events = [];
+        if (workday) {
+          const listedTasks = await state.listTasks(workdayId).catch((error) => {
+            if (error?.status === 404) return { tasks: [] };
+            throw error;
+          });
+          tasks = Array.isArray(listedTasks) ? listedTasks : (listedTasks?.tasks || []);
+          if (typeof state.listEvents === "function") {
+            const listedEvents = await state.listEvents(workdayId, { limit: 100 }).catch((error) => {
+              if (error?.status === 404) return { events: [] };
+              throw error;
+            });
+            events = Array.isArray(listedEvents) ? listedEvents : (listedEvents?.events || []);
+          }
+        }
+
+        let timing = null;
+        if (workday?.started_at) {
+          try { timing = getWorkdayTiming(workday.started_at, now); } catch { timing = null; }
+        }
+
+        return json(response, 200, {
+          company: "The Pond",
+          timezone: "Asia/Kolkata",
+          workday_id: workdayId,
+          tod: {
+            name: "Tod",
+            provider: "Gemini",
+            model: env.GEMINI_MODEL || "gemini-2.5-flash",
+            configured: geminiConfigured,
+            status: !geminiConfigured
+              ? "unconfigured"
+              : !workday
+                ? "awaiting_wakeup"
+                : workday.shutdown_started_at && workday.status !== "shutdown"
+                  ? "shutting_down"
+                  : workday.status
+          },
+          workday: workday
+            ? {
+                workday_id: workday.workday_id,
+                decision: workday.decision,
+                reason: workday.reason || "",
+                status: workday.status,
+                started_at: workday.started_at || null,
+                shutdown_started_at: workday.shutdown_started_at || null,
+                version: workday.version ?? null,
+                minimum_duration_ms: MINIMUM_WORK_DURATION_MS,
+                target_review_ms: TARGET_WORK_DURATION_MS,
+                timing
+              }
+            : null,
+          agents,
+          agent_counts: {
+            total: COMPANY_AGENTS.length,
+            active: agents.filter((agent) => agent.status === "active").length,
+            idle: agents.filter((agent) => agent.status !== "active").length
+          },
+          task_counts: summarizeTasks(tasks),
+          tasks,
+          events,
+          recovery: {
+            shutdown_in_progress: Boolean(workday?.shutdown_started_at && workday?.status !== "shutdown"),
+            wake_in_progress: Boolean(workday?.status === "waking")
+          }
+        }, extraHeaders);
+      }
+
       let requestBody;
       if (url.pathname === "/api/company/wakeup") {
         requestBody = await readJson(request);
         if (requestBody?.trigger !== "scheduled" || requestBody?.source !== "github-actions" || requestBody?.include_weekends !== true) {
-          return json(response, 400, { error: "Invalid wake-up trigger." });
+          return json(response, 400, { error: "Invalid wake-up trigger." }, extraHeaders);
         }
       } else if (url.pathname === "/api/company/tod-chat") {
         requestBody = await readJson(request);
         if (typeof requestBody?.message !== "string" || !requestBody.message.trim()) {
-          return json(response, 400, { error: "Tod test chat requires a non-empty message." });
+          return json(response, 400, { error: "Tod test chat requires a non-empty message." }, extraHeaders);
         }
+      } else if (url.pathname === "/api/company/plan") {
+        requestBody = await readJson(request);
+        if (typeof requestBody?.objective !== "string" || !requestBody.objective.trim()) {
+          return json(response, 400, { error: "Planning requires a non-empty objective." }, extraHeaders);
+        }
+      } else if (url.pathname === "/api/company/shutdown") {
+        requestBody = await readJson(request).catch(() => ({}));
       }
-      if (!env.GEMINI_API_KEY?.trim()) {
-        return json(response, 503, { error: "GEMINI_API_KEY is missing from the Render service environment." });
+
+      if (!geminiConfigured) {
+        return json(response, 503, { error: "GEMINI_API_KEY is missing from the Render service environment." }, extraHeaders);
       }
 
       // Test conversation with Tod; this route never activates agents or changes workday state.
@@ -80,7 +270,7 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           provider: "Gemini",
           reply,
           agents_changed: false
-        });
+        }, extraHeaders);
       }
 
       // This authenticated diagnostic verifies the Gemini credential without changing agent state.
@@ -88,7 +278,7 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
         const result = await decide({
           apiKey: env.GEMINI_API_KEY,
           model: env.GEMINI_MODEL,
-          date: new Date()
+          date: nowFn()
         });
         return json(response, 200, {
           status: "connected",
@@ -98,20 +288,66 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
           decision_preview: result.decision,
           reason: result.reason,
           agents_changed: false
-        });
+        }, extraHeaders);
       }
 
-      const body = requestBody;
-      if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) {
-        return json(response, 503, { error: "Company durable state API is not configured; no workday was started." });
+      const state = buildStateClient(env, dependencies);
+      const now = nowFn();
+
+      if (url.pathname === "/api/company/plan") {
+        const workdayId = resolveRequestedWorkdayId(requestBody?.workday_id, now);
+        const workday = await state.getWorkday(workdayId);
+        if (workday?.status !== "active" || workday?.decision !== "approved" || workday?.shutdown_started_at) {
+          return json(response, 409, { error: "Tasks can only be planned for an active, approved workday." }, extraHeaders);
+        }
+        const plan = await (dependencies.plan || createTodTaskPlan)({
+          state,
+          apiKey: env.GEMINI_API_KEY,
+          model: env.GEMINI_MODEL,
+          workdayId,
+          objective: requestBody.objective.trim(),
+          repositoryContext: typeof requestBody.repository_context === "string" ? requestBody.repository_context : "",
+          audit: dependencies.audit || null
+        });
+        return json(response, 200, {
+          status: "planned",
+          workday_id: workdayId,
+          summary: plan.summary,
+          planned_count: plan.plannedCount,
+          persisted_tasks: plan.persistedTasks,
+          skipped_duplicates: plan.skippedDuplicates || []
+        }, extraHeaders);
       }
-      const state = dependencies.state || createCompanyStateClient({
-        baseUrl: env.COMPANY_STATE_API_URL,
-        token: env.COMPANY_STATE_API_TOKEN
-      });
+
+      if (url.pathname === "/api/company/shutdown") {
+        const workdayId = resolveRequestedWorkdayId(requestBody?.workday_id, now);
+        const result = await runShutdownSequence({
+          state,
+          workdayId,
+          now,
+          reviewRequested: true,
+          decide: ({ workday, timing }) => shutdownDecide({
+            apiKey: env.GEMINI_API_KEY,
+            model: env.GEMINI_MODEL,
+            workday,
+            workdayId,
+            now,
+            timing
+          })
+        });
+        return json(response, 200, {
+          status: result.status,
+          workday_id: result.workdayId,
+          reason: result.reason || "",
+          agents_changed: result.agentsChanged,
+          resumed: Boolean(result.resumed),
+          timing: result.timing || null
+        }, extraHeaders);
+      }
+
       const result = await runWakeSequence({
         state,
-        date: new Date(),
+        date: now,
         timeZone: "Asia/Kolkata",
         decide: ({ date, timeZone }) => decide({
           apiKey: env.GEMINI_API_KEY,
@@ -121,13 +357,15 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
         })
       });
       return json(response, 200, {
+        decision: result.status === "denied" ? "denied" : "approved",
         status: result.status,
         workday_id: result.workdayId,
-        reason: result.reason,
-        agents_changed: result.agentsChanged
-      });
+        reason: result.reason || "",
+        agents_changed: result.agentsChanged,
+        resumed: Boolean(result.resumed)
+      }, extraHeaders);
     } catch (error) {
-      return json(response, error.status || 502, { error: error.message || "Company request failed." });
+      return json(response, error.status || 502, { error: error.message || "Company request failed." }, extraHeaders);
     }
   });
 }

@@ -83,9 +83,9 @@ export async function runCompanyWorker({
       if (executionService) {
         const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
         const workday = await state.getWorkday(workdayId);
-        if (workday?.status === "active" && workday?.approved === true) {
+        if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at) {
           const taskResults = await processPendingAgentTasks({ state, executionService, workdayId, workerId, log });
-          if (taskResults.some((item) => item.status === "completed" || item.status === "failed" || item.status === "error")) {
+          if (taskResults.some((item) => item.status === "completed" || item.status === "failed" || item.status === "error" || item.status === "retry_queued")) {
             log(`Processed ${taskResults.length} eligible Company task(s).`);
           }
         }

@@ -48,13 +48,13 @@ export function createGitHubLogsStorageAdapter({ client }) {
       }
       try {
         if (expectedSha === null) {
-          await client.createFile({
+          const created = await client.createFile({
             path,
             content,
             message,
             branch: LOGS_BRANCH
           });
-          return { status: "success" };
+          return { status: "success", ...(created?.content_sha || created?.sha ? { sha: created.content_sha || created.sha } : {}) };
         }
         if (typeof expectedSha !== "string" || !expectedSha) {
           throw new TypeError("A valid expected archive SHA is required.");

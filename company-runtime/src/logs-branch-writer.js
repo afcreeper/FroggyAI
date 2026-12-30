@@ -7,7 +7,16 @@ const ALLOWED_EVENTS = new Set([
   "agent_tool_call",
   "agent_tool_result",
   "agent_task_finished",
-  "agent_task_failed"
+  "agent_task_failed",
+  "task_status_changed",
+  "patch_proposed",
+  "patch_reviewed",
+  "workday_wake_announced",
+  "workday_wake_completed",
+  "workday_plan_created",
+  "workday_shutdown_announced",
+  "workday_shutdown_completed",
+  "decision_recorded"
 ]);
 
 function redactString(value) {
@@ -15,7 +24,9 @@ function redactString(value) {
     .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, "$1[REDACTED]")
     .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\s*[:=]\s*)["']?[^\s"'&,;]+/gi, "$1[REDACTED]")
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_GEMINI_KEY]")
-    .replace(/gh[pousr]_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]");
+    .replace(/gh[pousr]_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]")
+    .replace(/github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]")
+    .replace(/sk-[A-Za-z0-9_-]{16,}/g, "[REDACTED_API_KEY]");
 }
 
 function sanitize(value, depth = 0) {
@@ -26,7 +37,7 @@ function sanitize(value, depth = 0) {
   if (value && typeof value === "object") {
     const output = {};
     for (const [key, item] of Object.entries(value).slice(0, 100)) {
-      if (/^(?:api[_-]?key|token|authorization|password|secret|credential)$/i.test(key)) {
+      if (/^(?:api[_-]?key|token|authorization|password|secret|credential|cookie|private_key)$/i.test(key)) {
         output[key] = "[REDACTED]";
       } else {
         output[key] = sanitize(item, depth + 1);
@@ -44,7 +55,7 @@ function validateEvent(event) {
   if (typeof event.eventId !== "string" || !/^[a-zA-Z0-9:_-]{1,180}$/.test(event.eventId)) {
     throw new TypeError("A stable eventId is required for audit idempotency.");
   }
-  if (typeof event.agentId !== "string" || !/^(?:M[12]|S[1-5]|J[1-8])$/.test(event.agentId)) {
+  if (typeof event.agentId !== "string" || !/^(?:M[12]|S[1-5]|J[1-8]|Tod|system)$/.test(event.agentId)) {
     throw new TypeError("A valid Pond agent ID is required.");
   }
   const safe = sanitize(event);
@@ -109,15 +120,15 @@ export function createLogsBranchWriter({
     throw new Error("Audit archive remained contended after the retry limit.");
   }
 
+  function enqueue(event) {
+    const operation = () => append(event);
+    const result = queue.then(operation, operation);
+    queue = result.catch(() => {});
+    return result;
+  }
+
   return Object.freeze({
-    append(event) {
-      const operation = () => append(event);
-      const result = queue.then(operation, operation);
-      queue = result.catch(() => {});
-      return result;
-    },
-    audit(event) {
-      return append(event);
-    }
+    append: enqueue,
+    audit: enqueue
   });
 }

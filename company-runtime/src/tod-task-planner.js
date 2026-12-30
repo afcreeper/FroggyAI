@@ -1,6 +1,10 @@
 import { requestTodTaskPlan } from "./gemini-boss.js";
 import { listAgentProfiles } from "./agent-profiles.js";
 
+function normalizeTitle(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 /**
  * Ask Tod for a structured plan, validate it, then persist tasks in dependency
  * order. This creates queue records only; it does not execute or wake agents.
@@ -12,7 +16,8 @@ export async function createTodTaskPlan({
   fetchImpl = fetch,
   workdayId,
   objective,
-  repositoryContext = ""
+  repositoryContext = "",
+  audit = null
 }) {
   if (!state || typeof state.listTasks !== "function" || typeof state.createTask !== "function") {
     throw new TypeError("A Company state client with listTasks and createTask is required.");
@@ -32,6 +37,13 @@ export async function createTodTaskPlan({
     agents: listAgentProfiles()
   });
 
+  const existingByTitle = new Map();
+  for (const existing of existingTasks) {
+    if (["queued", "running", "completed"].includes(existing.status) && existing.title && existing.task_id) {
+      existingByTitle.set(normalizeTitle(existing.title), existing);
+    }
+  }
+
   const byId = new Map(plan.tasks.map((task) => [task.local_id, task]));
   const ordered = [];
   const visited = new Set();
@@ -46,7 +58,19 @@ export async function createTodTaskPlan({
 
   const persistedByLocalId = new Map();
   const persisted = [];
+  const skippedDuplicates = [];
   for (const task of ordered) {
+    const existingMatch = existingByTitle.get(normalizeTitle(task.title));
+    if (existingMatch) {
+      persistedByLocalId.set(task.local_id, existingMatch);
+      skippedDuplicates.push({
+        task_id: existingMatch.task_id,
+        title: existingMatch.title,
+        status: existingMatch.status
+      });
+      continue;
+    }
+
     const dependencies = task.depends_on.map((id) => {
       const dependency = persistedByLocalId.get(id);
       if (!dependency) throw new Error("Task dependency was not persisted before its dependent task.");
@@ -65,6 +89,7 @@ export async function createTodTaskPlan({
       throw new Error("Company state API did not confirm a planned task.");
     }
     persistedByLocalId.set(task.local_id, response.task);
+    existingByTitle.set(normalizeTitle(response.task.title), response.task);
     persisted.push({
       task_id: response.task.task_id,
       title: response.task.title,
@@ -73,9 +98,36 @@ export async function createTodTaskPlan({
     });
   }
 
+  const eventId = `plan:${workdayId}:${existingTasks.length}:${persisted.length}`;
+  if (typeof state.appendEvent === "function") {
+    await state.appendEvent(workdayId, {
+      event_id: eventId,
+      type: "workday_plan_created",
+      speaker: "Tod",
+      message: plan.summary.slice(0, 4000),
+      payload: {
+        planned_count: plan.tasks.length,
+        persisted_count: persisted.length,
+        skipped_duplicates: skippedDuplicates.length
+      }
+    });
+  }
+  if (typeof audit === "function") {
+    await audit({
+      event: "workday_plan_created",
+      eventId,
+      agentId: "Tod",
+      workdayId,
+      summary: plan.summary,
+      persistedCount: persisted.length,
+      skippedDuplicates: skippedDuplicates.length
+    });
+  }
+
   return Object.freeze({
     summary: plan.summary,
     plannedCount: plan.tasks.length,
-    persistedTasks: persisted
+    persistedTasks: persisted,
+    skippedDuplicates
   });
 }

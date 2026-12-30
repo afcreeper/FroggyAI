@@ -24,14 +24,18 @@ export function createAgentExecutionService({
     throw new TypeError("A backend audit writer is required.");
   }
 
+  let auditSeq = 0;
   const emitAudit = async (event) => {
     const taskId = event.taskId || "unassigned";
     const agentId = event.agentId || "unknown";
     const eventType = event.event || (event.outcome ? "agent_tool_result" : "agent_tool_call");
+    const eventId = typeof event.eventId === "string" && event.eventId
+      ? event.eventId
+      : `${taskId}:${agentId}:${eventType}:${++auditSeq}:${randomUUID().slice(0, 8)}`;
     await audit({
       ...event,
       event: eventType,
-      eventId: `${taskId}:${agentId}:${randomUUID()}`,
+      eventId,
       taskId,
       agentId
     });

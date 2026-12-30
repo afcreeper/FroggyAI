@@ -129,7 +129,7 @@ export async function requestShutdownDecision({
         `Minimum duration reached: ${timing.minimumReached ? "yes" : "no"}.`,
         `Five-hour review target reached: ${timing.targetReached ? "yes" : "no"}.`,
         "Choose continue if work remains or more review is needed; choose end only when the session should close."
-      ].join("\\n") }]
+      ].join("\n") }]
     }],
     generationConfig: {
       responseMimeType: "application/json",
@@ -166,7 +166,7 @@ export async function requestTodTaskPlan({
   existingTasks = [],
   agents
 }) {
-  if (typeof workdayId !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(workdayId)) {
+  if (typeof workdayId !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(workdayId)) {
     throw new TypeError("A valid workday ID is required.");
   }
   if (typeof objective !== "string" || !objective.trim() || objective.length > 4000) {
@@ -186,7 +186,12 @@ export async function requestTodTaskPlan({
     task_id: task.task_id,
     title: task.title,
     assigned_agent_id: task.assigned_agent_id,
-    status: task.status
+    status: task.status,
+    ...(typeof task.result_summary === "string" && task.result_summary.trim()
+      ? { result_summary: task.result_summary.slice(0, 300) }
+      : {}),
+    ...(Number.isInteger(task.attempt_count) ? { attempt_count: task.attempt_count } : {}),
+    ...(Number.isInteger(task.max_attempts) ? { max_attempts: task.max_attempts } : {})
   }));
   const resultText = await callGemini({
     apiKey, model, fetchImpl,

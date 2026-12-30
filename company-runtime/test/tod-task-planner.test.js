@@ -61,7 +61,7 @@ test("Tod plan is persisted in dependency order with stable idempotency keys", a
   assert.equal(calls[0].task.title, "Instrument retries");
   assert.equal(calls[1].task.title, "Verify telemetry");
   assert.deepEqual(calls[0].task.depends_on, []);
-  assert.deepEqual(calls[1].task.depends_on, ["persisted-2"]);
+  assert.deepEqual(calls[1].task.depends_on, ["persisted-1"]);
   assert.equal(calls[0].task.idempotency_key, "tod:2026-12-30:instrument");
 });
 

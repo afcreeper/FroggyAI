@@ -9,9 +9,15 @@ on:
       - "company-runtime/**"
       - "company_state.js"
       - "company_state.test.js"
+      - "company_state.sqlite.test.js"
+      - "web/company.html"
+      - "web/assets/company.*"
       - "worker.js"
       - "migrations/0004_company_runtime.sql"
       - "migrations/0005_company_runtime_jobs.sql"
+      - "migrations/0006_company_shutdown_recovery.sql"
+      - "migrations/0007_company_tasks.sql"
+      - "migrations/0008_company_task_retries.sql"
       - ".github/workflows/company-runtime-tests.yml"
   pull_request:
     paths:

@@ -154,6 +154,30 @@ async function appendEvent(db, id, data) {
   return json({ stored: true, inserted: Boolean(result.meta?.changes) });
 }
 
+async function listEvents(db, id, rawLimit) {
+  const exists = await db.prepare("SELECT workday_id FROM company_workdays WHERE workday_id = ?").bind(id).first();
+  if (!exists) return json({ error: "Workday not found." }, 404);
+  const parsedLimit = Number(rawLimit ?? 100);
+  const limit = Number.isInteger(parsedLimit) ? Math.max(1, Math.min(200, parsedLimit)) : 100;
+  const { results = [] } = await db.prepare(
+    "SELECT event_id, workday_id, type, speaker, message, payload_json, created_at FROM company_events WHERE workday_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?"
+  ).bind(id, limit).all();
+  const events = results.map((row) => {
+    let payload = {};
+    try { payload = JSON.parse(row.payload_json || "{}"); } catch { payload = {}; }
+    return {
+      event_id: row.event_id,
+      workday_id: row.workday_id,
+      type: row.type,
+      speaker: row.speaker,
+      message: row.message,
+      payload,
+      created_at: row.created_at
+    };
+  });
+  return json({ events });
+}
+
 async function patchWorkday(db, id, data) {
   const expected = Number(data.expected_version);
   if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
@@ -450,6 +474,9 @@ export async function handleCompanyStateRequest(request, env, url) {
     if (events && !validWorkdayId(events[1])) return json({ error: "Invalid workday date." }, 400);
     if (events && request.method === "POST") {
       return await appendEvent(env.DB, events[1], await readJson(request));
+    }
+    if (events && request.method === "GET") {
+      return await listEvents(env.DB, events[1], url.searchParams.get("limit"));
     }
     return json({ error: "Company state route not found." }, 404);
   } catch (error) {
