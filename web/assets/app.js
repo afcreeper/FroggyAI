@@ -877,18 +877,6 @@
         : statuses.includes("error")
           ? "error"
           : "done";
-    const statusLabel = document.createElement("span");
-    statusLabel.className = `github-activity-state is-${overallStatus}`;
-    statusLabel.textContent = overallStatus === "running"
-      ? "In progress"
-      : overallStatus === "waiting"
-        ? "Waiting"
-        : overallStatus === "error"
-          ? "Failed"
-          : "Completed";
-
-    heading.append(statusLabel);
-
     const list = document.createElement("div");
     list.className = "github-activity-list";
     items.forEach((item) => {
