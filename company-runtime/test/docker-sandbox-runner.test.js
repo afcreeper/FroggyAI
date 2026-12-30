@@ -123,7 +123,11 @@ test("cancellation requests daemon-confirmed removal of the named container", as
     child.stdout = new PassThrough();
     child.stderr = new PassThrough();
     child.killed = false;
-    child.kill = () => { child.killed = true; return true; };
+    child.kill = () => {
+      child.killed = true;
+      queueMicrotask(() => child.emit("close", 137, "SIGTERM"));
+      return true;
+    };
     if (args[0] === "rm") queueMicrotask(() => child.emit("close", 0, null));
     return child;
   };
