@@ -78,10 +78,11 @@ export async function processAgentTask({
         resultSummary: "Task executor failed; detailed diagnostics remain in the trusted backend.",
         now: now().toISOString()
       });
-    } catch (finishError) {
+      return { status: "failed" };
+    } catch {
       log("Could not persist Company task failure; its lease will expire for recovery.");
+      return { status: "failure_persistence_pending" };
     }
-    return { status: "failed" };
   } finally {
     clearInterval(timer);
     while (renewalInFlight) await new Promise((resolve) => setTimeout(resolve, 10));
