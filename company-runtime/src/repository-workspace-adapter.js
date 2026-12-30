@@ -35,7 +35,7 @@ export function createRepositoryWorkspaceAdapter({
   }
 
   return Object.freeze({
-    async execute({ agentId, ...request }) {
+    async execute({ agentId, taskId, ...request }) {
       if (typeof agentId !== "string" || !agentId.trim()) {
         throw new TypeError("A valid agent ID is required.");
       }
@@ -66,6 +66,7 @@ export function createRepositoryWorkspaceAdapter({
 
       const auditBase = {
         agentId,
+        ...(taskId ? { taskId } : {}),
         tool: authorized.tool,
         path: authorized.path ?? null,
         workspace: authorized.workspace ?? null
