@@ -173,23 +173,28 @@ function fakeJobDatabase(initialJobs = []) {
         },
         async run() {
           if (sql.includes("SET lease_until = ?")) {
-            const [leaseUntil, jobId, workerId, now] = values;
+            const [leaseUntil, jobId, workerId, now, attempt] = values;
             const job = jobs.find((item) => item.job_id === jobId && item.status === "running" &&
-              item.worker_id === workerId && item.lease_until > now);
+              item.worker_id === workerId && item.lease_until > now &&
+              (attempt === undefined || item.attempts === attempt));
             if (!job) return { meta: { changes: 0 } };
             job.lease_until = leaseUntil;
             return { meta: { changes: 1 } };
           }
           if (sql.includes("SET status = 'pending'")) {
-            const [runAt, jobId, workerId] = values;
-            const job = jobs.find((item) => item.job_id === jobId && item.status === "running" && item.worker_id === workerId);
+            const [runAt, jobId, workerId, now, attempt] = values;
+            const job = jobs.find((item) => item.job_id === jobId && item.status === "running" &&
+              item.worker_id === workerId && item.lease_until > now &&
+              (attempt === undefined || item.attempts === attempt));
             if (!job) return { meta: { changes: 0 } };
             Object.assign(job, { status: "pending", run_at: runAt, lease_until: null, worker_id: null });
             return { meta: { changes: 1 } };
           }
           if (sql.includes("SET status = 'completed'")) {
-            const [jobId, workerId] = values;
-            const job = jobs.find((item) => item.job_id === jobId && item.status === "running" && item.worker_id === workerId);
+            const [jobId, workerId, now, attempt] = values;
+            const job = jobs.find((item) => item.job_id === jobId && item.status === "running" &&
+              item.worker_id === workerId && item.lease_until > now &&
+              (attempt === undefined || item.attempts === attempt));
             if (!job) return { meta: { changes: 0 } };
             Object.assign(job, { status: "completed", lease_until: null });
             return { meta: { changes: 1 } };
@@ -235,18 +240,34 @@ test("review jobs can only be completed or rescheduled by the current lease owne
     worker_id: "worker-a",
     lease_until: "2026-12-29T13:02:00.000Z"
   }]);
-  const complete = async (workerId, rescheduleAt) => {
+  const complete = async (workerId, rescheduleAt, now = "2026-12-29T13:01:00.000Z") => {
     const req = request("/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
       method: "POST",
-      body: { worker_id: workerId, ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}) }
+      body: { worker_id: workerId, now, ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}) }
     });
     return handleCompanyStateRequest(req, { DB: db, COMPANY_STATE_API_TOKEN: token }, new URL(req.url));
   };
   assert.equal((await complete("worker-b")).status, 409);
+  assert.equal((await complete("worker-a", undefined, "2026-12-29T13:02:01.000Z")).status, 409);
   const rescheduled = await complete("worker-a", "2026-12-29T14:00:00.000Z");
   assert.deepEqual(await rescheduled.json(), { completed: false, rescheduled: true });
   assert.equal(db.jobs[0].status, "pending");
   assert.equal(db.jobs[0].run_at, "2026-12-29T14:00:00.000Z");
+});
+
+test("rejects shutdown mutations missing job_id or worker_id before database access", async () => {
+  const noDb = { DB: { prepare() { throw new Error("D1 must not be touched for missing lease"); } }, COMPANY_STATE_API_TOKEN: token };
+  for (const [path, method, body] of [
+    ["/api/company/state/workdays/2026-12-29", "PATCH", { shutdown_started: true, expected_version: 2 }],
+    ["/api/company/state/workdays/2026-12-29", "PATCH", { status: "shutdown", expected_version: 2, job_id: "shutdown-review:2026-12-29" }],
+    ["/api/company/state/workdays/2026-12-29/agents/J8", "PUT", { status: "idle", sequence: 1 }],
+    ["/api/company/state/workdays/2026-12-29/events", "POST", { event_id: "shutdown-announced:2026-12-29", type: "tod_shutdown_announcement" }],
+    ["/api/company/state/workdays/2026-12-29", "PATCH", { shutdown_started: true, expected_version: 2, job_id: "shutdown-review:2026-12-29", worker_id: "worker-a", lease_attempt: 0 }]
+  ]) {
+    const req = request(path, { method, body });
+    const response = await handleCompanyStateRequest(req, noDb, new URL(req.url));
+    assert.equal(response.status, 400, `${method} ${path} should fail with 400`);
+  }
 });
 
 

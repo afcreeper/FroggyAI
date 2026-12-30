@@ -173,6 +173,22 @@ test("real SQLite lease expiry permits recovery and blocks the former owner", as
   } finally { db.close(); }
 });
 
+async function claimShutdownJob(db, workerId, now = "2026-12-29T13:00:00.000Z", extra = {}) {
+  const response = await call(db, "/api/company/state/jobs/claim", {
+    method: "POST",
+    body: { worker_id: workerId, now, lease_seconds: 120, ...extra }
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.ok(data.job, `Expected ${workerId} to claim shutdown review job`);
+  return {
+    job_id: data.job.job_id,
+    worker_id: workerId,
+    lease_attempt: data.job.attempts,
+    now
+  };
+}
+
 test("durable shutdown intent gates and resumes reverse-order agent transitions", async () => {
   const db = createD1();
   try {
@@ -181,27 +197,44 @@ test("durable shutdown intent gates and resumes reverse-order agent transitions"
     // helper intentionally tests only the atomic workday/job transition, so
     // seed the agent state explicitly for this focused shutdown-order test.
     await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+    const lease = await claimShutdownJob(db, "worker-a", "2026-12-29T13:00:00.000Z");
+
     const intent = await call(db, "/api/company/state/workdays/2026-12-29", {
       method: "PATCH",
-      body: { shutdown_started: true, operation_id: "shutdown-started:2026-12-29", expected_version: 2 }
+      body: { shutdown_started: true, operation_id: "shutdown-started:2026-12-29", expected_version: 2, ...lease }
     });
     assert.equal(intent.status, 200, JSON.stringify(await intent.clone().json()));
     const marked = await intent.json();
     assert.ok(marked.workday.shutdown_started_at);
 
+    // Repeated valid intent request by the live lease owner stays idempotent without bumping version.
+    const replayIntent = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, operation_id: "shutdown-started:2026-12-29", expected_version: 2, ...lease }
+    });
+    assert.equal(replayIntent.status, 200);
+    assert.equal((await replayIntent.json()).already_shutting_down, true);
+
     const first = await call(db, "/api/company/state/workdays/2026-12-29/agents/J8", {
-      method: "PUT", body: { status: "idle", sequence: 1 }
+      method: "PUT", body: { status: "idle", sequence: 1, ...lease }
     });
     assert.equal(first.status, 200);
+    // Idempotent replay of an already-idle agent succeeds for the live lease owner.
+    const replayFirst = await call(db, "/api/company/state/workdays/2026-12-29/agents/J8", {
+      method: "PUT", body: { status: "idle", sequence: 1, ...lease }
+    });
+    assert.equal(replayFirst.status, 200);
+    assert.equal((await replayFirst.json()).already_idle, true);
+
     const outOfOrder = await call(db, "/api/company/state/workdays/2026-12-29/agents/J6", {
-      method: "PUT", body: { status: "idle", sequence: 3 }
+      method: "PUT", body: { status: "idle", sequence: 3, ...lease }
     });
     assert.equal(outOfOrder.status, 409);
 
     for (let index = 1; index < roster.length; index += 1) {
       const agent = roster[roster.length - 1 - index];
       const response = await call(db, `/api/company/state/workdays/2026-12-29/agents/${agent.agent_id}`, {
-        method: "PUT", body: { status: "idle", sequence: index + 1 }
+        method: "PUT", body: { status: "idle", sequence: index + 1, ...lease }
       });
       assert.equal(response.status, 200);
     }
@@ -209,10 +242,18 @@ test("durable shutdown intent gates and resumes reverse-order agent transitions"
     assert.equal(beforeFinal.agents.filter((agent) => agent.status === "active").length, 0);
     const closed = await call(db, "/api/company/state/workdays/2026-12-29", {
       method: "PATCH",
-      body: { status: "shutdown", operation_id: "shutdown-complete:2026-12-29", expected_version: beforeFinal.version }
+      body: { status: "shutdown", operation_id: "shutdown-complete:2026-12-29", expected_version: beforeFinal.version, ...lease }
     });
     assert.equal(closed.status, 200, JSON.stringify(await closed.clone().json()));
     assert.equal((await closed.json()).workday.status, "shutdown");
+
+    // Repeated final shutdown remains idempotent for the live lease owner.
+    const replayClosed = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { status: "shutdown", operation_id: "shutdown-complete:2026-12-29", expected_version: beforeFinal.version, ...lease }
+    });
+    assert.equal(replayClosed.status, 200);
+    assert.equal((await replayClosed.json()).already_shutdown, true);
   } finally { db.close(); }
 });
 
@@ -220,10 +261,267 @@ test("shutdown agent transitions are rejected until durable shutdown intent exis
   const db = createD1();
   try {
     await createActiveWorkday(db);
+    const lease = await claimShutdownJob(db, "worker-a", "2026-12-29T13:00:00.000Z");
     const response = await call(db, "/api/company/state/workdays/2026-12-29/agents/J8", {
-      method: "PUT", body: { status: "idle", sequence: 1 }
+      method: "PUT", body: { status: "idle", sequence: 1, ...lease }
     });
     assert.equal(response.status, 409);
+  } finally { db.close(); }
+});
+
+test("adversarial lease race rejects stale worker A on every shutdown mutation after worker B reclaims", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+
+    // 1. Worker A claims the job at 13:00:00 (lease expires at 13:02:00).
+    const leaseA = await claimShutdownJob(db, "worker-a", "2026-12-29T13:00:00.000Z");
+
+    // 2-3. Lease expires and Worker B reclaims the same job at 13:02:01.
+    const leaseB = await claimShutdownJob(db, "worker-b", "2026-12-29T13:02:01.000Z");
+    assert.equal(leaseB.lease_attempt, 2);
+    const staleAt = "2026-12-29T13:02:02.000Z";
+
+    // 4. Stale Worker A attempts to set shutdown intent -> REJECTED 409.
+    const staleIntent = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...leaseA, now: staleAt }
+    });
+    assert.equal(staleIntent.status, 409);
+    const afterStaleIntent = await (await call(db, "/api/company/state/workdays/2026-12-29")).json();
+    assert.equal(afterStaleIntent.shutdown_started_at, null);
+    assert.equal(afterStaleIntent.version, 2);
+
+    // Stale Worker A attempts shutdown announcement event -> REJECTED 409.
+    const staleAnnounce = await call(db, "/api/company/state/workdays/2026-12-29/events", {
+      method: "POST",
+      body: { event_id: "shutdown-announced:2026-12-29", type: "tod_shutdown_announcement", speaker: "Tod", message: "stale", ...leaseA, now: staleAt }
+    });
+    assert.equal(staleAnnounce.status, 409);
+
+    // Worker B sets durable shutdown intent and transitions J8 to idle.
+    const validIntent = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...leaseB, now: staleAt }
+    });
+    assert.equal(validIntent.status, 200);
+    assert.equal((await call(db, "/api/company/state/workdays/2026-12-29/events", {
+      method: "POST",
+      body: { event_id: "shutdown-announced:2026-12-29", type: "tod_shutdown_announcement", speaker: "Tod", message: "ok", ...leaseB, now: staleAt }
+    })).status, 200);
+
+    // Stale Worker A retrying already-set shutdown intent MUST still get 409 (no idempotent 200 leak).
+    const staleReplayIntent = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...leaseA, now: staleAt }
+    });
+    assert.equal(staleReplayIntent.status, 409);
+
+    // 5. Stale Worker A attempts agent transition (J8) -> REJECTED 409.
+    const staleAgent = await call(db, "/api/company/state/workdays/2026-12-29/agents/J8", {
+      method: "PUT",
+      body: { status: "idle", sequence: 1, ...leaseA, now: staleAt }
+    });
+    assert.equal(staleAgent.status, 409);
+
+    // Worker B transitions J8..M1 in reverse order.
+    for (let index = 0; index < roster.length; index += 1) {
+      const agent = roster[roster.length - 1 - index];
+      const ok = await call(db, `/api/company/state/workdays/2026-12-29/agents/${agent.agent_id}`, {
+        method: "PUT", body: { status: "idle", sequence: index + 1, ...leaseB, now: staleAt }
+      });
+      assert.equal(ok.status, 200);
+    }
+
+    // Stale Worker A retrying already-idle agent J8 MUST still get 409.
+    const staleReplayAgent = await call(db, "/api/company/state/workdays/2026-12-29/agents/J8", {
+      method: "PUT",
+      body: { status: "idle", sequence: 1, ...leaseA, now: staleAt }
+    });
+    assert.equal(staleReplayAgent.status, 409);
+
+    // 6. Stale Worker A attempts final workday shutdown -> REJECTED 409.
+    const beforeFinal = await (await call(db, "/api/company/state/workdays/2026-12-29")).json();
+    const staleFinal = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { status: "shutdown", expected_version: beforeFinal.version, ...leaseA, now: staleAt }
+    });
+    assert.equal(staleFinal.status, 409);
+    assert.equal((await (await call(db, "/api/company/state/workdays/2026-12-29")).json()).status, "active");
+
+    // Stale Worker A attempts shutdown complete event -> REJECTED 409.
+    const staleCompleteEvent = await call(db, "/api/company/state/workdays/2026-12-29/events", {
+      method: "POST",
+      body: { event_id: "shutdown-complete:2026-12-29", type: "shutdown_sequence_completed", speaker: "Tod", message: "stale", ...leaseA, now: staleAt }
+    });
+    assert.equal(staleCompleteEvent.status, 409);
+
+    // 7. Stale Worker A attempts job renewal and completion/rescheduling -> REJECTED 409.
+    assert.equal((await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/renew", {
+      method: "POST", body: { worker_id: "worker-a", lease_attempt: 1, now: staleAt }
+    })).status, 409);
+    assert.equal((await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+      method: "POST", body: { worker_id: "worker-a", lease_attempt: 1, now: staleAt }
+    })).status, 409);
+    assert.equal((await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+      method: "POST", body: { worker_id: "worker-a", lease_attempt: 1, reschedule_at: "2026-12-29T14:00:00.000Z", now: staleAt }
+    })).status, 409);
+
+    // Worker B completes shutdown cleanly.
+    const validFinal = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { status: "shutdown", expected_version: beforeFinal.version, ...leaseB, now: staleAt }
+    });
+    assert.equal(validFinal.status, 200);
+    assert.equal((await validFinal.json()).workday.status, "shutdown");
+
+    // Stale Worker A retrying already-shutdown workday MUST still get 409.
+    assert.equal((await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { status: "shutdown", expected_version: beforeFinal.version, ...leaseA, now: staleAt }
+    })).status, 409);
+
+    assert.equal((await call(db, "/api/company/state/jobs/shutdown-review:2026-12-29/complete", {
+      method: "POST", body: { worker_id: "worker-b", lease_attempt: 2, now: staleAt }
+    })).status, 200);
+  } finally { db.close(); }
+});
+
+test("lease expiring between JS check and D1 mutation is rejected even before another worker reclaims", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+    const lease = await claimShutdownJob(db, "worker-a", "2026-12-29T13:00:00.000Z");
+
+    // Exact expiry boundary (lease_until === now) is rejected.
+    const atBoundary = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...lease, now: "2026-12-29T13:02:00.000Z" }
+    });
+    assert.equal(atBoundary.status, 409);
+
+    // Past expiry is rejected with no mutation committed.
+    const expired = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...lease, now: "2026-12-29T13:02:01.000Z" }
+    });
+    assert.equal(expired.status, 409);
+    assert.equal((await (await call(db, "/api/company/state/workdays/2026-12-29")).json()).shutdown_started_at, null);
+  } finally { db.close(); }
+});
+
+test("monotonic lease_attempt blocks ABA reclaim by a stale execution sharing the same worker_id", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+
+    const firstLease = await claimShutdownJob(db, "worker-a", "2026-12-29T13:00:00.000Z");
+    assert.equal(firstLease.lease_attempt, 1);
+    const secondLease = await claimShutdownJob(db, "worker-a", "2026-12-29T13:02:01.000Z");
+    assert.equal(secondLease.lease_attempt, 2);
+
+    // Stale execution from attempt 1 cannot mutate even though worker_id matches.
+    const staleAttempt = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...firstLease, now: "2026-12-29T13:02:10.000Z" }
+    });
+    assert.equal(staleAttempt.status, 409);
+
+    // Current execution from attempt 2 succeeds.
+    const freshAttempt = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...secondLease, now: "2026-12-29T13:02:10.000Z" }
+    });
+    assert.equal(freshAttempt.status, 200);
+  } finally { db.close(); }
+});
+
+test("final workday shutdown atomically refuses when any agent is still active even with a valid lease", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+    const lease = await claimShutdownJob(db, "worker-a", "2026-12-29T13:00:00.000Z");
+    assert.equal((await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...lease }
+    })).status, 200);
+    const premature = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { status: "shutdown", expected_version: 3, ...lease }
+    });
+    assert.equal(premature.status, 409);
+    assert.match((await premature.json()).error, /idle/);
+  } finally { db.close(); }
+});
+
+test("wake-up flow works without any shutdown job lease", async () => {
+  const db = createD1();
+  try {
+    db.seedWorkday("2026-12-29");
+    for (let index = 0; index < roster.length; index += 1) {
+      const agent = roster[index];
+      const response = await call(db, `/api/company/state/workdays/2026-12-29/agents/${agent.agent_id}`, {
+        method: "PUT",
+        body: { status: "active", sequence: index + 1 }
+      });
+      assert.equal(response.status, 200);
+    }
+    const activated = await call(db, "/api/company/state/workdays/2026-12-29", {
+      method: "PATCH",
+      body: { status: "active", started_at: "2026-12-29T08:00:00.000Z", expected_version: 1 }
+    });
+    assert.equal(activated.status, 200);
+    assert.equal((await activated.json()).workday.status, "active");
+  } finally { db.close(); }
+});
+
+test("targeted claim with include_not_due claims pending early review job but never steals a live lease", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    // Due time is 13:00:00Z; claim early at 10:30:00Z (after 2h minimum).
+    const earlyLease = await claimShutdownJob(db, "pond-api:1", "2026-12-29T10:30:00.000Z", {
+      job_id: "shutdown-review:2026-12-29",
+      include_not_due: true
+    });
+    assert.equal(earlyLease.job_id, "shutdown-review:2026-12-29");
+    assert.equal(earlyLease.lease_attempt, 1);
+
+    // Concurrent attempt must NOT steal the live lease.
+    const contended = await call(db, "/api/company/state/jobs/claim", {
+      method: "POST",
+      body: {
+        worker_id: "pond-api:2",
+        job_id: "shutdown-review:2026-12-29",
+        include_not_due: true,
+        now: "2026-12-29T10:31:00.000Z",
+        lease_seconds: 120
+      }
+    });
+    assert.equal(contended.status, 200);
+    assert.equal((await contended.json()).job, null);
+  } finally { db.close(); }
+});
+
+test("wrong workday lease cannot mutate another workday's shutdown state", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    db.seedWorkday("2026-12-30");
+    assert.equal((await call(db, "/api/company/state/workdays/2026-12-30", {
+      method: "PATCH",
+      body: { status: "active", started_at: "2026-12-30T08:00:00.000Z", expected_version: 1 }
+    })).status, 200);
+    const lease29 = await claimShutdownJob(db, "worker-a", "2026-12-29T13:00:00.000Z");
+    const crossWorkday = await call(db, "/api/company/state/workdays/2026-12-30", {
+      method: "PATCH",
+      body: { shutdown_started: true, expected_version: 2, ...lease29 }
+    });
+    assert.equal(crossWorkday.status, 409);
   } finally { db.close(); }
 });
 

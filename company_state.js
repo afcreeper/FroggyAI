@@ -94,16 +94,91 @@ async function createWorkday(db, data) {
   return json({ workday, created: Boolean(inserted.meta?.changes) }, inserted.meta?.changes ? 201 : 200);
 }
 
+const SHUTDOWN_EVENT_TYPES = new Set([
+  "tod_shutdown_announcement",
+  "shutdown_sequence_completed"
+]);
+
+function validId(value, maxLength = 160) {
+  return typeof value === "string" && new RegExp(`^[a-zA-Z0-9:_-]{1,${maxLength}}$`).test(value);
+}
+
+function parseOptionalNow(value) {
+  if (value === undefined) return { ok: true, now: new Date().toISOString() };
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
+    return { ok: false, response: json({ error: "now must be a valid timestamp." }, 400) };
+  }
+  return { ok: true, now: new Date(value).toISOString() };
+}
+
+function parseShutdownLease(data) {
+  const { job_id: jobId, worker_id: workerId, lease_attempt: leaseAttempt } = data;
+  if (!validId(jobId, 160)) {
+    return { ok: false, response: json({ error: "A valid job_id is required for shutdown mutations." }, 400) };
+  }
+  if (!validId(workerId, 100)) {
+    return { ok: false, response: json({ error: "A valid worker_id is required for shutdown mutations." }, 400) };
+  }
+  if (leaseAttempt !== undefined && (!Number.isInteger(leaseAttempt) || leaseAttempt < 1)) {
+    return { ok: false, response: json({ error: "lease_attempt must be a positive integer." }, 400) };
+  }
+  const parsedNow = parseOptionalNow(data.now);
+  if (!parsedNow.ok) return parsedNow;
+  return { ok: true, lease: { jobId, workerId, leaseAttempt, now: parsedNow.now } };
+}
+
+function buildShutdownLeaseSql(workdayExpr, lease) {
+  const clauses = [
+    "j.job_id = ?",
+    `j.workday_id = ${workdayExpr}`,
+    "j.job_type = 'shutdown_review'",
+    "j.status = 'running'",
+    "j.worker_id = ?",
+    "j.lease_until > ?"
+  ];
+  const bindings = [lease.jobId, lease.workerId, lease.now];
+  if (lease.leaseAttempt !== undefined) {
+    clauses.push("j.attempts = ?");
+    bindings.push(lease.leaseAttempt);
+  }
+  return {
+    sql: `EXISTS (SELECT 1 FROM company_runtime_jobs j WHERE ${clauses.join(" AND ")})`,
+    bindings
+  };
+}
+
+async function hasLiveShutdownLease(db, workdayId, lease) {
+  const clauses = [
+    "job_id = ?",
+    "workday_id = ?",
+    "job_type = 'shutdown_review'",
+    "status = 'running'",
+    "worker_id = ?",
+    "lease_until > ?"
+  ];
+  const bindings = [lease.jobId, workdayId, lease.workerId, lease.now];
+  if (lease.leaseAttempt !== undefined) {
+    clauses.push("attempts = ?");
+    bindings.push(lease.leaseAttempt);
+  }
+  const row = await db.prepare(
+    `SELECT job_id FROM company_runtime_jobs WHERE ${clauses.join(" AND ")}`
+  ).bind(...bindings).first();
+  return Boolean(row);
+}
+
+const LEASE_CONFLICT_ERROR = "Shutdown job lease was lost, expired, or is not owned by this worker.";
+
 async function transitionAgent(db, id, agentId, data) {
   if (!AGENT_IDS.has(agentId)) return json({ error: "Unknown agent." }, 404);
   if (!Number.isInteger(data.sequence) || data.sequence < 1 || data.sequence > 15 ||
       !["active", "idle"].includes(data.status)) {
     return json({ error: "A valid ordered agent transition is required." }, 400);
   }
-  const workday = await db.prepare("SELECT status, shutdown_started_at FROM company_workdays WHERE workday_id = ?").bind(id).first();
-  if (!workday) return json({ error: "Workday not found." }, 404);
 
   if (data.status === "active") {
+    const workday = await db.prepare("SELECT status, shutdown_started_at FROM company_workdays WHERE workday_id = ?").bind(id).first();
+    if (!workday) return json({ error: "Workday not found." }, 404);
     if (workday.status !== "waking") return json({ error: "Wake transitions are only accepted during wake-up." }, 409);
     const result = await db.prepare(`
       UPDATE company_agents SET status = 'active', updated_at = CURRENT_TIMESTAMP
@@ -120,8 +195,13 @@ async function transitionAgent(db, id, agentId, data) {
     return json({ error: "Wake transition is out of order or the agent record is missing." }, 409);
   }
 
-  if (workday.status !== "active" || !workday.shutdown_started_at) return json({ error: "Shutdown transitions require a durable shutdown intent." }, 409);
+  const parsedLease = parseShutdownLease(data);
+  if (!parsedLease.ok) return parsedLease.response;
+  const lease = parsedLease.lease;
+  const leaseCheck = buildShutdownLeaseSql("company_agents.workday_id", lease);
   const originalSequence = 16 - data.sequence;
+  // Single atomic SQL statement verifies workday intent, reverse-order agent
+  // precondition, and live shutdown_review job lease in one write transaction.
   const result = await db.prepare(`
     UPDATE company_agents SET status = 'idle', updated_at = CURRENT_TIMESTAMP
      WHERE workday_id = ? AND agent_id = ? AND sequence = ? AND status = 'active'
@@ -130,27 +210,61 @@ async function transitionAgent(db, id, agentId, data) {
           WHERE later.workday_id = company_agents.workday_id
             AND later.sequence > company_agents.sequence AND later.status <> 'idle'
        )
-  `).bind(id, agentId, originalSequence).run();
+       AND EXISTS (
+         SELECT 1 FROM company_workdays w
+          WHERE w.workday_id = company_agents.workday_id
+            AND w.status = 'active' AND w.shutdown_started_at IS NOT NULL
+       )
+       AND ${leaseCheck.sql}
+  `).bind(id, agentId, originalSequence, ...leaseCheck.bindings).run();
   if (result.meta?.changes) return json({ transitioned: true });
+  // Refuse idempotent 200 responses to stale workers whose lease is no longer live.
+  if (!await hasLiveShutdownLease(db, id, lease)) return json({ error: LEASE_CONFLICT_ERROR }, 409);
+  const workday = await db.prepare("SELECT status, shutdown_started_at FROM company_workdays WHERE workday_id = ?").bind(id).first();
+  if (!workday) return json({ error: "Workday not found." }, 404);
+  if (workday.status !== "active" || !workday.shutdown_started_at) return json({ error: "Shutdown transitions require a durable shutdown intent." }, 409);
   const existing = await db.prepare("SELECT status, sequence FROM company_agents WHERE workday_id = ? AND agent_id = ?").bind(id, agentId).first();
   if (existing?.status === "idle" && existing.sequence === originalSequence) return json({ transitioned: false, already_idle: true });
   return json({ error: "Shutdown transition is out of order or the agent record is missing." }, 409);
 }
 
 async function appendEvent(db, id, data) {
-  if (typeof data.event_id !== "string" || !/^[a-zA-Z0-9:_-]{1,160}$/.test(data.event_id)) {
+  if (!validId(data.event_id, 160)) {
     return json({ error: "A stable event_id is required." }, 400);
   }
-  if (typeof data.type !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.type)) {
+  if (!validId(data.type, 100)) {
     return json({ error: "A valid event type is required." }, 400);
   }
+  const requiresShutdownLease = SHUTDOWN_EVENT_TYPES.has(data.type) ||
+    data.job_id !== undefined || data.worker_id !== undefined || data.lease_attempt !== undefined;
+  const payload = JSON.stringify(data.payload && typeof data.payload === "object" ? data.payload : {});
+  const speaker = typeof data.speaker === "string" ? data.speaker.slice(0, 80) : null;
+  const message = typeof data.message === "string" ? data.message.slice(0, 4000) : null;
+
+  if (requiresShutdownLease) {
+    const parsedLease = parseShutdownLease(data);
+    if (!parsedLease.ok) return parsedLease.response;
+    const lease = parsedLease.lease;
+    const leaseCheck = buildShutdownLeaseSql("w.workday_id", lease);
+    const result = await db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, w.workday_id, ?, ?, ?, ?
+        FROM company_workdays w
+       WHERE w.workday_id = ?
+         AND ${leaseCheck.sql}
+    `).bind(data.event_id, data.type, speaker, message, payload, id, ...leaseCheck.bindings).run();
+    if (result.meta?.changes) return json({ stored: true, inserted: true });
+    if (!await hasLiveShutdownLease(db, id, lease)) return json({ error: LEASE_CONFLICT_ERROR }, 409);
+    const exists = await db.prepare("SELECT workday_id FROM company_workdays WHERE workday_id = ?").bind(id).first();
+    if (!exists) return json({ error: "Workday not found." }, 404);
+    return json({ stored: true, inserted: false });
+  }
+
   const exists = await db.prepare("SELECT workday_id FROM company_workdays WHERE workday_id = ?").bind(id).first();
   if (!exists) return json({ error: "Workday not found." }, 404);
-  const payload = JSON.stringify(data.payload && typeof data.payload === "object" ? data.payload : {});
   const result = await db.prepare(
     "INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json) VALUES (?, ?, ?, ?, ?, ?)"
-  ).bind(data.event_id, id, data.type, typeof data.speaker === "string" ? data.speaker.slice(0, 80) : null,
-    typeof data.message === "string" ? data.message.slice(0, 4000) : null, payload).run();
+  ).bind(data.event_id, id, data.type, speaker, message, payload).run();
   return json({ stored: true, inserted: Boolean(result.meta?.changes) });
 }
 
@@ -198,89 +312,157 @@ async function patchWorkday(db, id, data) {
     ]);
     result = batch[0];
   } else if (data.shutdown_started === true) {
-    result = await db.prepare(
-      "UPDATE company_workdays SET shutdown_started_at = COALESCE(shutdown_started_at, CURRENT_TIMESTAMP), version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'active' AND version = ? AND decision = 'approved'"
-    ).bind(id, expected).run();
+    const parsedLease = parseShutdownLease(data);
+    if (!parsedLease.ok) return parsedLease.response;
+    const lease = parsedLease.lease;
+    const leaseCheck = buildShutdownLeaseSql("company_workdays.workday_id", lease);
+    // Atomically mark shutdown intent only when the caller holds the live job lease
+    // and shutdown_started_at has not already been recorded.
+    result = await db.prepare(`
+      UPDATE company_workdays
+         SET shutdown_started_at = CURRENT_TIMESTAMP, version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE workday_id = ? AND status = 'active' AND shutdown_started_at IS NULL
+         AND version = ? AND decision = 'approved'
+         AND ${leaseCheck.sql}
+    `).bind(id, expected, ...leaseCheck.bindings).run();
     if (!result.meta?.changes) {
+      if (!await hasLiveShutdownLease(db, id, lease)) return json({ error: LEASE_CONFLICT_ERROR }, 409);
       const current = await getWorkday(db, id);
       if (current?.status === "active" && current.shutdown_started_at) return json({ workday: current, already_shutting_down: true });
       return json({ error: "Workday version conflict or invalid shutdown intent." }, 409);
     }
     return json({ workday: await getWorkday(db, id) });
   } else if (data.status === "shutdown") {
-    const remaining = await db.prepare("SELECT COUNT(*) AS count FROM company_agents WHERE workday_id = ? AND status <> 'idle'").bind(id).first();
-    if (Number(remaining?.count) !== 0) return json({ error: "All agents must be idle before workday shutdown." }, 409);
-    result = await db.prepare(
-      "UPDATE company_workdays SET status = 'shutdown', version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE workday_id = ? AND status = 'active' AND shutdown_started_at IS NOT NULL AND version = ? AND decision = 'approved'"
-    ).bind(id, expected).run();
+    const parsedLease = parseShutdownLease(data);
+    if (!parsedLease.ok) return parsedLease.response;
+    const lease = parsedLease.lease;
+    const leaseCheck = buildShutdownLeaseSql("company_workdays.workday_id", lease);
+    // Fold both the all-agents-idle check and the live job lease check directly
+    // into the UPDATE statement so neither can race with a concurrent writer.
+    result = await db.prepare(`
+      UPDATE company_workdays
+         SET status = 'shutdown', version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE workday_id = ? AND status = 'active' AND shutdown_started_at IS NOT NULL
+         AND version = ? AND decision = 'approved'
+         AND NOT EXISTS (
+           SELECT 1 FROM company_agents a
+            WHERE a.workday_id = company_workdays.workday_id AND a.status <> 'idle'
+         )
+         AND ${leaseCheck.sql}
+    `).bind(id, expected, ...leaseCheck.bindings).run();
+    if (!result.meta?.changes) {
+      if (!await hasLiveShutdownLease(db, id, lease)) return json({ error: LEASE_CONFLICT_ERROR }, 409);
+      const remaining = await db.prepare("SELECT COUNT(*) AS count FROM company_agents WHERE workday_id = ? AND status <> 'idle'").bind(id).first();
+      const current = await getWorkday(db, id);
+      if (current?.status === "shutdown") return json({ workday: current, already_shutdown: true });
+      if (Number(remaining?.count) !== 0) return json({ error: "All agents must be idle before workday shutdown." }, 409);
+      return json({ error: "Workday version conflict or invalid transition." }, 409);
+    }
+    return json({ workday: await getWorkday(db, id) });
   } else {
     return json({ error: "Invalid workday state transition." }, 400);
   }
   if (!result.meta?.changes) {
     const current = await getWorkday(db, id);
     if (data.status === "active" && current?.status === "active") return json({ workday: current, already_active: true });
-    if (data.status === "shutdown" && current?.status === "shutdown") return json({ workday: current, already_shutdown: true });
     return json({ error: "Workday version conflict or invalid transition." }, 409);
   }
   return json({ workday: await getWorkday(db, id) });
 }
 
 async function claimRuntimeJob(db, data) {
-  if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
+  if (!validId(data.worker_id, 100)) {
     return json({ error: "A valid worker_id is required." }, 400);
   }
-  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now)) ? new Date(data.now).toISOString() : new Date().toISOString();
+  if (data.job_id !== undefined && !validId(data.job_id, 160)) {
+    return json({ error: "job_id must be a valid identifier." }, 400);
+  }
+  const parsedNow = parseOptionalNow(data.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const now = parsedNow.now;
   const leaseSeconds = Number.isInteger(data.lease_seconds) ? Math.max(30, Math.min(900, data.lease_seconds)) : 120;
   const leaseUntil = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
-  const job = await db.prepare(`
-    UPDATE company_runtime_jobs
-       SET status = 'running', worker_id = ?, lease_until = ?, attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP
-     WHERE job_id = (
-       SELECT job_id FROM company_runtime_jobs
-        WHERE (status = 'pending' AND run_at <= ?)
-           OR (status = 'running' AND lease_until <= ?)
-        ORDER BY run_at, created_at LIMIT 1
-     )
-     AND ((status = 'pending' AND run_at <= ?) OR (status = 'running' AND lease_until <= ?))
-     RETURNING job_id, workday_id, job_type, run_at, attempts
-  `).bind(data.worker_id, leaseUntil, now, now, now, now).first();
+  const includeNotDue = data.include_not_due === true && data.job_id !== undefined;
+  const claimablePredicate = includeNotDue
+    ? "(status = 'pending' OR (status = 'running' AND lease_until <= ?))"
+    : "((status = 'pending' AND run_at <= ?) OR (status = 'running' AND lease_until <= ?))";
+  const predicateBindings = includeNotDue ? [now] : [now, now];
+
+  const job = data.job_id !== undefined
+    ? await db.prepare(`
+        UPDATE company_runtime_jobs
+           SET status = 'running', worker_id = ?, lease_until = ?, attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP
+         WHERE job_id = ?
+           AND ${claimablePredicate}
+         RETURNING job_id, workday_id, job_type, run_at, attempts
+      `).bind(data.worker_id, leaseUntil, data.job_id, ...predicateBindings).first()
+    : await db.prepare(`
+        UPDATE company_runtime_jobs
+           SET status = 'running', worker_id = ?, lease_until = ?, attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP
+         WHERE job_id = (
+           SELECT job_id FROM company_runtime_jobs
+            WHERE ${claimablePredicate}
+            ORDER BY run_at, created_at LIMIT 1
+         )
+         AND ${claimablePredicate}
+         RETURNING job_id, workday_id, job_type, run_at, attempts
+      `).bind(data.worker_id, leaseUntil, ...predicateBindings, ...predicateBindings).first();
   return json({ job: job || null, lease_until: job ? leaseUntil : null });
 }
 
 async function renewRuntimeJobLease(db, jobId, data) {
-  if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
+  if (!validId(data.worker_id, 100)) {
     return json({ error: "A valid worker_id is required." }, 400);
   }
-  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now))
-    ? new Date(data.now).toISOString() : new Date().toISOString();
+  if (data.lease_attempt !== undefined && (!Number.isInteger(data.lease_attempt) || data.lease_attempt < 1)) {
+    return json({ error: "lease_attempt must be a positive integer." }, 400);
+  }
+  const parsedNow = parseOptionalNow(data.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const now = parsedNow.now;
   const leaseSeconds = Number.isInteger(data.lease_seconds)
     ? Math.max(30, Math.min(900, data.lease_seconds)) : 120;
   const leaseUntil = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
+  const attemptClause = data.lease_attempt !== undefined ? " AND attempts = ?" : "";
+  const bindings = data.lease_attempt !== undefined
+    ? [leaseUntil, jobId, data.worker_id, now, data.lease_attempt]
+    : [leaseUntil, jobId, data.worker_id, now];
   const result = await db.prepare(
-    "UPDATE company_runtime_jobs SET lease_until = ?, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?"
-  ).bind(leaseUntil, jobId, data.worker_id, now).run();
+    `UPDATE company_runtime_jobs SET lease_until = ?, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?${attemptClause}`
+  ).bind(...bindings).run();
   if (!result.meta?.changes) return json({ error: "Job lease was lost or expired." }, 409);
   return json({ renewed: true, lease_until: leaseUntil });
 }
 
 async function completeRuntimeJob(db, jobId, data) {
-  if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
+  if (!validId(data.worker_id, 100)) {
     return json({ error: "A valid worker_id is required." }, 400);
   }
-  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now))
-    ? new Date(data.now).toISOString() : new Date().toISOString();
+  if (data.lease_attempt !== undefined && (!Number.isInteger(data.lease_attempt) || data.lease_attempt < 1)) {
+    return json({ error: "lease_attempt must be a positive integer." }, 400);
+  }
+  const parsedNow = parseOptionalNow(data.now);
+  if (!parsedNow.ok) return parsedNow.response;
+  const now = parsedNow.now;
+  const attemptClause = data.lease_attempt !== undefined ? " AND attempts = ?" : "";
   let result;
   if (data.reschedule_at !== undefined) {
     if (typeof data.reschedule_at !== "string" || !Number.isFinite(Date.parse(data.reschedule_at))) {
       return json({ error: "reschedule_at must be a valid timestamp." }, 400);
     }
+    const bindings = data.lease_attempt !== undefined
+      ? [new Date(data.reschedule_at).toISOString(), jobId, data.worker_id, now, data.lease_attempt]
+      : [new Date(data.reschedule_at).toISOString(), jobId, data.worker_id, now];
     result = await db.prepare(
-      "UPDATE company_runtime_jobs SET status = 'pending', run_at = ?, lease_until = NULL, worker_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?"
-    ).bind(new Date(data.reschedule_at).toISOString(), jobId, data.worker_id, now).run();
+      `UPDATE company_runtime_jobs SET status = 'pending', run_at = ?, lease_until = NULL, worker_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?${attemptClause}`
+    ).bind(...bindings).run();
   } else {
+    const bindings = data.lease_attempt !== undefined
+      ? [jobId, data.worker_id, now, data.lease_attempt]
+      : [jobId, data.worker_id, now];
     result = await db.prepare(
-      "UPDATE company_runtime_jobs SET status = 'completed', lease_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?"
-    ).bind(jobId, data.worker_id, now).run();
+      `UPDATE company_runtime_jobs SET status = 'completed', lease_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?${attemptClause}`
+    ).bind(...bindings).run();
   }
   if (!result.meta?.changes) return json({ error: "Job lease was lost or expired, or job was not claimed by this worker." }, 409);
   return json({ completed: data.reschedule_at === undefined, rescheduled: data.reschedule_at !== undefined });
