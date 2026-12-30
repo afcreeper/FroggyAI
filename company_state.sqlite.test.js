@@ -23,6 +23,7 @@ function createD1() {
   sqlite.exec(readFileSync(new URL("./migrations/0006_company_shutdown_recovery.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0007_company_tasks.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0008_company_task_retries.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0009_company_patch_reviews.sql", import.meta.url), "utf8"));
   const db = {
     prepare(sql) {
       let values = [];
@@ -651,6 +652,342 @@ test("GET events returns persisted observable events newest-first with bounded l
 
     const missing = await call(db, "/api/company/state/workdays/2026-12-31/events");
     assert.equal(missing.status, 404);
+  } finally { db.close(); }
+});
+
+test("persistent patch review enforces full lifecycle, hierarchy, Kael/Lyra gates, and durable audit records", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+    const taskRes = await call(db, "/api/company/state/workdays/2026-12-29/tasks", {
+      method: "POST",
+      body: { title: "Harden state checks", assigned_agent_id: "J1", idempotency_key: "patch-task-1", priority: 1 }
+    });
+    assert.equal(taskRes.status, 201);
+    const taskId = (await taskRes.json()).task.task_id;
+
+    // Caller-supplied status fields are rejected.
+    const forged = await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+      method: "POST",
+      body: { agent_id: "J1", path: "docs/a.md", content: "hi", status: "promoted" }
+    });
+    assert.equal(forged.status, 400);
+
+    // Unauthorized proposers (M1, S2, S5) are rejected.
+    for (const badProposer of ["M1", "S2", "S5"]) {
+      const denied = await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+        method: "POST",
+        body: { agent_id: badProposer, path: "docs/a.md", content: "hi" }
+      });
+      assert.equal(denied.status, 403);
+    }
+
+    // Create multi-file proposal where one file is security-sensitive.
+    const createdRes = await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+      method: "POST",
+      body: {
+        agent_id: "J1",
+        task_id: taskId,
+        title: "Update docs and state guard",
+        description: "Multi-file security-sensitive proposal.",
+        changes: [
+          { path: "docs/notes.md", content: "# Notes\n" },
+          { path: "company_state.js", content: "export const guard = true;\n" }
+        ],
+        idempotency_key: "prop-sec-1"
+      }
+    });
+    assert.equal(createdRes.status, 201);
+    let proposal = (await createdRes.json()).proposal;
+    assert.equal(proposal.status, "proposed");
+    assert.equal(proposal.security_sensitive, true);
+    assert.equal(proposal.security_review_status, "pending");
+    assert.equal(proposal.qa_review_status, "pending");
+    assert.equal(proposal.task_id, taskId);
+    assert.deepEqual(proposal.affected_paths, ["docs/notes.md", "company_state.js"]);
+
+    // Duplicate create with same idempotency_key returns existing proposal without duplicating audit events.
+    const dupCreate = await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+      method: "POST",
+      body: {
+        agent_id: "J1",
+        task_id: taskId,
+        changes: [
+          { path: "docs/notes.md", content: "# Notes\n" },
+          { path: "company_state.js", content: "export const guard = true;\n" }
+        ],
+        idempotency_key: "prop-sec-1"
+      }
+    });
+    assert.equal(dupCreate.status, 200);
+    assert.equal((await dupCreate.json()).proposal.proposal_id, proposal.proposal_id);
+
+    // Junior agent cannot assign reviewers or approve patches.
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/assign`, {
+      method: "POST",
+      body: { actor_id: "J2", reviewer_ids: ["S2", "S5"], expected_version: proposal.version, idempotency_key: "bad-assign" }
+    })).status, 403);
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "J2", decision: "approved", expected_version: proposal.version, idempotency_key: "bad-rev" }
+    })).status, 403);
+
+    // Assign Kael and Lyra -> proposed -> pending_review.
+    const assignedRes = await call(db, `/api/company/state/patches/${proposal.proposal_id}/assign`, {
+      method: "POST",
+      body: { actor_id: "M2", reviewer_ids: ["S2", "S5"], expected_version: proposal.version, idempotency_key: "assign-1" }
+    });
+    assert.equal(assignedRes.status, 200);
+    proposal = (await assignedRes.json()).proposal;
+    assert.equal(proposal.status, "pending_review");
+
+    // Self-approval & self-test are forbidden.
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "J1", decision: "approved", expected_version: proposal.version, idempotency_key: "self-rev" }
+    })).status, 403);
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/test-runs`, {
+      method: "POST",
+      body: { runner_id: "J1", passed: true, expected_version: proposal.version, idempotency_key: "self-test" }
+    })).status, 403);
+
+    // Management approval cannot satisfy Kael (S2) or Lyra (S5) gates.
+    const m1Rev = await call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "M1", decision: "approved", expected_version: proposal.version, idempotency_key: "m1-rev" }
+    });
+    assert.equal(m1Rev.status, 200);
+    proposal = (await m1Rev.json()).proposal;
+    assert.equal(proposal.status, "pending_review");
+    assert.equal(proposal.security_review_status, "pending");
+    assert.equal(proposal.qa_review_status, "pending");
+
+    // Concurrent review race with same expected_version: exactly one succeeds, one gets 409.
+    const [rKael, rLyra] = await Promise.all([
+      call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+        method: "POST",
+        body: { reviewer_id: "S2", decision: "approved", note: "Security ok.", expected_version: proposal.version, idempotency_key: "kael-race" }
+      }),
+      call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+        method: "POST",
+        body: { reviewer_id: "S5", decision: "approved", note: "QA ok.", expected_version: proposal.version, idempotency_key: "lyra-race" }
+      })
+    ]);
+    assert.deepEqual([rKael.status, rLyra.status].sort(), [200, 409]);
+    proposal = (await (rKael.status === 200 ? rKael : rLyra).json()).proposal;
+
+    // Complete the remaining approval using the fresh version.
+    const missingReviewer = rKael.status === 200 ? "S5" : "S2";
+    const secondRev = await call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: missingReviewer, decision: "approved", expected_version: proposal.version, idempotency_key: "second-rev" }
+    });
+    assert.equal(secondRev.status, 200);
+    proposal = (await secondRev.json()).proposal;
+    assert.equal(proposal.status, "approved");
+    assert.equal(proposal.security_review_status, "approved");
+    assert.equal(proposal.qa_review_status, "approved");
+
+    // Duplicate approval with a new idempotency_key is rejected 409.
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "S2", decision: "approved", expected_version: proposal.version, idempotency_key: "kael-dup-2" }
+    })).status, 409);
+
+    // Passing test by S3 (DevOps) does NOT verify — Lyra (S5) is required.
+    const s3Test = await call(db, `/api/company/state/patches/${proposal.proposal_id}/test-runs`, {
+      method: "POST",
+      body: { runner_id: "S3", passed: true, workspace: "company-runtime", command: "npm test", proposal_sha256: proposal.combined_sha256, expected_version: proposal.version, idempotency_key: "s3-pass" }
+    });
+    assert.equal(s3Test.status, 200);
+    proposal = (await s3Test.json()).proposal;
+    assert.equal(proposal.status, "approved");
+
+    // Promotion before verification is rejected 409.
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/promote/authorize`, {
+      method: "POST",
+      body: { actor_id: "Tod", expected_version: proposal.version, idempotency_key: "early-promote" }
+    })).status, 409);
+
+    // Mismatched SHA-256 test run is rejected 409.
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/test-runs`, {
+      method: "POST",
+      body: { runner_id: "S5", passed: true, proposal_sha256: "deadbeef", expected_version: proposal.version, idempotency_key: "bad-sha" }
+    })).status, 409);
+
+    // Lyra passing test moves approved -> verified.
+    const lyraPass = await call(db, `/api/company/state/patches/${proposal.proposal_id}/test-runs`, {
+      method: "POST",
+      body: { runner_id: "S5", passed: true, workspace: "company-runtime", command: "npm test", proposal_sha256: proposal.combined_sha256, expected_version: proposal.version, idempotency_key: "lyra-pass" }
+    });
+    assert.equal(lyraPass.status, 200);
+    proposal = (await lyraPass.json()).proposal;
+    assert.equal(proposal.status, "verified");
+
+    // Junior agent cannot authorize promotion.
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/promote/authorize`, {
+      method: "POST",
+      body: { actor_id: "J3", expected_version: proposal.version, idempotency_key: "jr-promote" }
+    })).status, 403);
+
+    // Authorize promotion and block duplicate concurrent promotion authorization.
+    const [pAuth1, pAuth2] = await Promise.all([
+      call(db, `/api/company/state/patches/${proposal.proposal_id}/promote/authorize`, {
+        method: "POST",
+        body: { actor_id: "Tod", expected_version: proposal.version, idempotency_key: "auth-1" }
+      }),
+      call(db, `/api/company/state/patches/${proposal.proposal_id}/promote/authorize`, {
+        method: "POST",
+        body: { actor_id: "M1", expected_version: proposal.version, idempotency_key: "auth-2" }
+      })
+    ]);
+    assert.deepEqual([pAuth1.status, pAuth2.status].sort(), [200, 409]);
+    proposal = (await (pAuth1.status === 200 ? pAuth1 : pAuth2).json()).proposal;
+    assert.equal(proposal.promotion_status, "authorized");
+
+    // Complete promotion -> promoted (terminal).
+    const promoted = await call(db, `/api/company/state/patches/${proposal.proposal_id}/promote/complete`, {
+      method: "POST",
+      body: { actor_id: "Tod", outcome: "promoted", result: { applied: true }, expected_version: proposal.version, idempotency_key: "comp-1" }
+    });
+    assert.equal(promoted.status, 200);
+    proposal = (await promoted.json()).proposal;
+    assert.equal(proposal.status, "promoted");
+    assert.equal(proposal.promotion_status, "promoted");
+    assert.ok(proposal.promoted_at);
+
+    // Further review or promotion after promoted is rejected 409.
+    assert.equal((await call(db, `/api/company/state/patches/${proposal.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "S3", decision: "rejected", expected_version: proposal.version, idempotency_key: "post-promo-rev" }
+    })).status, 409);
+
+    // Durable audit events exist in company_events for every lifecycle step.
+    const eventsBody = await (await call(db, "/api/company/state/workdays/2026-12-29/events?limit=100")).json();
+    const types = new Set(eventsBody.events.map((e) => e.type));
+    for (const expectedType of [
+      "patch_proposed",
+      "patch_review_assigned",
+      "patch_reviewed",
+      "patch_security_reviewed",
+      "patch_test_recorded",
+      "patch_qa_verified",
+      "patch_promotion_authorized",
+      "patch_promoted"
+    ]) {
+      assert.ok(types.has(expectedType), `Missing durable audit event ${expectedType}`);
+    }
+  } finally { db.close(); }
+});
+
+test("patch rejection blocks approval afterward, failed Lyra tests block promotion, and cancel works", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    // 1. Rejection is terminal — subsequent approval rejected 409.
+    let prop1 = (await (await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+      method: "POST",
+      body: { agent_id: "J2", path: "docs/one.md", content: "# One\n", idempotency_key: "rej-1" }
+    })).json()).proposal;
+    prop1 = (await (await call(db, `/api/company/state/patches/${prop1.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "S5", decision: "rejected", note: "Needs rewrite.", expected_version: prop1.version, idempotency_key: "r-rej" }
+    })).json()).proposal;
+    assert.equal(prop1.status, "rejected");
+    assert.equal((await call(db, `/api/company/state/patches/${prop1.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "S2", decision: "approved", expected_version: prop1.version, idempotency_key: "r-after-rej" }
+    })).status, 409);
+
+    // 2. changes_requested -> re-assign -> Lyra approve -> Lyra pass -> Lyra fail downgrades verified -> approved.
+    let prop2 = (await (await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+      method: "POST",
+      body: { agent_id: "J3", path: "docs/two.md", content: "# Two\n", idempotency_key: "chg-1" }
+    })).json()).proposal;
+    prop2 = (await (await call(db, `/api/company/state/patches/${prop2.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "S1", decision: "changes_requested", note: "Clarify scope.", expected_version: prop2.version, idempotency_key: "r-chg" }
+    })).json()).proposal;
+    assert.equal(prop2.status, "changes_requested");
+    prop2 = (await (await call(db, `/api/company/state/patches/${prop2.proposal_id}/assign`, {
+      method: "POST",
+      body: { actor_id: "M1", reviewer_ids: ["S5"], expected_version: prop2.version, idempotency_key: "reassign-1" }
+    })).json()).proposal;
+    assert.equal(prop2.status, "pending_review");
+    prop2 = (await (await call(db, `/api/company/state/patches/${prop2.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "S5", decision: "approved", expected_version: prop2.version, idempotency_key: "s5-ok" }
+    })).json()).proposal;
+    assert.equal(prop2.status, "approved");
+    prop2 = (await (await call(db, `/api/company/state/patches/${prop2.proposal_id}/test-runs`, {
+      method: "POST",
+      body: { runner_id: "S5", passed: true, proposal_sha256: prop2.combined_sha256, expected_version: prop2.version, idempotency_key: "t-pass" }
+    })).json()).proposal;
+    assert.equal(prop2.status, "verified");
+    prop2 = (await (await call(db, `/api/company/state/patches/${prop2.proposal_id}/test-runs`, {
+      method: "POST",
+      body: { runner_id: "S5", passed: false, summary: "Regression found.", proposal_sha256: prop2.combined_sha256, expected_version: prop2.version, idempotency_key: "t-fail" }
+    })).json()).proposal;
+    assert.equal(prop2.status, "approved");
+    assert.equal((await call(db, `/api/company/state/patches/${prop2.proposal_id}/promote/authorize`, {
+      method: "POST",
+      body: { actor_id: "Tod", expected_version: prop2.version, idempotency_key: "blocked-promo" }
+    })).status, 409);
+
+    // 3. Cancel allowed for proposer; blocks further actions.
+    let prop3 = (await (await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+      method: "POST",
+      body: { agent_id: "J4", path: "docs/three.md", content: "# Three\n", idempotency_key: "can-1" }
+    })).json()).proposal;
+    prop3 = (await (await call(db, `/api/company/state/patches/${prop3.proposal_id}/cancel`, {
+      method: "POST",
+      body: { actor_id: "J4", reason: "Superseded.", expected_version: prop3.version, idempotency_key: "can-op" }
+    })).json()).proposal;
+    assert.equal(prop3.status, "cancelled");
+    assert.equal((await call(db, `/api/company/state/patches/${prop3.proposal_id}/reviews`, {
+      method: "POST",
+      body: { reviewer_id: "S5", decision: "approved", expected_version: prop3.version, idempotency_key: "after-can" }
+    })).status, 409);
+  } finally { db.close(); }
+});
+
+test("D1 audit write failure rolls back patch proposal state mutation atomically", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    const created = (await (await call(db, "/api/company/state/workdays/2026-12-29/patches", {
+      method: "POST",
+      body: { agent_id: "J1", path: "docs/rollback.md", content: "# Rollback\n", idempotency_key: "rb-1" }
+    })).json()).proposal;
+
+    // Wrap batch() so the company_events audit insert fails mid-transaction.
+    const originalBatch = db.batch.bind(db);
+    const failingAuditDb = {
+      ...db,
+      prepare: db.prepare.bind(db),
+      async batch(statements) {
+        const tampered = statements.map((statement) => (
+          statement.sql.includes("INSERT OR IGNORE INTO company_events")
+            ? { ...statement, sql: "INSERT INTO missing_audit_table (x) VALUES (1)" }
+            : statement
+        ));
+        return originalBatch(tampered);
+      }
+    };
+    const req = new Request(`https://pond.test/api/company/state/patches/${encodeURIComponent(created.proposal_id)}/reviews`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ reviewer_id: "S5", decision: "approved", expected_version: created.version, idempotency_key: "rb-rev" })
+    });
+    const res = await handleCompanyStateRequest(req, { DB: failingAuditDb, COMPANY_STATE_API_TOKEN: token }, new URL(req.url));
+    assert.equal(res.status, 500);
+
+    // Confirm proposal version, status, and reviews table were all rolled back cleanly.
+    const after = (await (await call(db, `/api/company/state/patches/${encodeURIComponent(created.proposal_id)}`)).json()).proposal;
+    assert.equal(after.status, "proposed");
+    assert.equal(after.version, created.version);
+    assert.equal(after.reviews.length, 0);
   } finally { db.close(); }
 });
 

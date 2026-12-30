@@ -34,9 +34,9 @@ function validWorkdayId(value) {
     date.getUTCDate() === day;
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = 32_768) {
   const text = await request.text();
-  if (text.length > 32_768) throw Object.assign(new Error("Request body is too large."), { status: 413 });
+  if (text.length > maxBytes) throw Object.assign(new Error("Request body is too large."), { status: 413 });
   try { return text ? JSON.parse(text) : {}; }
   catch { throw Object.assign(new Error("Request body must be valid JSON."), { status: 400 }); }
 }
@@ -598,6 +598,778 @@ async function finishCompanyTask(db, taskId, data) {
   });
 }
 
+const AGENT_ROLES = Object.freeze({
+  M1: "strategic_director",
+  M2: "operations_manager",
+  S1: "architect",
+  S2: "security_lead",
+  S3: "devops_lead",
+  S4: "performance_lead",
+  S5: "qa_lead",
+  J1: "implementation",
+  J2: "implementation",
+  J3: "implementation",
+  J4: "implementation",
+  J5: "implementation",
+  J6: "implementation",
+  J7: "implementation",
+  J8: "implementation"
+});
+const PATCH_PROPOSERS = new Set(["S1", "S3", "S4", "J1", "J2", "J3", "J4", "J5", "J6", "J7", "J8"]);
+const PATCH_REVIEWERS = new Set(["M1", "M2", "S1", "S2", "S3", "S4", "S5"]);
+const PATCH_ASSIGNERS = new Set(["Tod", "M1", "M2", "S1", "S2", "S5"]);
+const PATCH_TEST_RUNNERS = new Set(["S1", "S2", "S3", "S4", "S5", "J1", "J2", "J3", "J4", "J5", "J6", "J7", "J8"]);
+const PATCH_PROMOTERS = new Set(["Tod", "M1", "M2", "S1", "S2", "S3", "S5"]);
+const PATCH_TERMINAL_STATES = new Set(["promoted", "rejected", "cancelled", "failed"]);
+const FORBIDDEN_CALLER_STATUS_FIELDS = ["status", "security_review_status", "qa_review_status", "promotion_status"];
+const MAX_PATCH_FILE_BYTES = 256 * 1024;
+const MAX_PATCH_TOTAL_BYTES = 512 * 1024;
+const MAX_PATCH_FILES = 20;
+const PATCH_FORBIDDEN_SEGMENTS = new Set([".git", "node_modules", ".env", ".secrets"]);
+const PATCH_ALLOWED_WORKSPACES = new Set(["company-runtime", "company-state-api"]);
+const PATCH_SECRET_PATTERNS = Object.freeze([
+  { name: "private_key", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { name: "gemini_key", re: /AIza[0-9A-Za-z_-]{20,}/ },
+  { name: "github_token", re: /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/ },
+  { name: "api_key_token", re: /\bsk-[A-Za-z0-9_-]{16,}\b/ },
+  { name: "bearer_secret", re: /authorization\s*[:=]\s*bearer\s+[A-Za-z0-9._-]{12,}/i },
+  { name: "credential_assignment", re: /(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\s*[:=]\s*["']?[^\s"'&,;]{8,}/i }
+]);
+const PATCH_SECURITY_SENSITIVE_PATTERNS = Object.freeze([
+  /^auth\//,
+  /^plugins\//,
+  /^migrations\//,
+  /^\.github\/workflows\//,
+  /^wrangler\.toml$/,
+  /^worker\.js$/,
+  /^company_state\.js$/,
+  /^company-runtime\/src\/(?:repository-tool-policy|isolated-workspace-provider|logs-branch-writer|github-logs-storage-adapter|github-logs-audit|patch-review|server|state-client|gemini-agent-executor)\.js$/
+]);
+
+function rejectCallerStatusFields(data) {
+  const present = FORBIDDEN_CALLER_STATUS_FIELDS.filter((field) => data?.[field] !== undefined);
+  if (present.length > 0) {
+    return json({ error: `Status fields are managed server-side and cannot be supplied by callers (${present.join(", ")}).` }, 400);
+  }
+  return null;
+}
+
+function validatePatchPath(input) {
+  if (typeof input !== "string" || input.length === 0 || input.length > 240) {
+    throw Object.assign(new Error("Repository path is invalid."), { status: 400 });
+  }
+  if (input.includes("\\") || input.startsWith("/") || /^[A-Za-z]:/.test(input)) {
+    throw Object.assign(new Error("Repository path must be relative and use forward slashes."), { status: 400 });
+  }
+  const segments = input.split("/");
+  if (segments.some((segment) =>
+    !segment || segment === "." || segment === ".." || PATCH_FORBIDDEN_SEGMENTS.has(segment.toLowerCase()) || segment.startsWith(".env")
+  )) {
+    throw Object.assign(new Error("Repository path contains a forbidden segment."), { status: 400 });
+  }
+  return segments.join("/");
+}
+
+function isSecuritySensitivePatchPath(safePath) {
+  return PATCH_SECURITY_SENSITIVE_PATTERNS.some((pattern) => pattern.test(safePath));
+}
+
+function findPatchSecrets(content) {
+  const findings = [];
+  for (const { name, re } of PATCH_SECRET_PATTERNS) {
+    if (re.test(content)) findings.push(name);
+  }
+  return findings;
+}
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function safeJsonParse(raw, fallback) {
+  try { return JSON.parse(raw); } catch { return fallback; }
+}
+
+function hasLatestLyraPass(testRuns, agentId, combinedSha256) {
+  let latest = null;
+  for (const run of testRuns) {
+    if (run.runner_id === "S5" && run.runner_id !== agentId && run.proposal_sha256 === combinedSha256) {
+      latest = run;
+    }
+  }
+  return Boolean(latest && Number(latest.passed) === 1);
+}
+
+function evaluateStoredProposalPromotion(row, reviews, testRuns) {
+  const missing = [];
+  const rejected = reviews.find((review) => review.decision === "rejected");
+  if (rejected) {
+    return { allowed: false, missing: [`rejected_by:${rejected.reviewer_id}`] };
+  }
+  if (row.status === "cancelled") return { allowed: false, missing: ["proposal_cancelled"] };
+  if (row.status === "promoted") return { allowed: false, missing: ["already_promoted"] };
+  if (row.status === "failed") return { allowed: false, missing: ["promotion_failed"] };
+  if (row.status === "changes_requested") missing.push("changes_requested_must_be_resolved");
+  if (Number(row.security_sensitive) === 1 && row.security_review_status !== "approved") {
+    missing.push("security_review_required:S2");
+  }
+  if (row.qa_review_status !== "approved") {
+    missing.push("qa_review_required:S5");
+  }
+  if (!hasLatestLyraPass(testRuns, row.agent_id, row.combined_sha256)) {
+    missing.push("independent_lyra_passing_tests_required:S5");
+  }
+  return { allowed: missing.length === 0, missing };
+}
+
+function formatPatchProposal(row, reviews = [], testRuns = []) {
+  const affectedPaths = safeJsonParse(row.affected_paths_json, []);
+  const changes = safeJsonParse(row.changes_json, []);
+  const assignedReviewers = safeJsonParse(row.assigned_reviewers_json, []);
+  const auditRefs = safeJsonParse(row.audit_refs_json, []);
+  const promotionResult = row.promotion_result_json ? safeJsonParse(row.promotion_result_json, null) : null;
+  const formattedReviews = reviews.map((review) => ({
+    review_id: review.review_id,
+    reviewer_id: review.reviewer_id,
+    role: review.reviewer_role,
+    decision: review.decision,
+    note: review.note,
+    proposal_version: review.proposal_version,
+    idempotency_key: review.idempotency_key,
+    audit_event_id: review.audit_event_id,
+    created_at: review.created_at
+  }));
+  const formattedTests = testRuns.map((run) => ({
+    test_run_id: run.test_run_id,
+    runner_id: run.runner_id,
+    role: run.runner_role,
+    passed: Number(run.passed) === 1,
+    summary: run.summary,
+    workspace: run.workspace,
+    command: run.command,
+    proposal_sha256: run.proposal_sha256,
+    proposal_version: run.proposal_version,
+    idempotency_key: run.idempotency_key,
+    audit_event_id: run.audit_event_id,
+    created_at: run.created_at
+  }));
+  const promotionEval = evaluateStoredProposalPromotion(row, reviews, testRuns);
+  return {
+    proposal_id: row.proposal_id,
+    workday_id: row.workday_id,
+    task_id: row.task_id || null,
+    agent_id: row.agent_id,
+    title: row.title || "",
+    description: row.description || "",
+    primary_path: row.primary_path,
+    affected_paths: affectedPaths,
+    changes,
+    combined_sha256: row.combined_sha256,
+    byte_length: row.byte_length,
+    security_sensitive: Number(row.security_sensitive) === 1,
+    status: row.status,
+    security_review_status: row.security_review_status,
+    qa_review_status: row.qa_review_status,
+    promotion_status: row.promotion_status,
+    promotion_authorized_by: row.promotion_authorized_by || null,
+    promotion_authorized_at: row.promotion_authorized_at || null,
+    promotion_result: promotionResult,
+    promoted_at: row.promoted_at || null,
+    assigned_reviewers: assignedReviewers,
+    audit_refs: auditRefs,
+    reviews: formattedReviews,
+    test_runs: formattedTests,
+    promotion_allowed: promotionEval.allowed,
+    promotion_missing: promotionEval.missing,
+    version: row.version,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  };
+}
+
+async function hydratePatchProposal(db, proposalId) {
+  const row = await db.prepare("SELECT * FROM company_patch_proposals WHERE proposal_id = ?").bind(proposalId).first();
+  if (!row) return null;
+  const { results: reviews = [] } = await db.prepare(
+    "SELECT * FROM company_patch_reviews WHERE proposal_id = ? ORDER BY created_at ASC, rowid ASC"
+  ).bind(proposalId).all();
+  const { results: testRuns = [] } = await db.prepare(
+    "SELECT * FROM company_patch_test_runs WHERE proposal_id = ? ORDER BY created_at ASC, rowid ASC"
+  ).bind(proposalId).all();
+  return { row, reviews, testRuns, formatted: formatPatchProposal(row, reviews, testRuns) };
+}
+
+function appendAuditRef(row, eventId) {
+  const refs = safeJsonParse(row.audit_refs_json, []);
+  if (!refs.includes(eventId)) refs.push(eventId);
+  return JSON.stringify(refs);
+}
+
+function boundedEventId(raw) {
+  return String(raw).replace(/[^a-zA-Z0-9:_-]/g, "_").slice(0, 160);
+}
+
+async function createCompanyPatchProposal(db, workdayId, data) {
+  const statusError = rejectCallerStatusFields(data);
+  if (statusError) return statusError;
+  if (!validWorkdayId(workdayId)) return json({ error: "Invalid workday date." }, 400);
+  if (typeof data.agent_id !== "string" || !AGENT_IDS.has(data.agent_id)) {
+    return json({ error: "A valid proposing agent_id is required." }, 400);
+  }
+  if (!PATCH_PROPOSERS.has(data.agent_id)) {
+    return json({ error: `Agent ${data.agent_id} is not permitted to propose patches.` }, 403);
+  }
+  const workday = await db.prepare("SELECT workday_id FROM company_workdays WHERE workday_id = ?").bind(workdayId).first();
+  if (!workday) return json({ error: "Workday not found." }, 404);
+
+  const taskId = data.task_id ?? null;
+  if (taskId !== null) {
+    if (!validId(taskId, 160)) return json({ error: "Invalid task_id." }, 400);
+    const task = await db.prepare("SELECT task_id FROM company_tasks WHERE task_id = ? AND workday_id = ?").bind(taskId, workdayId).first();
+    if (!task) return json({ error: "task_id must reference an existing task in this workday." }, 400);
+  }
+
+  const rawChanges = Array.isArray(data.changes)
+    ? data.changes
+    : (data.path !== undefined ? [{ path: data.path, content: data.content }] : null);
+  if (!rawChanges || rawChanges.length < 1 || rawChanges.length > MAX_PATCH_FILES) {
+    return json({ error: `A patch proposal must include 1 to ${MAX_PATCH_FILES} file changes.` }, 400);
+  }
+
+  const encoder = new TextEncoder();
+  const seenPaths = new Set();
+  const changes = [];
+  let totalBytes = 0;
+  let securitySensitive = false;
+  for (const item of rawChanges) {
+    if (!item || typeof item !== "object") return json({ error: "Each file change must be an object." }, 400);
+    const safePath = validatePatchPath(item.path);
+    if (seenPaths.has(safePath)) return json({ error: `Duplicate file path in proposal: ${safePath}.` }, 400);
+    seenPaths.add(safePath);
+    if (typeof item.content !== "string") return json({ error: "Proposed patch content must be a UTF-8 string." }, 400);
+    if (item.content.includes("\0")) return json({ error: "Binary content is not allowed in proposed patches." }, 400);
+    const byteLength = encoder.encode(item.content).byteLength;
+    if (byteLength > MAX_PATCH_FILE_BYTES) return json({ error: "Proposed file change exceeds maximum allowed size." }, 413);
+    totalBytes += byteLength;
+    if (totalBytes > MAX_PATCH_TOTAL_BYTES) return json({ error: "Proposed patch exceeds maximum total size." }, 413);
+    const secrets = findPatchSecrets(item.content);
+    if (secrets.length > 0) {
+      return json({ error: `Proposed patch rejected: detected potential secret pattern (${secrets.join(", ")}).` }, 400);
+    }
+    const sensitive = isSecuritySensitivePatchPath(safePath);
+    if (sensitive) securitySensitive = true;
+    changes.push({
+      path: safePath,
+      content: item.content,
+      byte_length: byteLength,
+      sha256: await sha256Hex(item.content),
+      security_sensitive: sensitive
+    });
+  }
+
+  if (data.idempotency_key !== undefined && !validId(data.idempotency_key, 160)) {
+    return json({ error: "idempotency_key must be a valid identifier." }, 400);
+  }
+  const idempotencyKey = data.idempotency_key || null;
+  if (idempotencyKey) {
+    const existing = await db.prepare(
+      "SELECT proposal_id FROM company_patch_proposals WHERE workday_id = ? AND idempotency_key = ?"
+    ).bind(workdayId, idempotencyKey).first();
+    if (existing) {
+      const hydrated = await hydratePatchProposal(db, existing.proposal_id);
+      return json({ proposal: hydrated.formatted, created: false });
+    }
+  }
+
+  const canonical = [...changes]
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map((item) => `${item.path}:${item.sha256}`)
+    .join("\n");
+  const combinedSha256 = await sha256Hex(canonical);
+  const affectedPaths = changes.map((item) => item.path);
+  const proposalId = `patch:${crypto.randomUUID()}`;
+  const eventId = boundedEventId(`patch:${proposalId}:proposed`);
+  const title = typeof data.title === "string" ? data.title.trim().slice(0, 200) : "";
+  const description = typeof data.description === "string" ? data.description.trim().slice(0, 4000) : "";
+  const eventPayload = JSON.stringify({
+    proposal_id: proposalId,
+    task_id: taskId,
+    affected_paths: affectedPaths,
+    combined_sha256: combinedSha256,
+    security_sensitive: securitySensitive,
+    byte_length: totalBytes
+  });
+
+  // Insert proposal and durable audit event in one atomic D1 batch.
+  const batch = await db.batch([
+    db.prepare(`
+      INSERT OR IGNORE INTO company_patch_proposals (
+        proposal_id, workday_id, task_id, agent_id, title, description,
+        primary_path, affected_paths_json, changes_json, combined_sha256,
+        byte_length, security_sensitive, status, security_review_status,
+        qa_review_status, promotion_status, audit_refs_json, idempotency_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, 'pending', 'not_promoted', ?, ?)
+    `).bind(
+      proposalId, workdayId, taskId, data.agent_id, title, description,
+      affectedPaths[0], JSON.stringify(affectedPaths), JSON.stringify(changes), combinedSha256,
+      totalBytes, securitySensitive ? 1 : 0, securitySensitive ? "pending" : "not_required",
+      JSON.stringify([eventId]), idempotencyKey
+    ),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, workday_id, 'patch_proposed', ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND workday_id = ?
+    `).bind(
+      eventId, data.agent_id,
+      `Patch proposal created for ${affectedPaths.join(", ")}.`.slice(0, 4000),
+      eventPayload, proposalId, workdayId
+    )
+  ]);
+
+  if (!batch[0].meta?.changes && idempotencyKey) {
+    const existing = await db.prepare(
+      "SELECT proposal_id FROM company_patch_proposals WHERE workday_id = ? AND idempotency_key = ?"
+    ).bind(workdayId, idempotencyKey).first();
+    if (existing) {
+      const hydrated = await hydratePatchProposal(db, existing.proposal_id);
+      return json({ proposal: hydrated.formatted, created: false });
+    }
+  }
+  const hydrated = await hydratePatchProposal(db, proposalId);
+  if (!hydrated) return json({ error: "Patch proposal creation could not be confirmed." }, 500);
+  return json({ proposal: hydrated.formatted, created: true }, 201);
+}
+
+async function listCompanyPatchProposals(db, workdayId, searchParams) {
+  if (!validWorkdayId(workdayId)) return json({ error: "Invalid workday date." }, 400);
+  const exists = await db.prepare("SELECT workday_id FROM company_workdays WHERE workday_id = ?").bind(workdayId).first();
+  if (!exists) return json({ error: "Workday not found." }, 404);
+  const clauses = ["workday_id = ?"];
+  const bindings = [workdayId];
+  const status = searchParams.get("status");
+  if (status) { clauses.push("status = ?"); bindings.push(status); }
+  const agentId = searchParams.get("agent_id");
+  if (agentId) { clauses.push("agent_id = ?"); bindings.push(agentId); }
+  const taskId = searchParams.get("task_id");
+  if (taskId) { clauses.push("task_id = ?"); bindings.push(taskId); }
+  const rawLimit = Number(searchParams.get("limit") ?? 100);
+  const limit = Number.isInteger(rawLimit) ? Math.max(1, Math.min(200, rawLimit)) : 100;
+  bindings.push(limit);
+  const { results = [] } = await db.prepare(
+    `SELECT proposal_id FROM company_patch_proposals WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, rowid DESC LIMIT ?`
+  ).bind(...bindings).all();
+  const proposals = [];
+  for (const item of results) {
+    const hydrated = await hydratePatchProposal(db, item.proposal_id);
+    if (hydrated) proposals.push(hydrated.formatted);
+  }
+  return json({ proposals });
+}
+
+async function getLatestCompanyPatchProposal(db, searchParams) {
+  const agentId = searchParams.get("agent_id");
+  const rawPath = searchParams.get("path");
+  const workdayId = searchParams.get("workday_id");
+  if (typeof agentId !== "string" || !AGENT_IDS.has(agentId)) return json({ error: "Valid agent_id is required." }, 400);
+  const safePath = validatePatchPath(rawPath);
+  if (workdayId !== null && !validWorkdayId(workdayId)) return json({ error: "Invalid workday_id." }, 400);
+  const row = workdayId
+    ? await db.prepare(
+        "SELECT proposal_id FROM company_patch_proposals WHERE workday_id = ? AND agent_id = ? AND primary_path = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
+      ).bind(workdayId, agentId, safePath).first()
+    : await db.prepare(
+        "SELECT proposal_id FROM company_patch_proposals WHERE agent_id = ? AND primary_path = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
+      ).bind(agentId, safePath).first();
+  if (!row) return json({ proposal: null });
+  const hydrated = await hydratePatchProposal(db, row.proposal_id);
+  return json({ proposal: hydrated?.formatted || null });
+}
+
+async function assignPatchReviewers(db, proposalId, data) {
+  const statusError = rejectCallerStatusFields(data);
+  if (statusError) return statusError;
+  const expected = Number(data.expected_version);
+  if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
+  if (typeof data.actor_id !== "string" || !PATCH_ASSIGNERS.has(data.actor_id)) {
+    return json({ error: "Actor is not permitted to assign patch reviewers." }, 403);
+  }
+  if (!Array.isArray(data.reviewer_ids) || data.reviewer_ids.length < 1 || data.reviewer_ids.length > 10) {
+    return json({ error: "reviewer_ids must contain 1 to 10 valid reviewers." }, 400);
+  }
+  if (!validId(data.idempotency_key, 120)) return json({ error: "A stable idempotency_key is required." }, 400);
+  const hydrated = await hydratePatchProposal(db, proposalId);
+  if (!hydrated) return json({ error: "Patch proposal not found." }, 404);
+  const { row } = hydrated;
+
+  const uniqueReviewers = [...new Set(data.reviewer_ids)];
+  for (const reviewerId of uniqueReviewers) {
+    if (typeof reviewerId !== "string" || !PATCH_REVIEWERS.has(reviewerId)) {
+      return json({ error: `Reviewer ${reviewerId} is not permitted to review patches.` }, 403);
+    }
+    if (reviewerId === row.agent_id) {
+      return json({ error: "Self-review assignment is forbidden." }, 403);
+    }
+  }
+
+  const eventId = boundedEventId(`patch:${proposalId}:assign:${data.idempotency_key}`);
+  const existingRefs = safeJsonParse(row.audit_refs_json, []);
+  if (existingRefs.includes(eventId)) return json({ proposal: hydrated.formatted, idempotent: true });
+  if (PATCH_TERMINAL_STATES.has(row.status)) {
+    return json({ error: `Cannot assign reviewers to a proposal in terminal state '${row.status}'.` }, 409);
+  }
+  if (row.version !== expected) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+
+  const nextStatus = (row.status === "proposed" || row.status === "changes_requested") ? "pending_review" : row.status;
+  const nextAuditRefs = appendAuditRef(row, eventId);
+  const nextAssigned = JSON.stringify([...new Set([...safeJsonParse(row.assigned_reviewers_json, []), ...uniqueReviewers])]);
+  const nextVersion = expected + 1;
+  const payload = JSON.stringify({ proposal_id: proposalId, actor_id: data.actor_id, reviewer_ids: uniqueReviewers, previous_status: row.status, status: nextStatus });
+
+  const batch = await db.batch([
+    db.prepare(`
+      UPDATE company_patch_proposals
+         SET status = ?, assigned_reviewers_json = ?, audit_refs_json = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE proposal_id = ? AND version = ? AND status NOT IN ('promoted', 'rejected', 'cancelled', 'failed')
+    `).bind(nextStatus, nextAssigned, nextAuditRefs, proposalId, expected),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, workday_id, 'patch_review_assigned', ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(eventId, data.actor_id, `Assigned reviewers (${uniqueReviewers.join(", ")}) to ${proposalId}.`, payload, proposalId, nextVersion, nextAuditRefs)
+  ]);
+  if (!batch[0].meta?.changes) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+  return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
+}
+
+async function submitPatchReview(db, proposalId, data) {
+  const statusError = rejectCallerStatusFields(data);
+  if (statusError) return statusError;
+  const expected = Number(data.expected_version);
+  if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
+  if (typeof data.reviewer_id !== "string" || !AGENT_IDS.has(data.reviewer_id)) {
+    return json({ error: "A valid reviewer_id is required." }, 400);
+  }
+  if (!["approved", "rejected", "changes_requested"].includes(data.decision)) {
+    return json({ error: "Review decision must be 'approved', 'rejected', or 'changes_requested'." }, 400);
+  }
+  if (!validId(data.idempotency_key, 120)) return json({ error: "A stable idempotency_key is required." }, 400);
+
+  const hydrated = await hydratePatchProposal(db, proposalId);
+  if (!hydrated) return json({ error: "Patch proposal not found." }, 404);
+  const { row, reviews, testRuns } = hydrated;
+
+  if (data.reviewer_id === row.agent_id) {
+    return json({ error: "Self-approval is forbidden: an agent cannot review its own patch." }, 403);
+  }
+  if (!PATCH_REVIEWERS.has(data.reviewer_id)) {
+    return json({ error: `Agent ${data.reviewer_id} is not permitted to submit patch reviews.` }, 403);
+  }
+  if (reviews.some((item) => item.idempotency_key === data.idempotency_key)) {
+    return json({ proposal: hydrated.formatted, idempotent: true });
+  }
+  if (PATCH_TERMINAL_STATES.has(row.status)) {
+    return json({ error: `Cannot review a proposal in terminal state '${row.status}'.` }, 409);
+  }
+  if (reviews.some((item) => item.reviewer_id === data.reviewer_id && item.decision === data.decision)) {
+    return json({ error: "Duplicate review decision from this reviewer." }, 409);
+  }
+  if (row.version !== expected) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+
+  const reviewerRole = AGENT_ROLES[data.reviewer_id];
+  const nextSecurityStatus = data.reviewer_id === "S2" ? data.decision : row.security_review_status;
+  const nextQaStatus = data.reviewer_id === "S5" ? data.decision : row.qa_review_status;
+  const securityOk = Number(row.security_sensitive) === 0 || nextSecurityStatus === "approved";
+  const qaOk = nextQaStatus === "approved";
+  const lyraPassed = hasLatestLyraPass(testRuns, row.agent_id, row.combined_sha256);
+
+  let nextStatus;
+  if (data.decision === "rejected") nextStatus = "rejected";
+  else if (data.decision === "changes_requested") nextStatus = "changes_requested";
+  else if (securityOk && qaOk && lyraPassed) nextStatus = "verified";
+  else if (securityOk && qaOk) nextStatus = "approved";
+  else nextStatus = "pending_review";
+
+  const reviewId = `rev:${crypto.randomUUID()}`;
+  const eventType = data.reviewer_id === "S2" ? "patch_security_reviewed" : "patch_reviewed";
+  const eventId = boundedEventId(`patch:${proposalId}:review:${data.reviewer_id}:${data.idempotency_key}`);
+  const nextAuditRefs = appendAuditRef(row, eventId);
+  const nextVersion = expected + 1;
+  const note = typeof data.note === "string" ? data.note.slice(0, 1000) : "";
+  const payload = JSON.stringify({
+    proposal_id: proposalId, review_id: reviewId, reviewer_id: data.reviewer_id, role: reviewerRole,
+    decision: data.decision, status: nextStatus, security_review_status: nextSecurityStatus, qa_review_status: nextQaStatus
+  });
+
+  const batch = await db.batch([
+    db.prepare(`
+      UPDATE company_patch_proposals
+         SET status = ?, security_review_status = ?, qa_review_status = ?, audit_refs_json = ?,
+             version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE proposal_id = ? AND version = ? AND status NOT IN ('promoted', 'rejected', 'cancelled', 'failed')
+    `).bind(nextStatus, nextSecurityStatus, nextQaStatus, nextAuditRefs, proposalId, expected),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_patch_reviews (
+        review_id, proposal_id, reviewer_id, reviewer_role, decision, note,
+        proposal_version, idempotency_key, audit_event_id
+      )
+      SELECT ?, proposal_id, ?, ?, ?, ?, ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(
+      reviewId, data.reviewer_id, reviewerRole, data.decision, note,
+      nextVersion, data.idempotency_key, eventId, proposalId, nextVersion, nextAuditRefs
+    ),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, workday_id, ?, ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(
+      eventId, eventType, data.reviewer_id,
+      `Patch ${proposalId} reviewed (${data.decision}) by ${data.reviewer_id}.`,
+      payload, proposalId, nextVersion, nextAuditRefs
+    )
+  ]);
+
+  if (!batch[0].meta?.changes) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+  return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
+}
+
+async function recordPatchTestRun(db, proposalId, data) {
+  const statusError = rejectCallerStatusFields(data);
+  if (statusError) return statusError;
+  const expected = Number(data.expected_version);
+  if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
+  if (typeof data.runner_id !== "string" || !AGENT_IDS.has(data.runner_id)) {
+    return json({ error: "A valid runner_id is required." }, 400);
+  }
+  if (typeof data.passed !== "boolean") return json({ error: "passed must be a boolean." }, 400);
+  if (!validId(data.idempotency_key, 120)) return json({ error: "A stable idempotency_key is required." }, 400);
+  if (data.workspace !== undefined && data.workspace !== null && !PATCH_ALLOWED_WORKSPACES.has(data.workspace)) {
+    return json({ error: "Test workspace is not approved." }, 400);
+  }
+  if (data.command !== undefined && data.command !== null && data.command !== "npm test") {
+    return json({ error: "Test command is not approved." }, 400);
+  }
+
+  const hydrated = await hydratePatchProposal(db, proposalId);
+  if (!hydrated) return json({ error: "Patch proposal not found." }, 404);
+  const { row, testRuns } = hydrated;
+
+  if (!PATCH_TEST_RUNNERS.has(data.runner_id)) {
+    return json({ error: `Agent ${data.runner_id} is not permitted to record test runs.` }, 403);
+  }
+  if (data.runner_id === row.agent_id) {
+    return json({ error: "Independent test verification is required before promotion." }, 403);
+  }
+  if (testRuns.some((item) => item.idempotency_key === data.idempotency_key)) {
+    return json({ proposal: hydrated.formatted, idempotent: true });
+  }
+  if (PATCH_TERMINAL_STATES.has(row.status)) {
+    return json({ error: `Cannot record tests on a proposal in terminal state '${row.status}'.` }, 409);
+  }
+  if (data.proposal_sha256 !== undefined && data.proposal_sha256 !== row.combined_sha256) {
+    return json({ error: "Test run SHA-256 does not match the current proposal content." }, 409);
+  }
+  if (row.version !== expected) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+
+  const runnerRole = AGENT_ROLES[data.runner_id];
+  let nextStatus = row.status;
+  if (data.runner_id === "S5") {
+    const securityOk = Number(row.security_sensitive) === 0 || row.security_review_status === "approved";
+    const qaOk = row.qa_review_status === "approved";
+    if (data.passed && row.status === "approved" && securityOk && qaOk) nextStatus = "verified";
+    else if (!data.passed && row.status === "verified" && row.promotion_status === "not_promoted") nextStatus = "approved";
+  }
+
+  const testRunId = `tst:${crypto.randomUUID()}`;
+  const eventType = data.runner_id === "S5" ? "patch_qa_verified" : "patch_test_recorded";
+  const eventId = boundedEventId(`patch:${proposalId}:test:${data.runner_id}:${data.idempotency_key}`);
+  const nextAuditRefs = appendAuditRef(row, eventId);
+  const nextVersion = expected + 1;
+  const summary = typeof data.summary === "string" ? data.summary.slice(0, 1000) : "";
+  const payload = JSON.stringify({
+    proposal_id: proposalId, test_run_id: testRunId, runner_id: data.runner_id, role: runnerRole,
+    passed: data.passed, workspace: data.workspace || null, command: data.command || null,
+    proposal_sha256: row.combined_sha256, status: nextStatus
+  });
+
+  const batch = await db.batch([
+    db.prepare(`
+      UPDATE company_patch_proposals
+         SET status = ?, audit_refs_json = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE proposal_id = ? AND version = ? AND status NOT IN ('promoted', 'rejected', 'cancelled', 'failed')
+    `).bind(nextStatus, nextAuditRefs, proposalId, expected),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_patch_test_runs (
+        test_run_id, proposal_id, runner_id, runner_role, passed, summary,
+        workspace, command, proposal_sha256, proposal_version, idempotency_key, audit_event_id
+      )
+      SELECT ?, proposal_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(
+      testRunId, data.runner_id, runnerRole, data.passed ? 1 : 0, summary,
+      data.workspace || null, data.command || null, row.combined_sha256, nextVersion,
+      data.idempotency_key, eventId, proposalId, nextVersion, nextAuditRefs
+    ),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, workday_id, ?, ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(
+      eventId, eventType, data.runner_id,
+      `Test verification ${data.passed ? "passed" : "failed"} for ${proposalId} (${data.runner_id}).`,
+      payload, proposalId, nextVersion, nextAuditRefs
+    )
+  ]);
+
+  if (!batch[0].meta?.changes) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+  return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
+}
+
+async function cancelPatchProposal(db, proposalId, data) {
+  const statusError = rejectCallerStatusFields(data);
+  if (statusError) return statusError;
+  const expected = Number(data.expected_version);
+  if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
+  if (typeof data.actor_id !== "string" || !validId(data.actor_id, 40)) return json({ error: "actor_id is required." }, 400);
+  if (!validId(data.idempotency_key, 120)) return json({ error: "A stable idempotency_key is required." }, 400);
+  const hydrated = await hydratePatchProposal(db, proposalId);
+  if (!hydrated) return json({ error: "Patch proposal not found." }, 404);
+  const { row } = hydrated;
+
+  const canCancel = data.actor_id === row.agent_id || data.actor_id === "Tod" || data.actor_id === "M1" || data.actor_id === "M2";
+  if (!canCancel) return json({ error: "Actor is not permitted to cancel this patch proposal." }, 403);
+  const eventId = boundedEventId(`patch:${proposalId}:cancel:${data.idempotency_key}`);
+  if (safeJsonParse(row.audit_refs_json, []).includes(eventId)) return json({ proposal: hydrated.formatted, idempotent: true });
+  if (PATCH_TERMINAL_STATES.has(row.status)) {
+    return json({ error: `Cannot cancel a proposal in terminal state '${row.status}'.` }, 409);
+  }
+  if (row.version !== expected) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+
+  const nextAuditRefs = appendAuditRef(row, eventId);
+  const nextVersion = expected + 1;
+  const reason = typeof data.reason === "string" ? data.reason.slice(0, 1000) : "";
+  const batch = await db.batch([
+    db.prepare(`
+      UPDATE company_patch_proposals
+         SET status = 'cancelled', audit_refs_json = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE proposal_id = ? AND version = ? AND status NOT IN ('promoted', 'rejected', 'cancelled', 'failed')
+    `).bind(nextAuditRefs, proposalId, expected),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, workday_id, 'patch_cancelled', ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(eventId, data.actor_id, `Patch ${proposalId} cancelled by ${data.actor_id}.`, JSON.stringify({ proposal_id: proposalId, actor_id: data.actor_id, reason }), proposalId, nextVersion, nextAuditRefs)
+  ]);
+  if (!batch[0].meta?.changes) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+  return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
+}
+
+async function authorizePatchPromotion(db, proposalId, data) {
+  const statusError = rejectCallerStatusFields(data);
+  if (statusError) return statusError;
+  const expected = Number(data.expected_version);
+  if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
+  if (typeof data.actor_id !== "string" || !PATCH_PROMOTERS.has(data.actor_id)) {
+    return json({ error: "Actor is not permitted to authorize patch promotion." }, 403);
+  }
+  if (!validId(data.idempotency_key, 120)) return json({ error: "A stable idempotency_key is required." }, 400);
+  const hydrated = await hydratePatchProposal(db, proposalId);
+  if (!hydrated) return json({ error: "Patch proposal not found." }, 404);
+  const { row, reviews, testRuns } = hydrated;
+
+  if (data.actor_id === row.agent_id) {
+    return json({ error: "Proposing agent cannot authorize promotion of its own patch." }, 403);
+  }
+  const eventId = boundedEventId(`patch:${proposalId}:promote_auth:${data.idempotency_key}`);
+  if (safeJsonParse(row.audit_refs_json, []).includes(eventId)) return json({ proposal: hydrated.formatted, idempotent: true });
+  if (row.promotion_status !== "not_promoted") {
+    return json({ error: `Patch promotion is already '${row.promotion_status}'.` }, 409);
+  }
+  const check = evaluateStoredProposalPromotion(row, reviews, testRuns);
+  if (!check.allowed || row.status !== "verified") {
+    return json({ error: `Patch ${proposalId} cannot be promoted: ${check.missing.join(", ") || `status_${row.status}`}.` }, 409);
+  }
+  if (row.version !== expected) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+
+  const authorizedAt = new Date().toISOString();
+  const nextAuditRefs = appendAuditRef(row, eventId);
+  const nextVersion = expected + 1;
+  const batch = await db.batch([
+    db.prepare(`
+      UPDATE company_patch_proposals
+         SET promotion_status = 'authorized', promotion_authorized_by = ?, promotion_authorized_at = ?,
+             audit_refs_json = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE proposal_id = ? AND version = ? AND status = 'verified' AND promotion_status = 'not_promoted'
+    `).bind(data.actor_id, authorizedAt, nextAuditRefs, proposalId, expected),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, workday_id, 'patch_promotion_authorized', ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(eventId, data.actor_id, `Promotion authorized for ${proposalId} by ${data.actor_id}.`, JSON.stringify({ proposal_id: proposalId, actor_id: data.actor_id, combined_sha256: row.combined_sha256 }), proposalId, nextVersion, nextAuditRefs)
+  ]);
+  if (!batch[0].meta?.changes) return json({ error: "Patch proposal version conflict or duplicate promotion attempt." }, 409);
+  return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
+}
+
+async function completePatchPromotion(db, proposalId, data) {
+  const statusError = rejectCallerStatusFields(data);
+  if (statusError) return statusError;
+  const expected = Number(data.expected_version);
+  if (!Number.isInteger(expected) || expected < 1) return json({ error: "expected_version is required." }, 400);
+  if (typeof data.actor_id !== "string" || !PATCH_PROMOTERS.has(data.actor_id)) {
+    return json({ error: "Actor is not permitted to record patch promotion completion." }, 403);
+  }
+  if (!["promoted", "failed"].includes(data.outcome)) {
+    return json({ error: "outcome must be 'promoted' or 'failed'." }, 400);
+  }
+  if (!validId(data.idempotency_key, 120)) return json({ error: "A stable idempotency_key is required." }, 400);
+  const hydrated = await hydratePatchProposal(db, proposalId);
+  if (!hydrated) return json({ error: "Patch proposal not found." }, 404);
+  const { row } = hydrated;
+
+  if (data.actor_id === row.agent_id) {
+    return json({ error: "Proposing agent cannot complete promotion of its own patch." }, 403);
+  }
+  const eventId = boundedEventId(`patch:${proposalId}:promote_${data.outcome}:${data.idempotency_key}`);
+  if (safeJsonParse(row.audit_refs_json, []).includes(eventId)) return json({ proposal: hydrated.formatted, idempotent: true });
+  if (row.status !== "verified" || row.promotion_status !== "authorized") {
+    return json({ error: "Patch promotion must be authorized from a verified proposal before completion." }, 409);
+  }
+  if (row.version !== expected) return json({ error: "Patch proposal version conflict; reload before retrying." }, 409);
+
+  const promotedAt = data.outcome === "promoted" ? new Date().toISOString() : null;
+  const promotionResultJson = JSON.stringify(data.result && typeof data.result === "object" ? data.result : {}).slice(0, 4000);
+  const eventType = data.outcome === "promoted" ? "patch_promoted" : "patch_promotion_failed";
+  const nextAuditRefs = appendAuditRef(row, eventId);
+  const nextVersion = expected + 1;
+  const batch = await db.batch([
+    db.prepare(`
+      UPDATE company_patch_proposals
+         SET status = ?, promotion_status = ?, promoted_at = ?, promotion_result_json = ?,
+             audit_refs_json = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE proposal_id = ? AND version = ? AND status = 'verified' AND promotion_status = 'authorized'
+    `).bind(data.outcome, data.outcome, promotedAt, promotionResultJson, nextAuditRefs, proposalId, expected),
+    db.prepare(`
+      INSERT OR IGNORE INTO company_events (event_id, workday_id, type, speaker, message, payload_json)
+      SELECT ?, workday_id, ?, ?, ?, ?
+        FROM company_patch_proposals
+       WHERE proposal_id = ? AND version = ? AND audit_refs_json = ?
+    `).bind(eventId, eventType, data.actor_id, `Patch ${proposalId} promotion ${data.outcome}.`, JSON.stringify({ proposal_id: proposalId, actor_id: data.actor_id, outcome: data.outcome }), proposalId, nextVersion, nextAuditRefs)
+  ]);
+  if (!batch[0].meta?.changes) return json({ error: "Patch proposal version conflict or duplicate promotion completion." }, 409);
+  return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
+}
+
 export async function handleCompanyStateRequest(request, env, url) {
   if (!env.DB) return json({ error: "Durable D1 database binding is unavailable." }, 503);
   if (!env.COMPANY_STATE_API_TOKEN) return json({ error: "Company state API is not configured." }, 503);
@@ -661,6 +1433,47 @@ export async function handleCompanyStateRequest(request, env, url) {
     }
     if (events && request.method === "GET") {
       return await listEvents(env.DB, events[1], url.searchParams.get("limit"));
+    }
+
+    const workdayPatches = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/patches$/);
+    if (workdayPatches && !validWorkdayId(workdayPatches[1])) return json({ error: "Invalid workday date." }, 400);
+    if (workdayPatches && request.method === "POST") {
+      return await createCompanyPatchProposal(env.DB, workdayPatches[1], await readJson(request, 1_048_576));
+    }
+    if (workdayPatches && request.method === "GET") {
+      return await listCompanyPatchProposals(env.DB, workdayPatches[1], url.searchParams);
+    }
+    if (url.pathname === "/api/company/state/patches/latest" && request.method === "GET") {
+      return await getLatestCompanyPatchProposal(env.DB, url.searchParams);
+    }
+    const patchRoute = url.pathname.match(/^\/api\/company\/state\/patches\/([^/]+)(\/(?:assign|reviews|test-runs|cancel|promote\/authorize|promote\/complete))?$/);
+    if (patchRoute) {
+      let proposalId;
+      try { proposalId = decodeURIComponent(patchRoute[1]); } catch { return json({ error: "Invalid patch proposal ID." }, 400); }
+      if (!validId(proposalId, 160)) return json({ error: "Invalid patch proposal ID." }, 400);
+      const subroute = patchRoute[2] || "";
+      if (!subroute && request.method === "GET") {
+        const hydrated = await hydratePatchProposal(env.DB, proposalId);
+        return hydrated ? json({ proposal: hydrated.formatted }) : json({ error: "Patch proposal not found." }, 404);
+      }
+      if (subroute === "/assign" && request.method === "POST") {
+        return await assignPatchReviewers(env.DB, proposalId, await readJson(request));
+      }
+      if (subroute === "/reviews" && request.method === "POST") {
+        return await submitPatchReview(env.DB, proposalId, await readJson(request));
+      }
+      if (subroute === "/test-runs" && request.method === "POST") {
+        return await recordPatchTestRun(env.DB, proposalId, await readJson(request));
+      }
+      if (subroute === "/cancel" && request.method === "POST") {
+        return await cancelPatchProposal(env.DB, proposalId, await readJson(request));
+      }
+      if (subroute === "/promote/authorize" && request.method === "POST") {
+        return await authorizePatchPromotion(env.DB, proposalId, await readJson(request));
+      }
+      if (subroute === "/promote/complete" && request.method === "POST") {
+        return await completePatchPromotion(env.DB, proposalId, await readJson(request));
+      }
     }
     return json({ error: "Company state route not found." }, 404);
   } catch (error) {
