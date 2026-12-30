@@ -83,3 +83,56 @@ test("renews a claimed job lease while long-running work is active", async () =>
   assert.equal(renewals[0].workerId, "test-worker");
   assert.equal(renewals[0].leaseSeconds, 120);
 });
+
+
+test("background worker polls active workday tasks only when a trusted execution service is injected", async () => {
+  const { runCompanyWorker } = await import("../src/worker.js");
+  const processed = [];
+  const logs = [];
+  let stop = false;
+  const state = {
+    async getWorkday() { return { status: "active", approved: true }; },
+    async listTasks() {
+      return { tasks: [{ task_id: "task-1", assigned_agent_id: "J1", status: "queued" }] };
+    },
+    async claimJob() { return { job: null }; }
+  };
+  await runCompanyWorker({
+    env: {
+      GEMINI_API_KEY: "test-key",
+      COMPANY_STATE_API_URL: "https://state.example",
+      COMPANY_STATE_API_TOKEN: "test-token"
+    },
+    state,
+    executionService: {
+      async processTask(args) {
+        processed.push(args);
+        return { status: "completed" };
+      }
+    },
+    workerId: "worker-test",
+    shouldStop: () => stop,
+    sleep: async () => { stop = true; },
+    log: (message) => logs.push(message)
+  });
+  assert.deepEqual(processed, [{ taskId: "task-1", agentId: "J1", workerId: "worker-test" }]);
+  assert.ok(logs.some((message) => message.includes("Processed 1 eligible")));
+});
+
+test("background worker leaves agent task execution disabled without trusted dependencies", async () => {
+  const { runCompanyWorker } = await import("../src/worker.js");
+  const logs = [];
+  let stop = false;
+  await runCompanyWorker({
+    env: {
+      GEMINI_API_KEY: "test-key",
+      COMPANY_STATE_API_URL: "https://state.example",
+      COMPANY_STATE_API_TOKEN: "test-token"
+    },
+    state: { async claimJob() { return { job: null }; } },
+    shouldStop: () => stop,
+    sleep: async () => { stop = true; },
+    log: (message) => logs.push(message)
+  });
+  assert.ok(logs.some((message) => message.includes("execution is disabled")));
+});
