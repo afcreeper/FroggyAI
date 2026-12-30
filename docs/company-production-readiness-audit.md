@@ -131,6 +131,21 @@ The README contains older sections that say the wake endpoint is not connected o
 
 **Required remediation:** Consolidate the README into one current status matrix, distinguish implemented/tested from provisioned/activated, and remove contradictory historical status text while retaining useful API contracts.
 
+## Remediation update — 2026-12-30
+
+The first P0 remediation has been implemented on this development branch:
+
+- `withLeaseHeartbeat()` now treats any failed or rejected renewal as permanent lease loss for that operation, stops further renewals, and throws through its lease assertion.
+- The shutdown orchestrator receives that assertion and checks it before durable shutdown side effects, including after Tod's decision.
+- The D1 job-completion endpoint now requires the job lease to remain unexpired at completion/rescheduling time. The state client sends the completion timestamp.
+- Tests cover heartbeat renewal failure, refusal to continue shutdown after lease loss, and rejection of completion by an expired lease owner.
+
+The implementation commit `49d9833963789ef17cfafe652ab00a2ec073d9f8` passed [Company Runtime Tests](https://github.com/afcreeper/FroggyAI/actions/runs/52670793467), and the state API lease-expiry test passed in [run 52670754090](https://github.com/afcreeper/FroggyAI/actions/runs/52670754090). A further test-stabilization commit `3233a164f8882945cab7e0bb03c94e9b98dc23a8` has a new runtime CI run queued: [run 52670843198](https://github.com/afcreeper/FroggyAI/actions/runs/52670843198).
+
+**Important limitation:** this fences worker continuation and final job completion, but it does not yet provide a D1 transaction-level job-lease token on every individual workday/agent mutation. Treat the P0 as improved but not fully closed until side effects themselves are fenced against a concurrent lease reclaim.
+
+No production deployment, D1 migration, Render configuration change, or agent activation was performed.
+
 ## Readiness matrix
 
 | Area | Audit result | Notes |
