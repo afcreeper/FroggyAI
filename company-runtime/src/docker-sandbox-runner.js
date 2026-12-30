@@ -91,6 +91,7 @@ export function createDockerSandboxRunner({
 
       return await new Promise((resolve, reject) => {
         let child;
+        let timer;
         let stdout = "";
         let stderr = "";
         let settled = false;
@@ -98,7 +99,7 @@ export function createDockerSandboxRunner({
         const finish = (fn, value) => {
           if (settled) return;
           settled = true;
-          clearTimeout(timer);
+          if (timer) clearTimeout(timer);
           signal?.removeEventListener("abort", onAbort);
           fn(value);
         };
@@ -123,7 +124,7 @@ export function createDockerSandboxRunner({
           finish(reject, new Error("Docker sandbox could not be started."));
           return;
         }
-        const timer = setTimeout(() => {
+        timer = setTimeout(() => {
           timedOut = true;
           terminate();
         }, effectiveTimeout);
