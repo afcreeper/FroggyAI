@@ -36,7 +36,7 @@ function dependencies(roots, overrides = {}) {
     env: { GEMINI_API_KEY: "test-key" },
     state,
     workdayId: "2026-12-30",
-    workspaceRootForAgent: async (id) => ({ root: roots.get(id), sourceBranch: "company-runtime-integration" }),
+    workspaceRootForAgent: async (id) => ({ root: roots.get(id), sourceBranch: "company-runtime-integration", commitSha: "b".repeat(40) }),
     sandboxRunner: { isolationVerified: true, runTests: async () => ({ exitCode: 0 }) },
     audit: Object.assign(async () => {}, { failClosed: true }),
     ...overrides
@@ -72,7 +72,7 @@ test("composition root rejects shared agent workspace roots", async (t) => {
   const roots = await rootsFixture(t);
   const shared = roots.get("J1");
   await assert.rejects(
-    createCompanyExecutionService(dependencies(roots, { workspaceRootForAgent: async () => ({ root: shared, sourceBranch: "company-runtime-integration" }) })),
+    createCompanyExecutionService(dependencies(roots, { workspaceRootForAgent: async () => ({ root: shared, sourceBranch: "company-runtime-integration", commitSha: "b".repeat(40) }) })),
     /overlap/
   );
 });
@@ -84,7 +84,8 @@ test("composition root rejects any workspace sourced from main", async (t) => {
     createCompanyExecutionService(dependencies(roots, {
       workspaceRootForAgent: async (id) => ({
         root: roots.get(id),
-        sourceBranch: "main"
+        sourceBranch: "main",
+        commitSha: "b".repeat(40)
       })
     })),
     /main and other branches are forbidden/
@@ -122,4 +123,28 @@ test("composition root provisions the 15 integration-only workspaces through the
   assert.equal(typeof service.processTask, "function");
   assert.equal(typeof service.dispose, "function");
   await service.dispose();
+});
+
+test("composition root rejects workspace snapshots from different integration commits", async (t) => {
+  const roots = await rootsFixture(t);
+  await assert.rejects(
+    createCompanyExecutionService(dependencies(roots, {
+      workspaceRootForAgent: async (id) => ({
+        root: roots.get(id),
+        sourceBranch: "company-runtime-integration",
+        commitSha: id === "J2" ? "c".repeat(40) : "b".repeat(40)
+      })
+    })),
+    /does not match the approved source commit/
+  );
+});
+
+test("composition root enforces an explicitly approved source commit", async (t) => {
+  const roots = await rootsFixture(t);
+  await assert.rejects(
+    createCompanyExecutionService(dependencies(roots, {
+      expectedSourceCommitSha: "d".repeat(40)
+    })),
+    /does not match the approved source commit/
+  );
 });
