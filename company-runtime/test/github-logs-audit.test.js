@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createGitHubLogsAuditWriter } from "../src/github-logs-audit.js";
 
-test("routes backend audit events through the logs-only GitHub adapter", async () => {
+test("routes backend audit events through the logs-only atomic GitHub adapter", async () => {
   let stored = null;
   let sha = null;
   const calls = [];
@@ -16,21 +16,12 @@ test("routes backend audit events through the logs-only GitHub adapter", async (
       }
       return { content: stored, sha };
     },
-    async createFile(args) {
-      calls.push(["create", args.path, args.branch]);
+    async compareAndSwapFile(args) {
+      calls.push(["atomic-cas", args.path, args.branch, args.expectedSha]);
+      if (args.expectedSha !== sha) return { status: "conflict" };
       stored = args.content;
-      sha = "sha-1";
-    },
-    async updateFile(args) {
-      calls.push(["update", args.path, args.branch, args.sha]);
-      if (args.sha !== sha) {
-        const error = new Error("conflict");
-        error.status = 409;
-        throw error;
-      }
-      stored = args.content;
-      sha = "sha-2";
-      return { content_sha: sha };
+      sha = sha === null ? "sha-1" : "sha-2";
+      return { status: "success", sha };
     }
   };
   const audit = createGitHubLogsAuditWriter({
@@ -47,4 +38,6 @@ test("routes backend audit events through the logs-only GitHub adapter", async (
   assert.equal(result.status, "appended");
   assert.match(stored, /Visible report/);
   assert.ok(calls.every((call) => call[2] === "logs"));
+  assert.equal(calls[1][0], "atomic-cas");
+  assert.equal(calls[1][3], null);
 });
