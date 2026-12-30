@@ -404,6 +404,81 @@
         const langLabel = document.createElement("span");
         langLabel.className = "code-lang";
         langLabel.textContent = lang;
+        const headerActions = document.createElement("div");
+        headerActions.className = "code-header-actions";
+
+        if (lang.toLowerCase() === "svg") {
+          wrapper.classList.add("svg-code-block");
+          const tabs = document.createElement("div");
+          tabs.className = "svg-code-tabs";
+          const codeTab = document.createElement("button");
+          codeTab.type = "button";
+          codeTab.className = "svg-code-tab active";
+          codeTab.textContent = "Code";
+          const previewTab = document.createElement("button");
+          previewTab.type = "button";
+          previewTab.className = "svg-code-tab";
+          previewTab.textContent = "Preview";
+          tabs.append(codeTab, previewTab);
+
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "copy-code-btn";
+          copyBtn.setAttribute("aria-label", "Copy SVG code");
+          copyBtn.append(createIcon("icon-copy", "icon-xs"));
+          const copyLabel = document.createElement("span");
+          copyLabel.textContent = "Copy";
+          copyBtn.appendChild(copyLabel);
+          copyBtn.addEventListener("click", () => copyText(editor.value, copyBtn));
+          headerActions.append(tabs, copyBtn);
+          header.append(langLabel, headerActions);
+
+          const editor = document.createElement("textarea");
+          editor.className = "svg-code-editor";
+          editor.setAttribute("aria-label", "Editable SVG source code");
+          editor.setAttribute("spellcheck", "false");
+          editor.value = codeText;
+
+          const preview = document.createElement("div");
+          preview.className = "svg-code-preview";
+          preview.hidden = true;
+          const frame = document.createElement("iframe");
+          frame.className = "svg-preview-frame";
+          frame.title = "Rendered SVG preview";
+          frame.setAttribute("sandbox", "");
+          frame.setAttribute("referrerpolicy", "no-referrer");
+          preview.appendChild(frame);
+
+          function renderSvgPreview() {
+            const source = editor.value;
+            if (!/^\\s*<svg(?:\\s|>)/i.test(source) || !/<\\/svg>\\s*$/i.test(source)) {
+              preview.dataset.error = "Enter a complete SVG document to see its preview.";
+              return;
+            }
+            delete preview.dataset.error;
+            const safeDocument = "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:\"><style>html,body{margin:0;width:100%;height:100%;display:grid;place-items:center;background:#fff}svg{display:block;width:100%;height:100%;max-width:100%;max-height:100%}</style>" + source;
+            frame.srcdoc = safeDocument;
+          }
+
+          function setSvgTab(showPreview) {
+            editor.hidden = showPreview;
+            preview.hidden = !showPreview;
+            codeTab.classList.toggle("active", !showPreview);
+            previewTab.classList.toggle("active", showPreview);
+            codeTab.setAttribute("aria-pressed", String(!showPreview));
+            previewTab.setAttribute("aria-pressed", String(showPreview));
+            if (showPreview) renderSvgPreview();
+          }
+          codeTab.setAttribute("aria-pressed", "true");
+          previewTab.setAttribute("aria-pressed", "false");
+          codeTab.addEventListener("click", () => setSvgTab(false));
+          previewTab.addEventListener("click", () => setSvgTab(true));
+          editor.addEventListener("input", renderSvgPreview);
+          wrapper.append(header, editor, preview);
+          target.appendChild(wrapper);
+          continue;
+        }
+
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "copy-code-btn";
@@ -413,7 +488,8 @@
         copyLabel.textContent = "Copy";
         copyBtn.appendChild(copyLabel);
         copyBtn.addEventListener("click", () => copyText(codeText, copyBtn));
-        header.append(langLabel, copyBtn);
+        headerActions.appendChild(copyBtn);
+        header.append(langLabel, headerActions);
 
         const pre = document.createElement("pre");
         const codeEl = document.createElement("code");
