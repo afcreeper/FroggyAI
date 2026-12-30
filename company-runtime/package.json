@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Render-hosted orchestration runtime for FroggyAI Company agents.",
   "scripts": {
-    "test": "node --test",
+    "test": "node --experimental-sqlite --test",
     "start": "node src/server.js",
     "worker": "node src/worker.js"
   },

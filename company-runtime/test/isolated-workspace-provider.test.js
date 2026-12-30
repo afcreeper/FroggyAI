@@ -58,8 +58,16 @@ test("stores patch proposals without modifying workspace files and returns propo
   let proposal;
   const proposalStore = {
     create: async (value) => {
-      proposal = { ...value, id: "proposal-1", status: "pending_review" };
-      return { id: proposal.id, status: proposal.status };
+      proposal = {
+        ...value,
+        id: "proposal-1",
+        status: "changes_requested",
+        securityReviewStatus: "not_required",
+        qaReviewStatus: "changes_requested",
+        reviews: [{ reviewerId: "S5", decision: "changes_requested", note: "Add edge test." }],
+        promotionMissing: ["changes_requested_must_be_resolved"]
+      };
+      return { id: proposal.id, status: proposal.status, taskId: proposal.taskId };
     },
     getLatest: async () => proposal
   };
@@ -71,12 +79,17 @@ test("stores patch proposals without modifying workspace files and returns propo
   const workspace = await provider.forAgent("J2");
   const saved = await workspace.proposePatch({
     path: "src/index.js",
-    content: "export const value = 2;\n"
+    content: "export const value = 2;\n",
+    taskId: "task-42"
   });
   const diff = await workspace.diff({ path: "src/index.js" });
   assert.equal(saved.id, "proposal-1");
+  assert.equal(saved.taskId, "task-42");
   assert.equal(diff.current, "export const value = 1;\n");
   assert.equal(diff.proposed, "export const value = 2;\n");
+  assert.equal(diff.qaReviewStatus, "changes_requested");
+  assert.equal(diff.reviews[0].note, "Add edge test.");
+  assert.deepEqual(diff.promotionMissing, ["changes_requested_must_be_resolved"]);
   assert.equal(await workspace.read({ path: "src/index.js" }), "export const value = 1;\n");
 });
 

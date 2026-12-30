@@ -160,6 +160,54 @@ export function createCompanyStateClient({
           ...(leaseAttempt !== undefined ? { lease_attempt: leaseAttempt } : {})
         }
       }
+    ),
+    createPatchProposal: (workdayId, payload) => request(
+      `/api/company/state/workdays/${encodeURIComponent(workdayId)}/patches`,
+      {
+        method: "POST",
+        body: payload,
+        idempotencyKey: payload.idempotency_key
+      }
+    ),
+    listPatchProposals: (workdayId, { status, agentId, taskId, limit = 100 } = {}) => {
+      const params = new URLSearchParams();
+      if (status) params.set("status", status);
+      if (agentId) params.set("agent_id", agentId);
+      if (taskId) params.set("task_id", taskId);
+      if (Number.isInteger(limit)) params.set("limit", String(Math.max(1, Math.min(200, limit))));
+      return request(`/api/company/state/workdays/${encodeURIComponent(workdayId)}/patches?${params.toString()}`);
+    },
+    getLatestPatchProposal: ({ agentId, path, workdayId }) => {
+      const params = new URLSearchParams({ agent_id: agentId, path });
+      if (workdayId) params.set("workday_id", workdayId);
+      return request(`/api/company/state/patches/latest?${params.toString()}`);
+    },
+    getPatchProposal: (proposalId) => request(
+      `/api/company/state/patches/${encodeURIComponent(proposalId)}`
+    ),
+    assignPatchReviewers: (proposalId, payload) => request(
+      `/api/company/state/patches/${encodeURIComponent(proposalId)}/assign`,
+      { method: "POST", body: payload, idempotencyKey: payload.idempotency_key }
+    ),
+    submitPatchReview: (proposalId, payload) => request(
+      `/api/company/state/patches/${encodeURIComponent(proposalId)}/reviews`,
+      { method: "POST", body: payload, idempotencyKey: payload.idempotency_key }
+    ),
+    recordPatchTestRun: (proposalId, payload) => request(
+      `/api/company/state/patches/${encodeURIComponent(proposalId)}/test-runs`,
+      { method: "POST", body: payload, idempotencyKey: payload.idempotency_key }
+    ),
+    cancelPatchProposal: (proposalId, payload) => request(
+      `/api/company/state/patches/${encodeURIComponent(proposalId)}/cancel`,
+      { method: "POST", body: payload, idempotencyKey: payload.idempotency_key }
+    ),
+    authorizePatchPromotion: (proposalId, payload) => request(
+      `/api/company/state/patches/${encodeURIComponent(proposalId)}/promote/authorize`,
+      { method: "POST", body: payload, idempotencyKey: payload.idempotency_key }
+    ),
+    completePatchPromotion: (proposalId, payload) => request(
+      `/api/company/state/patches/${encodeURIComponent(proposalId)}/promote/complete`,
+      { method: "POST", body: payload, idempotencyKey: payload.idempotency_key }
     )
   });
 }

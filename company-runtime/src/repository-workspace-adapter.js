@@ -68,7 +68,7 @@ export function createRepositoryWorkspaceAdapter({
       const args = authorized.tool === "repository.run_tests"
         ? { workspace: authorized.workspace, command: authorized.command }
         : authorized.tool === "repository.propose_patch"
-          ? { path: authorized.path, content: authorized.content }
+          ? { path: authorized.path, content: authorized.content, ...(taskId ? { taskId } : {}) }
           : { path: authorized.path };
 
       const auditBase = {

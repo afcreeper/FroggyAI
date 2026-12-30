@@ -103,12 +103,13 @@ export function createIsolatedWorkspaceProvider({
           return readFile(resolved, "utf8");
         },
 
-        async proposePatch({ path: relativePath, content }) {
+        async proposePatch({ path: relativePath, content, taskId = null }) {
           validateRepositoryPath(relativePath);
           return proposalStore.create({
             agentId,
             path: relativePath,
-            content
+            content,
+            ...(taskId ? { taskId } : {})
           });
         },
 
@@ -133,7 +134,11 @@ export function createIsolatedWorkspaceProvider({
             current,
             proposed: proposal.content,
             proposalId: proposal.id,
-            status: proposal.status ?? "pending_review"
+            status: proposal.status ?? "pending_review",
+            securityReviewStatus: proposal.securityReviewStatus ?? null,
+            qaReviewStatus: proposal.qaReviewStatus ?? null,
+            reviews: Array.isArray(proposal.reviews) ? [...proposal.reviews] : [],
+            promotionMissing: Array.isArray(proposal.promotionMissing) ? [...proposal.promotionMissing] : []
           };
         },
 
