@@ -63,7 +63,7 @@ function modelText(parts) {
   return (parts || []).filter((part) => typeof part.text === "string").map((part) => part.text).join("").trim();
 }
 
-async function requestModel({ apiKey, model, contents, systemInstruction, fetchImpl, signal }) {
+async function requestModel({ apiKey, model, contents, systemInstruction, fetchImpl, signal, declarations }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const response = await fetchImpl(endpoint, {
     method: "POST",
@@ -71,8 +71,8 @@ async function requestModel({ apiKey, model, contents, systemInstruction, fetchI
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents,
-      tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-      toolConfig: { functionCallingConfig: { mode: "ANY" } },
+      tools: [{ functionDeclarations: declarations }],
+      toolConfig: { functionCallingConfig: { mode: "AUTO" } },
       generationConfig: { temperature: 0.2 }
     }),
     signal
@@ -145,7 +145,7 @@ export async function executeGeminiAgentTask({
   for (let round = 0; round < maxToolRounds; round += 1) {
     if (signal?.aborted) throw signal.reason || new Error("Agent task was cancelled.");
     const responseContent = await requestModel({
-      apiKey: key, model, contents, systemInstruction, fetchImpl, signal
+      apiKey: key, model, contents, systemInstruction, fetchImpl, signal, declarations
     });
     contents.push(responseContent);
     const calls = (responseContent.parts || []).filter((part) => part.functionCall?.name);
