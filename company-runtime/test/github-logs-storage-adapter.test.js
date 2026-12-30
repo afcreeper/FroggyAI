@@ -81,7 +81,7 @@ test("rejects non-logs paths and traversal attempts before GitHub access", async
   await assert.rejects(adapter.readLog("src/secrets.txt"), /Only daily JSONL files/);
   await assert.rejects(adapter.readLog("logs/../main.jsonl"), /Only daily JSONL files/);
   await assert.rejects(adapter.compareAndSwapLog({
-    path: "logs/2026-12-30.jsonl", expectedSha: "bad",
+    path: "logs/2026-12-30.jsonl", expectedSha: "",
     content: "x", message: "y"
   }), /A valid expected archive SHA/);
   assert.equal(called, false);
