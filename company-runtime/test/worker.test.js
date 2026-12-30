@@ -256,7 +256,8 @@ test("background worker constructs a workday-scoped execution service through th
     env: {
       GEMINI_API_KEY: "test-key",
       COMPANY_STATE_API_URL: "https://state.example",
-      COMPANY_STATE_API_TOKEN: "test-token"
+      COMPANY_STATE_API_TOKEN: "test-token",
+      COMPANY_SOURCE_COMMIT_SHA: "b".repeat(40)
     },
     state: {
       async getWorkday(id) {
@@ -268,8 +269,8 @@ test("background worker constructs a workday-scoped execution service through th
       },
       async claimJob() { return { job: null }; }
     },
-    executionServiceFactory: async ({ workdayId }) => {
-      seen.push(["factory", workdayId]);
+    executionServiceFactory: async ({ workdayId, expectedSourceCommitSha }) => {
+      seen.push(["factory", workdayId, expectedSourceCommitSha]);
       return { async processTask(args) { seen.push(["task", args]); return { status: "completed" }; } };
     },
     workerId: "factory-worker",
@@ -278,6 +279,25 @@ test("background worker constructs a workday-scoped execution service through th
     log: () => {}
   });
   assert.equal(seen[0][0], "factory");
+  assert.equal(seen[0][2], "b".repeat(40));
   assert.equal(seen[1][0], "task");
   assert.equal(seen[1][1].agentId, "S1");
+});
+
+test("background worker refuses factory-based execution without an approved source commit SHA", async () => {
+  const { runCompanyWorker } = await import("../src/worker.js");
+  await assert.rejects(
+    runCompanyWorker({
+      env: {
+        GEMINI_API_KEY: "test-key",
+        COMPANY_STATE_API_URL: "https://state.example",
+        COMPANY_STATE_API_TOKEN: "test-token"
+      },
+      state: { async claimJob() { return { job: null }; } },
+      executionServiceFactory: async () => ({ async processTask() {} }),
+      shouldStop: () => true,
+      log: () => {}
+    }),
+    /COMPANY_SOURCE_COMMIT_SHA/
+  );
 });
