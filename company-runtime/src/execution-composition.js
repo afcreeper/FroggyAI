@@ -4,6 +4,7 @@ import { createAgentExecutionService } from "./agent-execution-service.js";
 import { createPatchReviewStore } from "./patch-review.js";
 import { createIsolatedWorkspaceProvider } from "./isolated-workspace-provider.js";
 import { COMPANY_AGENTS } from "./workday-policy.js";
+import { createStateApiAuditWriter } from "./state-api-audit-writer.js";
 
 /**
  * Builds one workday-scoped agent execution service from trusted host adapters.
@@ -53,7 +54,8 @@ export async function createCompanyExecutionService({
       sandboxRunner.isolationVerified !== true) {
     throw new TypeError("A sandbox runner with verified isolation is required; agent execution remains disabled.");
   }
-  if (typeof audit !== "function" || audit.failClosed !== true) {
+  const auditWriter = audit || createStateApiAuditWriter({ state });
+  if (typeof auditWriter !== "function" || auditWriter.failClosed !== true) {
     throw new TypeError("A fail-closed backend audit writer is required; agent execution remains disabled.");
   }
 
@@ -102,7 +104,7 @@ export async function createCompanyExecutionService({
     }
   }
 
-  const proposalStore = createPatchReviewStore({ state, workdayId, audit });
+  const proposalStore = createPatchReviewStore({ state, workdayId, audit: auditWriter });
   const workspaceProvider = createIsolatedWorkspaceProvider({
     workspaceRootForAgent: async (agentId) => {
       const root = roots.get(agentId);
@@ -118,7 +120,7 @@ export async function createCompanyExecutionService({
     apiKey: env.GEMINI_API_KEY,
     model: env.GEMINI_MODEL,
     workspaceProvider,
-    audit,
+    audit: auditWriter,
     fetchImpl,
     maxToolRounds
   });
