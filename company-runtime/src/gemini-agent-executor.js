@@ -1,4 +1,5 @@
 import { getAgentProfile } from "./agent-profiles.js";
+import { AuditWriteError } from "./repository-workspace-adapter.js";
 
 const MODEL_DEFAULT = "gemini-2.5-flash";
 const MAX_TOOL_ROUNDS = 8;
@@ -174,6 +175,7 @@ export async function executeGeminiAgentTask({
       try {
         result = await repositoryAdapter.execute({ agentId, taskId: task.id ?? task.task_id ?? null, tool: permission, ...args });
       } catch (error) {
+        if (error instanceof AuditWriteError) throw error;
         result = { ok: false, error: error?.message || "Tool operation failed." };
       }
       const responseText = safeToolResult(result);
