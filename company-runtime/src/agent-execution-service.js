@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { processAgentTask } from "./agent-task-runner.js";
 import { executeGeminiAgentTask } from "./gemini-agent-executor.js";
 import { createRepositoryWorkspaceAdapter } from "./repository-workspace-adapter.js";
@@ -23,18 +24,14 @@ export function createAgentExecutionService({
     throw new TypeError("A backend audit writer is required.");
   }
 
-  const eventSequences = new Map();
   const emitAudit = async (event) => {
     const taskId = event.taskId || "unassigned";
     const agentId = event.agentId || "unknown";
     const eventType = event.event || (event.outcome ? "agent_tool_result" : "agent_tool_call");
-    const key = `${taskId}:${agentId}`;
-    const sequence = (eventSequences.get(key) || 0) + 1;
-    eventSequences.set(key, sequence);
     await audit({
       ...event,
       event: eventType,
-      eventId: `${taskId}:${agentId}:${sequence}`,
+      eventId: `${taskId}:${agentId}:${randomUUID()}`,
       taskId,
       agentId
     });
