@@ -353,3 +353,12 @@ The worker now disposes factory-managed execution services when the current work
 **Verification:** the worker lifecycle implementation passed [Company Runtime Tests run 52676721336](https://github.com/afcreeper/FroggyAI/actions/runs/52676721336). Additional tests for disposal on workday ineligibility and graceful stop passed in [Company Runtime Tests run 52676734902](https://github.com/afcreeper/FroggyAI/actions/runs/52676734902) on commit `fd2bdc27903536afc947088ae67ad27baac0d023`.
 
 **Remaining boundary:** this is lifecycle cleanup, not proof of host isolation. The worker still does not instantiate a production workspace provisioner, a hardened Docker host, or a protected fail-closed audit backend. No agents have been activated, and production remains **NO-GO**.
+
+
+## Remediation update — fail-closed atomic audit archive contract
+
+The GitHub logs storage adapter no longer treats a Contents API create/update request with a blob SHA as proof of cross-process atomic compare-and-swap. It now requires an injected backend client exposing `compareAndSwapFile`, with an explicit contract that the backend atomically validates the expected file version and commits the replacement across independent processes. The adapter fixes the target branch to `logs`, restricts paths to daily JSONL files, validates the backend result, and maps version conflicts to retryable conflicts. A client exposing only ordinary `createFile` / `updateFile` methods is rejected.
+
+Tests were updated to exercise the atomic backend contract, initial file creation, update CAS, conflicts, missing-file races, and rejection of clients without the atomic capability.
+
+**Important limitation:** the adapter cannot prove that an injected implementation truly provides atomicity. No production atomic backend has been provisioned or independently tested, and the `logs` branch remains unprotected. This change intentionally makes the current ordinary GitHub Contents API integration fail closed rather than claiming an unsupported guarantee. The logs archive remains **BLOCKED** until a trusted backend and GitHub-side access controls are established and tested under concurrent writers. No production systems were changed and no agents were activated.
