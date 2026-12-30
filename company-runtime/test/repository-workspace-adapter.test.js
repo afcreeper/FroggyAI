@@ -125,3 +125,19 @@ test("does not return raw workspace errors to an agent", async () => {
   assert.equal(auditEvents[0].outcome, "failed");
   assert.equal(auditEvents[0].errorType, "WorkspaceOperationError");
 });
+
+
+test("audit write failure after a successful workspace operation fails closed", async () => {
+  let workspaceCalls = 0;
+  const adapter = createRepositoryWorkspaceAdapter({
+    workspaceForAgent: async () => ({
+      async read() { workspaceCalls += 1; return "private source"; }
+    }),
+    audit: async () => { throw new Error("archive unavailable"); }
+  });
+  await assert.rejects(
+    adapter.execute({ agentId: "J1", tool: "repository.read", path: "src/index.js" }),
+    (error) => error.name === "AuditWriteError"
+  );
+  assert.equal(workspaceCalls, 1);
+});
