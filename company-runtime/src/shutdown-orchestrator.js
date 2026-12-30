@@ -15,7 +15,9 @@ export async function runShutdownSequence({
   decide,
   now = new Date(),
   reviewRequested = false,
-  assertLease = async () => {}
+  assertLease = async () => {},
+  lease,
+  leaseNow
 }) {
   if (!state || typeof state.getWorkday !== "function") {
     throw new TypeError("A durable state client is required.");
@@ -23,6 +25,18 @@ export async function runShutdownSequence({
   if (typeof decide !== "function") {
     throw new TypeError("Tod's shutdown decision function is required.");
   }
+  if (!lease || typeof lease.jobId !== "string" || !lease.jobId.trim() ||
+      typeof lease.workerId !== "string" || !lease.workerId.trim()) {
+    throw new TypeError("A claimed shutdown review job lease (jobId and workerId) is required.");
+  }
+
+  const buildLease = () => {
+    const payload = { jobId: lease.jobId, workerId: lease.workerId };
+    if (lease.leaseAttempt !== undefined) payload.leaseAttempt = lease.leaseAttempt;
+    if (typeof leaseNow === "function") payload.now = leaseNow();
+    else if (lease.now !== undefined) payload.now = lease.now;
+    return payload;
+  };
 
   await assertLease();
   let workday = await state.getWorkday(workdayId);
@@ -78,7 +92,7 @@ export async function runShutdownSequence({
     const marked = await state.updateWorkday(workdayId, {
       shutdown_started: true,
       operation_id: `shutdown-started:${workdayId}`
-    }, workday.version);
+    }, workday.version, buildLease());
     workday = marked.workday || await state.getWorkday(workdayId);
   } else {
     timing = evaluateShutdownRequest({
@@ -94,14 +108,14 @@ export async function runShutdownSequence({
     type: "tod_shutdown_announcement",
     speaker: "Tod",
     message: "Tod has approved the end of today's work session. The Pond is beginning its sequential shutdown."
-  });
+  }, buildLease());
 
   const shutdownOrder = [...COMPANY_AGENTS].reverse();
   for (let index = 0; index < shutdownOrder.length; index += 1) {
     const agent = shutdownOrder[index];
     if (statusOf(workday, agent.id) === "idle") continue;
     await assertLease();
-    await state.transitionAgent(workdayId, agent.id, "idle", index + 1);
+    await state.transitionAgent(workdayId, agent.id, "idle", index + 1, buildLease());
   }
 
   await assertLease();
@@ -112,7 +126,7 @@ export async function runShutdownSequence({
   await state.updateWorkday(workdayId, {
     status: "shutdown",
     operation_id: `shutdown-complete:${workdayId}`
-  }, latest.version);
+  }, latest.version, buildLease());
 
   await assertLease();
   await state.appendEvent(workdayId, {
@@ -120,7 +134,7 @@ export async function runShutdownSequence({
     type: "shutdown_sequence_completed",
     speaker: "Tod",
     message: "All 15 agents are idle. Today's work session is closed."
-  });
+  }, buildLease());
 
   return {
     workdayId,

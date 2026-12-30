@@ -7,7 +7,7 @@ import { processPendingAgentTasks } from "./agent-task-poller.js";
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
 
-export async function withLeaseHeartbeat({ state, jobId, workerId, work, intervalMs = 30_000, log = () => {} }) {
+export async function withLeaseHeartbeat({ state, jobId, workerId, leaseAttempt, work, intervalMs = 30_000, log = () => {} }) {
   let renewalInFlight = false;
   let leaseLostError = null;
   const assertLease = () => {
@@ -17,7 +17,11 @@ export async function withLeaseHeartbeat({ state, jobId, workerId, work, interva
     if (renewalInFlight || leaseLostError) return;
     renewalInFlight = true;
     try {
-      const renewed = await state.renewJobLease(jobId, { workerId, leaseSeconds: 120 });
+      const renewed = await state.renewJobLease(jobId, {
+        workerId,
+        leaseSeconds: 120,
+        ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
+      });
       if (renewed?.renewed === false) throw new Error("Lease renewal was rejected.");
     } catch (error) {
       leaseLostError = new Error(`Company job lease lost for ${jobId}; refusing further side effects.`);
@@ -40,14 +44,29 @@ export async function withLeaseHeartbeat({ state, jobId, workerId, work, interva
   }
 }
 
-export async function processReviewJob({ state, job, workerId, decide, now = new Date(), heartbeatIntervalMs = 30_000 }) {
+export async function processReviewJob({
+  state,
+  job,
+  workerId,
+  decide,
+  now = new Date(),
+  leaseNow,
+  heartbeatIntervalMs = 30_000
+}) {
   if (!job || job.job_type !== "shutdown_review") {
     throw new TypeError("A claimed shutdown review job is required.");
   }
+  const leaseAttempt = Number.isInteger(job.attempts) && job.attempts >= 1 ? job.attempts : undefined;
+  const lease = {
+    jobId: job.job_id,
+    workerId,
+    ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
+  };
   const result = await withLeaseHeartbeat({
     state,
     jobId: job.job_id,
     workerId,
+    leaseAttempt,
     intervalMs: heartbeatIntervalMs,
     work: ({ assertLease }) => runShutdownSequence({
       state,
@@ -55,7 +74,9 @@ export async function processReviewJob({ state, job, workerId, decide, now = new
       decide,
       now,
       reviewRequested: true,
-      assertLease
+      assertLease,
+      lease,
+      leaseNow
     })
   });
 
@@ -65,7 +86,12 @@ export async function processReviewJob({ state, job, workerId, decide, now = new
   } else if (result.status === "minimum_not_reached" || result.status === "review_not_due") {
     rescheduleAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
   }
-  await state.completeJob(job.job_id, { workerId, rescheduleAt, now: new Date().toISOString() });
+  await state.completeJob(job.job_id, {
+    workerId,
+    rescheduleAt,
+    now: typeof leaseNow === "function" ? leaseNow() : new Date().toISOString(),
+    ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
+  });
   return result;
 }
 

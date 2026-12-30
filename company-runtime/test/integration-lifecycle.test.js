@@ -18,29 +18,56 @@ async function withServer(env, dependencies, run) {
 
 function makeMemoryState() {
   let workday = null;
+  let job = null;
   const tasks = [];
   const events = [];
   const state = {
     tasks,
     events,
     getWorkdayRaw: () => workday,
+    getJobRaw: () => job,
+    setJobRaw: (next) => { job = next; },
     async getWorkday() {
       if (!workday) throw Object.assign(new Error("Not found"), { status: 404 });
       return structuredClone(workday);
     },
     async createWorkday(id, payload) {
       workday = { workday_id: id, version: 1, started_at: null, shutdown_started_at: null, ...payload };
+      if (payload.status === "active" && payload.started_at) {
+        job = {
+          job_id: `shutdown-review:${id}`,
+          workday_id: id,
+          job_type: "shutdown_review",
+          status: "pending",
+          run_at: new Date(Date.parse(payload.started_at) + 5 * 60 * 60 * 1000).toISOString(),
+          worker_id: null,
+          lease_until: null,
+          attempts: 0
+        };
+      }
       return { workday: structuredClone(workday) };
     },
     async transitionAgent(_id, agentId, status) {
       const agent = workday.agents.find((item) => item.agent_id === agentId);
       if (agent) agent.status = status;
     },
-    async updateWorkday(_id, patch) {
+    async updateWorkday(id, patch) {
       if (patch.shutdown_started) {
         workday.shutdown_started_at = workday.shutdown_started_at || new Date().toISOString();
       } else {
         Object.assign(workday, patch);
+        if (patch.status === "active" && patch.started_at && !job) {
+          job = {
+            job_id: `shutdown-review:${id}`,
+            workday_id: id,
+            job_type: "shutdown_review",
+            status: "pending",
+            run_at: new Date(Date.parse(patch.started_at) + 5 * 60 * 60 * 1000).toISOString(),
+            worker_id: null,
+            lease_until: null,
+            attempts: 0
+          };
+        }
       }
       workday.version += 1;
       return { workday: structuredClone(workday) };
@@ -69,6 +96,45 @@ function makeMemoryState() {
       };
       tasks.push(task);
       return { task: structuredClone(task) };
+    },
+    async claimJob({ workerId, jobId, includeNotDue, leaseSeconds = 120, now = new Date().toISOString() }) {
+      if (!job || (jobId && job.job_id !== jobId)) return { job: null, lease_until: null };
+      const due = includeNotDue || job.run_at <= now;
+      const claimable = (job.status === "pending" && due) || (job.status === "running" && job.lease_until <= now);
+      if (!claimable) return { job: null, lease_until: null };
+      job.status = "running";
+      job.worker_id = workerId;
+      job.lease_until = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
+      job.attempts += 1;
+      return { job: structuredClone(job), lease_until: job.lease_until };
+    },
+    async renewJobLease(jobId, { workerId, leaseSeconds = 120, now = new Date().toISOString(), leaseAttempt }) {
+      if (!job || job.job_id !== jobId || job.status !== "running" || job.worker_id !== workerId || job.lease_until <= now) {
+        throw Object.assign(new Error("Lease lost"), { status: 409 });
+      }
+      if (leaseAttempt !== undefined && job.attempts !== leaseAttempt) {
+        throw Object.assign(new Error("Attempt mismatch"), { status: 409 });
+      }
+      job.lease_until = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
+      return { renewed: true, lease_until: job.lease_until };
+    },
+    async completeJob(jobId, { workerId, rescheduleAt, now = new Date().toISOString(), leaseAttempt }) {
+      if (!job || job.job_id !== jobId || job.status !== "running" || job.worker_id !== workerId || job.lease_until <= now) {
+        throw Object.assign(new Error("Lease lost"), { status: 409 });
+      }
+      if (leaseAttempt !== undefined && job.attempts !== leaseAttempt) {
+        throw Object.assign(new Error("Attempt mismatch"), { status: 409 });
+      }
+      if (rescheduleAt) {
+        job.status = "pending";
+        job.run_at = rescheduleAt;
+        job.worker_id = null;
+        job.lease_until = null;
+      } else {
+        job.status = "completed";
+        job.lease_until = null;
+      }
+      return { completed: !rescheduleAt, rescheduled: Boolean(rescheduleAt) };
     }
   };
   return state;
@@ -229,6 +295,26 @@ test("POST /api/company/shutdown blocks before 2h minimum and shuts down cleanly
       assert.equal(early.agents_changed, false);
 
       currentTime = new Date(Date.parse(startedAt) + 5 * 60 * 60 * 1000); // 5 hours
+      // Simulate a background worker holding a live lease on the shutdown job.
+      state.setJobRaw({
+        ...state.getJobRaw(),
+        status: "running",
+        worker_id: "pond-worker:busy",
+        lease_until: new Date(currentTime.getTime() + 60_000).toISOString(),
+        attempts: 1
+      });
+      const busy = await fetch(`${base}/api/company/shutdown`, {
+        method: "POST",
+        headers: { authorization: "Bearer secret", "content-type": "application/json" },
+        body: JSON.stringify({ workday_id: "2026-12-30" })
+      });
+      assert.equal(busy.status, 409);
+
+      // Once the competing lease expires, manual shutdown can reclaim and complete cleanly.
+      state.setJobRaw({
+        ...state.getJobRaw(),
+        lease_until: new Date(currentTime.getTime() - 1000).toISOString()
+      });
       const closed = await (await fetch(`${base}/api/company/shutdown`, {
         method: "POST",
         headers: { authorization: "Bearer secret", "content-type": "application/json" },
@@ -236,6 +322,8 @@ test("POST /api/company/shutdown blocks before 2h minimum and shuts down cleanly
       })).json();
       assert.equal(closed.status, "shutdown");
       assert.equal(closed.agents_changed, true);
+      assert.equal(state.getJobRaw().status, "completed");
+      assert.equal(state.getJobRaw().attempts, 2);
       assert.ok(state.getWorkdayRaw().agents.every((a) => a.status === "idle"));
     }
   );

@@ -60,6 +60,16 @@ export function createCompanyStateClient({
     }
   }
 
+  function leaseBody(lease) {
+    if (!lease) return {};
+    return {
+      ...(lease.jobId !== undefined ? { job_id: lease.jobId } : {}),
+      ...(lease.workerId !== undefined ? { worker_id: lease.workerId } : {}),
+      ...(lease.leaseAttempt !== undefined ? { lease_attempt: lease.leaseAttempt } : {}),
+      ...(lease.now !== undefined ? { now: lease.now } : {})
+    };
+  }
+
   return Object.freeze({
     getWorkday: (workdayId) => request(`/api/company/state/workdays/${encodeURIComponent(workdayId)}`),
     createWorkday: (workdayId, payload) => request("/api/company/state/workdays", {
@@ -67,19 +77,19 @@ export function createCompanyStateClient({
       body: { workday_id: workdayId, ...payload },
       idempotencyKey: `workday-create:${workdayId}`
     }),
-    transitionAgent: (workdayId, agentId, status, sequence) => request(
+    transitionAgent: (workdayId, agentId, status, sequence, lease) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}/agents/${encodeURIComponent(agentId)}`,
       {
         method: "PUT",
-        body: { status, sequence },
+        body: { status, sequence, ...leaseBody(lease) },
         idempotencyKey: `agent-transition:${workdayId}:${agentId}:${status}`
       }
     ),
-    appendEvent: (workdayId, event) => request(
+    appendEvent: (workdayId, event, lease) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}/events`,
       {
         method: "POST",
-        body: event,
+        body: { ...event, ...leaseBody(lease) },
         idempotencyKey: event.event_id
       }
     ),
@@ -87,11 +97,11 @@ export function createCompanyStateClient({
       const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(200, limit)) : 100;
       return request(`/api/company/state/workdays/${encodeURIComponent(workdayId)}/events?limit=${safeLimit}`);
     },
-    updateWorkday: (workdayId, patch, expectedVersion) => request(
+    updateWorkday: (workdayId, patch, expectedVersion, lease) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}`,
       {
         method: "PATCH",
-        body: { ...patch, expected_version: expectedVersion },
+        body: { ...patch, expected_version: expectedVersion, ...leaseBody(lease) },
         idempotencyKey: patch.operation_id
       }
     ),
@@ -114,19 +124,41 @@ export function createCompanyStateClient({
       `/api/company/state/tasks/${encodeURIComponent(taskId)}/renew`,
       { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
     ),
-    claimJob: ({ workerId, now = new Date().toISOString(), leaseSeconds = 120 }) => request(
+    claimJob: ({ workerId, now = new Date().toISOString(), leaseSeconds = 120, jobId, includeNotDue }) => request(
       "/api/company/state/jobs/claim",
-      { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
+      {
+        method: "POST",
+        body: {
+          worker_id: workerId,
+          now,
+          lease_seconds: leaseSeconds,
+          ...(jobId !== undefined ? { job_id: jobId } : {}),
+          ...(includeNotDue === true ? { include_not_due: true } : {})
+        }
+      }
     ),
-    renewJobLease: (jobId, { workerId, now = new Date().toISOString(), leaseSeconds = 120 } = {}) => request(
+    renewJobLease: (jobId, { workerId, now = new Date().toISOString(), leaseSeconds = 120, leaseAttempt } = {}) => request(
       `/api/company/state/jobs/${encodeURIComponent(jobId)}/renew`,
-      { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
+      {
+        method: "POST",
+        body: {
+          worker_id: workerId,
+          now,
+          lease_seconds: leaseSeconds,
+          ...(leaseAttempt !== undefined ? { lease_attempt: leaseAttempt } : {})
+        }
+      }
     ),
-    completeJob: (jobId, { workerId, rescheduleAt, now = new Date().toISOString() } = {}) => request(
+    completeJob: (jobId, { workerId, rescheduleAt, now = new Date().toISOString(), leaseAttempt } = {}) => request(
       `/api/company/state/jobs/${encodeURIComponent(jobId)}/complete`,
       {
         method: "POST",
-        body: { worker_id: workerId, now, ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}) }
+        body: {
+          worker_id: workerId,
+          now,
+          ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}),
+          ...(leaseAttempt !== undefined ? { lease_attempt: leaseAttempt } : {})
+        }
       }
     )
   });

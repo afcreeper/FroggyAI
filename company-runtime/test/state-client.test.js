@@ -66,3 +66,31 @@ test("state client converts transport failures to a safe error", async () => {
   });
   await assert.rejects(client.getWorkday("2026-12-29"), /Company state API is unavailable/);
 });
+
+test("state client forwards shutdown lease fields only when supplied", async () => {
+  const calls = [];
+  const client = createCompanyStateClient({
+    baseUrl: "https://state.example.test",
+    token: "private-token",
+    fetchImpl: async (url, options) => {
+      calls.push({ url, body: JSON.parse(options.body) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+  });
+  const lease = { jobId: "shutdown-review:2026-12-29", workerId: "worker-a", leaseAttempt: 2 };
+  await client.transitionAgent("2026-12-29", "M1", "active", 1);
+  await client.transitionAgent("2026-12-29", "J8", "idle", 1, lease);
+  await client.updateWorkday("2026-12-29", { shutdown_started: true, operation_id: "op-1" }, 2, lease);
+  await client.appendEvent("2026-12-29", { event_id: "shutdown-announced:2026-12-29", type: "tod_shutdown_announcement" }, lease);
+  await client.completeJob("shutdown-review:2026-12-29", { workerId: "worker-a", leaseAttempt: 2, now: "2026-12-29T13:00:00.000Z" });
+  await client.claimJob({ workerId: "pond-api:1", jobId: "shutdown-review:2026-12-29", includeNotDue: true, now: "2026-12-29T10:30:00.000Z" });
+
+  assert.equal("job_id" in calls[0].body, false);
+  assert.equal("worker_id" in calls[0].body, false);
+  assert.deepEqual(calls[1].body, { status: "idle", sequence: 1, job_id: "shutdown-review:2026-12-29", worker_id: "worker-a", lease_attempt: 2 });
+  assert.deepEqual(calls[2].body, { shutdown_started: true, operation_id: "op-1", expected_version: 2, job_id: "shutdown-review:2026-12-29", worker_id: "worker-a", lease_attempt: 2 });
+  assert.deepEqual(calls[3].body, { event_id: "shutdown-announced:2026-12-29", type: "tod_shutdown_announcement", job_id: "shutdown-review:2026-12-29", worker_id: "worker-a", lease_attempt: 2 });
+  assert.equal(calls[4].body.lease_attempt, 2);
+  assert.equal(calls[5].body.job_id, "shutdown-review:2026-12-29");
+  assert.equal(calls[5].body.include_not_due, true);
+});

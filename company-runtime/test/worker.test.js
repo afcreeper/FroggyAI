@@ -145,6 +145,56 @@ test("does not persist shutdown changes or complete a job after its lease is los
   assert.deepEqual(calls, []);
 });
 
+test("processReviewJob forwards jobId, workerId, and leaseAttempt to renewals, shutdown mutations, and completion", async () => {
+  const now = new Date("2026-12-29T12:00:00.000Z");
+  const startedAt = new Date(now.getTime() - 6 * 60 * 60 * 1000).toISOString();
+  const seenLeases = [];
+  let completion;
+  let workday = {
+    status: "active",
+    decision: "approved",
+    started_at: startedAt,
+    version: 2,
+    shutdown_started_at: null,
+    agents: []
+  };
+  const state = {
+    async getWorkday() { return structuredClone(workday); },
+    async updateWorkday(_id, patch, version, lease) {
+      seenLeases.push({ op: "updateWorkday", lease });
+      if (patch.shutdown_started) workday.shutdown_started_at = now.toISOString();
+      else if (patch.status) workday.status = patch.status;
+      workday.version = version + 1;
+      return { workday: structuredClone(workday) };
+    },
+    async appendEvent(_id, _event, lease) { seenLeases.push({ op: "appendEvent", lease }); },
+    async transitionAgent(_id, _agentId, _status, _seq, lease) { seenLeases.push({ op: "transitionAgent", lease }); },
+    async renewJobLease(_jobId, options) { seenLeases.push({ op: "renew", leaseAttempt: options.leaseAttempt }); return { renewed: true }; },
+    async completeJob(jobId, options) { completion = { jobId, ...options }; }
+  };
+  const result = await processReviewJob({
+    state,
+    job: { job_id: "shutdown-review:2026-12-29", workday_id: "2026-12-29", job_type: "shutdown_review", attempts: 3 },
+    workerId: "worker-three",
+    now,
+    leaseNow: () => "2026-12-29T12:00:05.000Z",
+    decide: async () => ({ decision: "end", reason: "Closing." })
+  });
+  assert.equal(result.status, "shutdown");
+  assert.ok(seenLeases.length >= 4);
+  for (const entry of seenLeases.filter((item) => item.lease)) {
+    assert.deepEqual(entry.lease, {
+      jobId: "shutdown-review:2026-12-29",
+      workerId: "worker-three",
+      leaseAttempt: 3,
+      now: "2026-12-29T12:00:05.000Z"
+    });
+  }
+  assert.equal(completion.workerId, "worker-three");
+  assert.equal(completion.leaseAttempt, 3);
+  assert.equal(completion.now, "2026-12-29T12:00:05.000Z");
+});
+
 test("background worker polls active workday tasks only when a trusted execution service is injected", async () => {
   const { runCompanyWorker } = await import("../src/worker.js");
   const processed = [];

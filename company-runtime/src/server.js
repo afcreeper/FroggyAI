@@ -1,13 +1,14 @@
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { requestShutdownDecision, requestTodReply, requestWorkdayDecision } from "./gemini-boss.js";
 import { createCompanyStateClient } from "./state-client.js";
 import { getWorkdayId, runWakeSequence } from "./wake-orchestrator.js";
 import { runShutdownSequence } from "./shutdown-orchestrator.js";
+import { withLeaseHeartbeat } from "./worker.js";
 import { createTodTaskPlan } from "./tod-task-planner.js";
 import { listAgentProfiles } from "./agent-profiles.js";
-import { COMPANY_AGENTS, MINIMUM_WORK_DURATION_MS, TARGET_WORK_DURATION_MS, getWorkdayTiming } from "./workday-policy.js";
+import { COMPANY_AGENTS, MINIMUM_WORK_DURATION_MS, TARGET_WORK_DURATION_MS, evaluateShutdownRequest, getWorkdayTiming } from "./workday-policy.js";
 
 function authorized(request, expectedToken) {
   if (!expectedToken) return false;
@@ -321,19 +322,119 @@ export function createCompanyServer(env = process.env, dependencies = {}) {
 
       if (url.pathname === "/api/company/shutdown") {
         const workdayId = resolveRequestedWorkdayId(requestBody?.workday_id, now);
-        const result = await runShutdownSequence({
+        const workday = await state.getWorkday(workdayId).catch((error) => {
+          if (error?.status === 404) return null;
+          throw error;
+        });
+        if (!workday) {
+          return json(response, 200, {
+            status: "not_active",
+            workday_id: workdayId,
+            reason: "",
+            agents_changed: false,
+            resumed: false,
+            timing: null
+          }, extraHeaders);
+        }
+        if (workday.status === "shutdown") {
+          return json(response, 200, {
+            status: "shutdown",
+            workday_id: workdayId,
+            reason: "",
+            agents_changed: false,
+            resumed: true,
+            timing: null
+          }, extraHeaders);
+        }
+        if (workday.status !== "active" || workday.decision !== "approved") {
+          return json(response, 200, {
+            status: "not_active",
+            workday_id: workdayId,
+            reason: "",
+            agents_changed: false,
+            resumed: false,
+            timing: null
+          }, extraHeaders);
+        }
+        if (!workday.shutdown_started_at && workday.started_at) {
+          const precheck = evaluateShutdownRequest({
+            startedAt: workday.started_at,
+            now,
+            geminiDecision: "continue"
+          }).timing;
+          if (!precheck.minimumReached) {
+            return json(response, 200, {
+              status: "minimum_not_reached",
+              workday_id: workdayId,
+              reason: "",
+              agents_changed: false,
+              resumed: false,
+              timing: precheck
+            }, extraHeaders);
+          }
+        }
+
+        const workerId = `pond-api:${randomUUID()}`;
+        const jobId = `shutdown-review:${workdayId}`;
+        const claimed = await state.claimJob({
+          workerId,
+          jobId,
+          includeNotDue: true,
+          leaseSeconds: 120,
+          now: now.toISOString()
+        });
+        if (!claimed?.job) {
+          return json(response, 409, {
+            error: "Shutdown review is already in progress or unavailable for this workday."
+          }, extraHeaders);
+        }
+        const leaseAttempt = Number.isInteger(claimed.job.attempts) && claimed.job.attempts >= 1
+          ? claimed.job.attempts
+          : undefined;
+        const lease = {
+          jobId: claimed.job.job_id,
+          workerId,
+          ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
+        };
+        const result = await withLeaseHeartbeat({
           state,
-          workdayId,
-          now,
-          reviewRequested: true,
-          decide: ({ workday, timing }) => shutdownDecide({
-            apiKey: env.GEMINI_API_KEY,
-            model: env.GEMINI_MODEL,
-            workday,
+          jobId: claimed.job.job_id,
+          workerId,
+          leaseAttempt,
+          work: ({ assertLease }) => runShutdownSequence({
+            state,
             workdayId,
             now,
-            timing
+            reviewRequested: true,
+            assertLease,
+            lease,
+            decide: ({ workday: activeWorkday, timing }) => shutdownDecide({
+              apiKey: env.GEMINI_API_KEY,
+              model: env.GEMINI_MODEL,
+              workday: activeWorkday,
+              workdayId,
+              now,
+              timing
+            })
           })
+        });
+        let rescheduleAt;
+        if (result.status !== "shutdown") {
+          const originalRunAt = Date.parse(claimed.job.run_at || "");
+          if (Number.isFinite(originalRunAt) && originalRunAt > now.getTime()) {
+            rescheduleAt = new Date(originalRunAt).toISOString();
+          } else {
+            const delayMs = (result.status === "continue_after_target" || result.status === "continue_until_target")
+              ? 60 * 60 * 1000
+              : 30 * 60 * 1000;
+            rescheduleAt = new Date(now.getTime() + delayMs).toISOString();
+          }
+        }
+        await state.completeJob(claimed.job.job_id, {
+          workerId,
+          rescheduleAt,
+          now: nowFn().toISOString(),
+          ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
         });
         return json(response, 200, {
           status: result.status,
