@@ -163,12 +163,16 @@ export async function executeGeminiAgentTask({
       if (!permission || !profile.allowedTools.includes(permission)) {
         throw new Error("Gemini requested a tool outside this agent's permissions.");
       }
-      const args = call.args && typeof call.args === "object" ? call.args : {};
-      const request = { tool: permission, ...args };
+      const rawArgs = call.args && typeof call.args === "object" ? call.args : {};
+      const args = permission === "repository.propose_patch"
+        ? { path: rawArgs.path, content: rawArgs.content }
+        : permission === "repository.run_tests"
+          ? { workspace: rawArgs.workspace, command: rawArgs.command }
+          : { path: rawArgs.path };
       await audit({ event: "agent_tool_call", agentId, taskId: task.id ?? null, tool: permission, args });
       let result;
       try {
-        result = await repositoryAdapter.execute({ agentId, ...request });
+        result = await repositoryAdapter.execute({ agentId, tool: permission, ...args });
       } catch (error) {
         result = { ok: false, error: error?.message || "Tool operation failed." };
       }
