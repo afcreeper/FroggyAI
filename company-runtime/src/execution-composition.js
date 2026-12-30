@@ -1,0 +1,92 @@
+import { lstat, realpath } from "node:fs/promises";
+import path from "node:path";
+import { createAgentExecutionService } from "./agent-execution-service.js";
+import { createPatchReviewStore } from "./patch-review.js";
+import { createIsolatedWorkspaceProvider } from "./isolated-workspace-provider.js";
+import { COMPANY_AGENTS } from "./workday-policy.js";
+
+/**
+ * Builds one workday-scoped agent execution service from trusted host adapters.
+ *
+ * This factory deliberately requires externally provisioned workspace roots,
+ * a sandbox runner, and a fail-closed audit writer. It does not pretend that
+ * application-level path checks are an OS/container security boundary.
+ */
+export async function createCompanyExecutionService({
+  env = process.env,
+  state,
+  workdayId,
+  workspaceRootForAgent,
+  sandboxRunner,
+  audit,
+  fetchImpl = fetch,
+  maxToolRounds,
+  testTimeoutMs = 120_000
+} = {}) {
+  if (!env.GEMINI_API_KEY?.trim()) throw new TypeError("GEMINI_API_KEY is required for agent execution.");
+  if (!state || typeof state.createPatchProposal !== "function") {
+    throw new TypeError("A durable Company state client is required.");
+  }
+  if (typeof workdayId !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(workdayId)) {
+    throw new TypeError("A valid workdayId (YYYY-MM-DD) is required.");
+  }
+  if (typeof workspaceRootForAgent !== "function") {
+    throw new TypeError("A trusted per-agent workspace provisioner is required.");
+  }
+  if (!sandboxRunner || typeof sandboxRunner.runTests !== "function" ||
+      sandboxRunner.isolationVerified !== true) {
+    throw new TypeError("A sandbox runner with verified isolation is required; agent execution remains disabled.");
+  }
+  if (typeof audit !== "function" || audit.failClosed !== true) {
+    throw new TypeError("A fail-closed backend audit writer is required; agent execution remains disabled.");
+  }
+
+  // Resolve all 15 roots up front and reject shared/nested paths. This is a
+  // configuration sanity check, not a substitute for OS/container isolation.
+  const roots = new Map();
+  for (const agent of COMPANY_AGENTS) {
+    const configured = await workspaceRootForAgent(agent.id);
+    if (typeof configured !== "string" || !path.isAbsolute(configured)) {
+      throw new Error(`Workspace for ${agent.id} must be an absolute provisioned path.`);
+    }
+    const info = await lstat(configured);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error(`Workspace for ${agent.id} must be a real directory, not a symlink.`);
+    }
+    roots.set(agent.id, await realpath(configured));
+  }
+  const entries = [...roots.entries()];
+  for (let i = 0; i < entries.length; i += 1) {
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const a = entries[i][1];
+      const b = entries[j][1];
+      const aToB = path.relative(a, b);
+      const bToA = path.relative(b, a);
+      if (!aToB || (!aToB.startsWith("..") && !path.isAbsolute(aToB)) ||
+          !bToA && a !== b || (!bToA.startsWith("..") && !path.isAbsolute(bToA))) {
+        throw new Error(`Agent workspaces ${entries[i][0]} and ${entries[j][0]} overlap.`);
+      }
+    }
+  }
+
+  const proposalStore = createPatchReviewStore({ state, workdayId, audit });
+  const workspaceProvider = createIsolatedWorkspaceProvider({
+    workspaceRootForAgent: async (agentId) => {
+      const root = roots.get(agentId);
+      if (!root) throw new Error("Unknown agent workspace.");
+      return root;
+    },
+    proposalStore,
+    sandboxRunner,
+    testTimeoutMs
+  });
+
+  return createAgentExecutionService({
+    apiKey: env.GEMINI_API_KEY,
+    model: env.GEMINI_MODEL,
+    workspaceProvider,
+    audit,
+    fetchImpl,
+    maxToolRounds
+  });
+}
