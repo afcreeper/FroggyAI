@@ -22,6 +22,7 @@ function createD1() {
   sqlite.exec(readFileSync(new URL("./migrations/0005_company_runtime_jobs.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0006_company_shutdown_recovery.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0007_company_tasks.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0008_company_task_retries.sql", import.meta.url), "utf8"));
   const db = {
     prepare(sql) {
       let values = [];
@@ -263,5 +264,62 @@ test("durable tasks enforce assignment, active-agent claims, dependencies, and l
       body: { task_id: secondTask.task_id, agent_id: "S2", worker_id: "worker:test" }
     });
     assert.equal(unblocked.status, 200);
+  } finally { db.close(); }
+});
+
+test("failed tasks use capped retry backoff and become terminal after max attempts", async () => {
+  const db = createD1();
+  try {
+    await createActiveWorkday(db);
+    await db.prepare("UPDATE company_agents SET status = 'active' WHERE workday_id = ?").bind("2026-12-29").run();
+    const created = await call(db, "/api/company/state/workdays/2026-12-29/tasks", {
+      method: "POST",
+      body: {
+        title: "Retryable task", assigned_agent_id: "J1",
+        idempotency_key: "retryable-task", max_attempts: 2
+      }
+    });
+    assert.equal(created.status, 201);
+    const task = (await created.json()).task;
+    const firstClaim = await call(db, "/api/company/state/tasks/claim", {
+      method: "POST",
+      body: { task_id: task.task_id, agent_id: "J1", worker_id: "worker:retry", now: "2026-12-29T08:00:00.000Z" }
+    });
+    assert.equal(firstClaim.status, 200);
+
+    const firstFailure = await call(db, `/api/company/state/tasks/${task.task_id}/finish`, {
+      method: "POST",
+      body: {
+        worker_id: "worker:retry", status: "failed",
+        result_summary: "Temporary executor failure", now: "2026-12-29T08:00:01.000Z"
+      }
+    });
+    const retry = await firstFailure.json();
+    assert.equal(retry.status, "queued");
+    assert.equal(retry.retryable, true);
+    assert.equal(retry.next_attempt_at, "2026-12-29T08:00:31.000Z");
+
+    const tooEarly = await call(db, "/api/company/state/tasks/claim", {
+      method: "POST",
+      body: { task_id: task.task_id, agent_id: "J1", worker_id: "worker:retry", now: "2026-12-29T08:00:30.999Z" }
+    });
+    assert.equal(tooEarly.status, 409);
+
+    const secondClaim = await call(db, "/api/company/state/tasks/claim", {
+      method: "POST",
+      body: { task_id: task.task_id, agent_id: "J1", worker_id: "worker:retry", now: "2026-12-29T08:00:31.000Z" }
+    });
+    assert.equal(secondClaim.status, 200);
+    const finalFailure = await call(db, `/api/company/state/tasks/${task.task_id}/finish`, {
+      method: "POST",
+      body: {
+        worker_id: "worker:retry", status: "failed",
+        result_summary: "Attempts exhausted", now: "2026-12-29T08:00:32.000Z"
+      }
+    });
+    const terminal = await finalFailure.json();
+    assert.equal(terminal.status, "failed");
+    assert.equal(terminal.retryable, false);
+    assert.equal(terminal.next_attempt_at, null);
   } finally { db.close(); }
 });
