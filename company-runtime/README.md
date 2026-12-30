@@ -133,3 +133,14 @@ This module intentionally does not provide an executor or run arbitrary shell co
 `src/repository-workspace-adapter.js` is the first host-side dispatcher for agent repository tools. It validates each request with `repository-tool-policy.js` before opening the requesting agent's workspace, then dispatches only the five approved operations: list, read, propose patch, diff, and run the exact approved test command. Returned output is byte-bounded, and audit events record the agent, operation, outcome, and bounded successful result. Raw workspace exception text is not returned to the agent.
 
 The adapter requires an injected trusted `workspaceForAgent(agentId)` provider. That provider must supply isolated workspaces and implement the actual operations; this commit does not provide a GitHub credential, checkout, filesystem sandbox, or test process. Patch proposals are routed to `proposePatch`; the adapter has no direct commit or merge operation. The adapter is not wired into the background worker or task runner, so it does not yet make agents operational.
+
+
+## Isolated workspace provider boundary
+
+`src/isolated-workspace-provider.js` supplies the filesystem-backed provider expected by the repository workspace adapter. It resolves a pre-provisioned workspace root separately for each agent, rejects symbolic links and paths that escape that root, hides credential/dependency entries from directory listings, and enforces a file-size limit. It does not clone repositories, create workspaces, or apply proposed changes.
+
+Patch proposals are sent to an injected backend proposal store. The diff operation returns the current file and latest proposed content for review; it does not write either version. A proposal store must enforce ownership, idempotency, retention, and review authorization outside the agent process.
+
+Test execution is deliberately delegated to an injected `sandboxRunner.runTests` implementation with a fixed timeout. The provider never spawns a process itself and does not pass environment variables or credentials to the runner. Before enabling it, the sandbox implementation must enforce process/container isolation, read-only access to runtime secrets, resource limits, network policy, and a minimal environment. A normal child process in the Render service is not an acceptable sandbox.
+
+The provider is still an integration boundary: no production workspace roots, proposal store, or sandbox runner are configured, and it is not connected to the background worker or task runner. No coding agents are running.
