@@ -19,6 +19,7 @@ on:
       - "migrations/0007_company_tasks.sql"
       - "migrations/0008_company_task_retries.sql"
       - "migrations/0009_company_patch_reviews.sql"
+      - "migrations/0010_company_audit_events.sql"
       - ".github/workflows/company-runtime-tests.yml"
   pull_request:
     paths:

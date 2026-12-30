@@ -10,6 +10,7 @@ on:
       - "company_state.test.js"
       - "company_state.sqlite.test.js"
       - "migrations/0009_company_patch_reviews.sql"
+      - "migrations/0010_company_audit_events.sql"
       - ".github/workflows/company-state-tests.yml"
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - "company_state.test.js"
       - "company_state.sqlite.test.js"
       - "migrations/0009_company_patch_reviews.sql"
+      - "migrations/0010_company_audit_events.sql"
       - ".github/workflows/company-state-tests.yml"
 
 permissions:

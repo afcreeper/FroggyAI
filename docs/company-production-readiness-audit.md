@@ -380,3 +380,55 @@ The D1 writer is currently an independently tested component. It has **not** yet
 - The worker still does not instantiate an execution factory by default. This integration makes the trusted audit path available when the separately provisioned execution dependencies are supplied; it does not activate agents.
 - Migration `0010_company_audit_events.sql` remains unapplied to production D1. The new route will fail closed until the migration is applied in an explicitly approved environment.
 - No Render environment variables, Cloudflare production resources, production D1 schema, deployments, or agent activation were changed.
+
+## Secure Activation and Logging Readiness Report — 2026-12-30
+
+### Activation verdict: **NOT READY** for real-agent activation
+
+Do **not** activate Tod or the 15 execution agents against real repositories or production infrastructure yet.
+
+### 1. Duration policy conflict (preserved, NOT silently changed)
+- Requested controlled test duration: **1 hour**.
+- Enforced workday policy (`company-runtime/src/workday-policy.js`): `MINIMUM_WORK_DURATION_MS = 2 * 60 * 60 * 1000` (**2 hours**), `TARGET_WORK_DURATION_MS = 5 * 60 * 60 * 1000` (**5 hours**).
+- The 2-hour minimum was **preserved**. Our end-to-end readiness test explicitly verifies that a shutdown requested at 1 hour returns `minimum_not_reached` without calling Tod. Changing the minimum to 1 hour requires a separate, explicitly authorized policy decision.
+
+### 2. Code implemented in this readiness pass
+- **HTTP ID decoding fix (`company_state.js`):** decoded percent-encoded `:id` segments on `/tasks/:id/renew`, `/tasks/:id/finish`, `/jobs/:id/renew`, and `/jobs/:id/complete` so `state-client.js` requests using `encodeURIComponent("task:..." / "shutdown-review:...")` succeed over real HTTP (previously rejected with `400`/`404`).
+- **Canonical D1 audit hardening (`company_state.js`, `d1-audit-writer.js`, `logs-branch-writer.js`):** added `sk-` API key and PEM private-key redaction, expanded sensitive key matching (`access_token`, `refresh_token`, `session_token`, `client_secret`, `x-api-key`, `bearer_token`), and stripped private reasoning keys (`chain_of_thought`, `private_reasoning`, `internal_reasoning`, `reasoning`, `thought`, `thinking`, `hidden_reasoning`) to `[STRIPPED_PRIVATE_REASONING]`.
+- **Canonical audit read endpoint (`company_state.js`, `state-client.js`):** added authenticated `GET /api/company/state/audit-events` (`?date=YYYY-MM-DD`, `?workday_id=YYYY-MM-DD`, `?limit=1..500`).
+- **Patch audit scoping (`company-runtime/src/patch-review.js`):** attached `workdayId` to every patch audit event so canonical D1 audit rows and daily exports remain scoped to their workday.
+- **Fail-closed `logs` JSONL exporter (`company-runtime/src/logs-archive-exporter.js`):** exports canonical D1 audit rows for a date into `logs/YYYY-MM-DD.jsonl` strictly through `createGitHubLogsStorageAdapter` + `createLogsBranchWriter`. Rejects non-atomic Contents API clients (`compareAndSwapFile` required) and deduplicates by stable `event_id`.
+- **End-to-end readiness lifecycle test (`company-runtime/test/readiness-lifecycle.test.js`):** exercises the complete lifecycle against real SQLite (`0004`–`0010`) with zero D1 SQL mocking.
+- **CI triggers:** added `migrations/0010_company_audit_events.sql` to `company-runtime-tests.yml` and `company-state-tests.yml`.
+
+### 3. Automated tests executed
+- `npm --prefix company-runtime test`: **153/153 passed** (0 failed, 0 skipped).
+- `node --experimental-sqlite --experimental-default-type=module --test company_state.test.js company_state.sqlite.test.js`: **38/38 passed** (0 failed, 0 skipped).
+- Verified lifecycle stages: Tod wake decision, sequential activation of all 15 agents (`M1`–`J8`), workday authorization + durable `shutdown-review` job, 1-hour shutdown blocked by 2-hour policy, durable task create/claim/finish, canonical D1 audit concurrent duplicate idempotency + redaction + private-reasoning stripping + `503` fail-closed when D1 unavailable, patch review with Kael (`S2`) + Lyra (`S5`) approval + latest passing test run + two-step promotion, simulated crash + recovery with `lease_attempt: 3`, sequential reverse-order shutdown, fail-closed rejection of non-atomic archive client, and idempotent `logs/YYYY-MM-DD.jsonl` export.
+
+### 4. Real infrastructure verified (dev VM only — NOT target Render host)
+- **Docker Engine `29.10.0`** (`runc v1.5.3`, `cgroup v2`, `seccomp`; **note:** no AppArmor/SELinux reported in `Security Options`).
+- **Pinned image:** `node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400`.
+- Actual `createDockerSandboxRunner` + `createAgentWorkspaceProvisioner` probe output:
+  - `CapEff`: `0000000000000000` (all Linux capabilities dropped)
+  - `NoNewPrivs`: `1`
+  - `uid` / `gid`: `65534` / `65534` (unprivileged)
+  - `/workspace/pwned.txt`: `EROFS` (read-only bind mount)
+  - `/etc/pwned.txt`: `EROFS` (read-only rootfs)
+  - Outbound TCP (`1.1.1.1:443`): `ENETUNREACH`
+  - DNS lookup (`github.com`): `EAI_AGAIN`
+  - Host secrets (`GEMINI_API_KEY`, `GITHUB_TOKEN`): `false` / `false`
+- Adversarial host checks rejected: symlink workspace root, symlink project directory, and `../outside` traversal.
+- Real cancellation probe: aborted live `sleep 60` container via `AbortController`; daemon-confirmed `docker rm --force` exited `0`, and `docker ps -a --filter name=pond-agent-` returned **zero leftover containers**.
+- **GitHub `logs` branch check (`gh api repos/afcreeper/FroggyAI/branches/logs`):** exists at `37062a4677deef4c591e748be6a2846109a03b39`, **`protected: false`**.
+
+### 5. Remaining blockers (why status is **NOT READY**)
+1. **`logs` branch is unprotected** (`protected: false`) and **no real cross-process atomic `compareAndSwapFile` backend** has been provisioned or tested against concurrent external processes.
+2. **Production D1 migrations `0004`–`0010` are unverified/unapplied** on `froggyai-memory` (disposable SQLite was used for testing; `wrangler` was not installed for local Cloudflare D1 emulation in this VM).
+3. **Target production sandbox host is unverified:** Docker Engine `29.10.0` was verified on this Ubuntu 24.04 dev VM (with `seccomp`, without AppArmor/SELinux), **not** on a hardened production worker host (Render web/worker services do not run a hardened Docker daemon by default), and no approved FroggyAI sandbox image has been built/published with pinned digest.
+4. **Worker executable composition:** `runCompanyWorker()` does not yet instantiate a production workspace provisioner, hardened Docker runner, or CI-attested `company-runtime-integration` snapshot tarball.
+5. **Duration policy conflict:** 1-hour test session conflicts with enforced 2-hour minimum session policy (`workday-policy.js`).
+6. **Console auth:** still uses shared `COMPANY_WORKFLOW_TOKEN` bearer token rather than user-level FroggyAI authentication.
+
+No deployment, production D1 migration, Render environment change, GitHub branch-rule change, or real agent activation was performed.
+
