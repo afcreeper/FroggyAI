@@ -24,6 +24,7 @@ function createD1() {
   sqlite.exec(readFileSync(new URL("./migrations/0007_company_tasks.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0008_company_task_retries.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0009_company_patch_reviews.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0010_company_audit_events.sql", import.meta.url), "utf8"));
   const db = {
     prepare(sql) {
       let values = [];
@@ -991,3 +992,48 @@ test("D1 audit write failure rolls back patch proposal state mutation atomically
   } finally { db.close(); }
 });
 
+
+test("canonical D1 audit ingestion is idempotent across repeated concurrent requests and redacts secrets", async () => {
+  const db = createD1();
+  try {
+    const event = {
+      event_id: "audit-concurrent-1",
+      workday_id: "2026-12-29",
+      event_type: "agent_task_started",
+      agent_id: "J1",
+      payload: { task_id: "task-1", note: "api_key=supersecret", nested: { authorization: "Bearer hidden" } }
+    };
+    const responses = await Promise.all([
+      call(db, "/api/company/state/audit-events", { method: "POST", body: event }),
+      call(db, "/api/company/state/audit-events", { method: "POST", body: event })
+    ]);
+    for (const response of responses) assert.equal(response.status, 200);
+    const rows = db.prepare("SELECT event_id, payload_json FROM company_audit_events WHERE event_id = ?").bind(event.event_id);
+    const stored = await rows.first();
+    assert.ok(stored);
+    assert.equal(stored.payload_json.includes("supersecret"), false);
+    assert.equal(stored.payload_json.includes("hidden"), false);
+    const count = await db.prepare("SELECT COUNT(*) AS count FROM company_audit_events WHERE event_id = ?").bind(event.event_id).first();
+    assert.equal(count.count, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test("canonical D1 audit ingestion rejects invalid agent and malformed workday", async () => {
+  const db = createD1();
+  try {
+    const invalidAgent = await call(db, "/api/company/state/audit-events", {
+      method: "POST",
+      body: { event_id: "audit-invalid-agent", event_type: "agent_task_started", agent_id: "ROOT", payload: {} }
+    });
+    assert.equal(invalidAgent.status, 400);
+    const invalidDate = await call(db, "/api/company/state/audit-events", {
+      method: "POST",
+      body: { event_id: "audit-invalid-date", workday_id: "2026-99-99", event_type: "agent_task_started", agent_id: "J1", payload: {} }
+    });
+    assert.equal(invalidDate.status, 400);
+  } finally {
+    db.close();
+  }
+});
