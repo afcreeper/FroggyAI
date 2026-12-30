@@ -10,7 +10,8 @@ async function fixture(t) {
   await mkdir(path.join(root, "src"));
   await writeFile(path.join(root, "src", "index.js"), "export const value = 1;\n");
   await writeFile(path.join(root, ".env.local"), "secret");
-  await mkdir(path.join(root, "node_modules"));
+  await writeFile(path.join(root, "src", ".env.local"), "nested secret");
+  await mkdir(path.join(root, "src", "node_modules"));
   t.after(() => rm(root, { recursive: true, force: true }));
   return root;
 }
