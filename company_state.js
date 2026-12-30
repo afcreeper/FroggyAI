@@ -317,6 +317,7 @@ async function claimCompanyTask(db, data) {
     UPDATE company_tasks SET status = 'running', lease_owner = ?, lease_until = ?,
       attempt_count = attempt_count + 1, started_at = COALESCE(started_at, ?), updated_at = CURRENT_TIMESTAMP
     WHERE task_id = ? AND assigned_agent_id = ? AND attempt_count < max_attempts
+      AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
       AND (status = 'queued' OR (status = 'running' AND lease_until <= ?))
       AND EXISTS (SELECT 1 FROM company_workdays w WHERE w.workday_id = company_tasks.workday_id AND w.status = 'active')
       AND EXISTS (SELECT 1 FROM company_agents a WHERE a.workday_id = company_tasks.workday_id AND a.agent_id = ? AND a.status = 'active')
@@ -325,7 +326,7 @@ async function claimCompanyTask(db, data) {
         WHERE d.task_id = company_tasks.task_id AND parent.status <> 'completed'
       )
     RETURNING task_id, workday_id, title, description, priority, assigned_agent_id, attempt_count, max_attempts, lease_until
-  `).bind(workerId, leaseUntil, now, taskId, agentId, now, agentId).first();
+  `).bind(workerId, leaseUntil, now, taskId, agentId, now, now, agentId).first();
   if (result) return json({ task: result });
   const existing = await db.prepare("SELECT status, assigned_agent_id, attempt_count, max_attempts FROM company_tasks WHERE task_id = ?").bind(taskId).first();
   if (!existing) return json({ error: "Task not found." }, 404);
@@ -353,10 +354,40 @@ async function finishCompanyTask(db, taskId, data) {
       !["completed", "failed"].includes(data.status) ||
       (data.result_summary !== undefined && (typeof data.result_summary !== "string" || data.result_summary.length > 4000))) return json({ error: "Valid worker_id, terminal status, and optional result_summary are required." }, 400);
   const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now)) ? new Date(data.now).toISOString() : new Date().toISOString();
-  const result = await db.prepare("UPDATE company_tasks SET status = ?, result_summary = ?, lease_owner = NULL, lease_until = NULL, completed_at = CASE WHEN ? = 'completed' THEN ? ELSE NULL END, updated_at = CURRENT_TIMESTAMP WHERE task_id = ? AND status = 'running' AND lease_owner = ? AND lease_until > ?")
-    .bind(data.status, data.result_summary || null, data.status, now, taskId, data.worker_id, now).run();
-  if (!result.meta?.changes) return json({ error: "Task lease was lost, expired, or task was not claimed by this worker." }, 409);
-  return json({ finished: true, status: data.status });
+  const current = await db.prepare(
+    "SELECT attempt_count, max_attempts FROM company_tasks WHERE task_id = ? AND status = 'running' AND lease_owner = ? AND lease_until > ?"
+  ).bind(taskId, data.worker_id, now).first();
+  if (!current) return json({ error: "Task lease was lost, expired, or task was not claimed by this worker." }, 409);
+
+  const retryable = data.status === "failed" && current.attempt_count < current.max_attempts;
+  const retryDelaySeconds = retryable
+    ? Math.min(900, 30 * (2 ** Math.max(0, current.attempt_count - 1)))
+    : 0;
+  const nextAttemptAt = retryable
+    ? new Date(Date.parse(now) + retryDelaySeconds * 1000).toISOString()
+    : null;
+  const result = await db.prepare(`
+    UPDATE company_tasks
+       SET status = CASE WHEN ? = 'failed' AND attempt_count < max_attempts THEN 'queued' ELSE ? END,
+           result_summary = ?, next_attempt_at = ?,
+           lease_owner = NULL, lease_until = NULL,
+           completed_at = CASE
+             WHEN ? = 'completed' OR (? = 'failed' AND attempt_count >= max_attempts) THEN ?
+             ELSE NULL END,
+           updated_at = CURRENT_TIMESTAMP
+     WHERE task_id = ? AND status = 'running' AND lease_owner = ? AND lease_until > ?
+    RETURNING status, next_attempt_at, attempt_count, max_attempts
+  `).bind(data.status, data.status, data.result_summary || null, nextAttemptAt,
+    data.status, data.status, now, taskId, data.worker_id, now).first();
+  if (!result) return json({ error: "Task lease was lost, expired, or task was not claimed by this worker." }, 409);
+  return json({
+    finished: true,
+    status: result.status,
+    retryable: result.status === "queued",
+    next_attempt_at: result.next_attempt_at || null,
+    attempt_count: result.attempt_count,
+    max_attempts: result.max_attempts
+  });
 }
 
 export async function handleCompanyStateRequest(request, env, url) {
