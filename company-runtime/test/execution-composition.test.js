@@ -71,7 +71,7 @@ test("composition root rejects shared agent workspace roots", async (t) => {
   const roots = await rootsFixture(t);
   const shared = roots.get("J1");
   await assert.rejects(
-    createCompanyExecutionService(dependencies(roots, { workspaceRootForAgent: async () => shared })),
+    createCompanyExecutionService(dependencies(roots, { workspaceRootForAgent: async () => ({ root: shared, sourceBranch: "company-runtime-integration" }) })),
     /overlap/
   );
 });
