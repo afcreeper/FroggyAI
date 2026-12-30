@@ -53,10 +53,18 @@ export function createDockerSandboxRunner({
       }
       if (signal?.aborted) throw signal.reason || new Error("Sandbox execution cancelled.");
 
+      const rootInputInfo = await lstat(workspaceRoot);
+      if (!rootInputInfo.isDirectory() || rootInputInfo.isSymbolicLink()) {
+        throw new Error("Agent workspace is not a real directory.");
+      }
       const root = await realpath(workspaceRoot);
       const info = await lstat(root);
       if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Agent workspace is not a real directory.");
       const projectInput = path.join(root, workspace);
+      const projectInputInfo = await lstat(projectInput);
+      if (!projectInputInfo.isDirectory() || projectInputInfo.isSymbolicLink()) {
+        throw new Error("Test project is not a regular directory.");
+      }
       const project = await realpath(projectInput);
       const relative = path.relative(root, project);
       if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
