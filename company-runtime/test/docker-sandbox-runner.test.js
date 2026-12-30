@@ -85,3 +85,25 @@ test("Docker runner propagates nonzero test exit codes", async (t) => {
   });
   assert.equal(result.exitCode, 7);
 });
+
+test("rejects a symlink workspace root before resolving it", async (t) => {
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const actual = await fs.mkdtemp(path.join(os.tmpdir(), "pond-docker-root-"));
+  await fs.mkdir(path.join(actual, "company-runtime"));
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), "pond-docker-link-"));
+  const linked = path.join(parent, "workspace");
+  await fs.symlink(actual, linked, "dir");
+  t.after(async () => {
+    await fs.rm(actual, { recursive: true, force: true });
+    await fs.rm(parent, { recursive: true, force: true });
+  });
+  const fake = fakeSpawn();
+  const runner = createDockerSandboxRunner({ image, spawn: fake.spawn });
+  await assert.rejects(runner.runTests({
+    agentId: "J1", workspaceRoot: linked,
+    workspace: "company-runtime", command: "npm test"
+  }), /real directory/);
+  assert.equal(fake.calls.length, 0);
+});
