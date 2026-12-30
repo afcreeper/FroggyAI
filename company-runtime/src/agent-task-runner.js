@@ -56,7 +56,6 @@ export async function processAgentTask({
       renewalInFlight = false;
     }
   }, heartbeatIntervalMs);
-  timer.unref?.();
 
   try {
     const result = await executeTask({
