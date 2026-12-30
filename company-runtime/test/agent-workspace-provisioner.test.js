@@ -51,7 +51,7 @@ test("rejects main and any branch other than integration", async (t) => {
 test("rejects source snapshots containing Git metadata or secret files", async (t) => {
   const f = await fixture(t);
   await mkdir(path.join(f.source, ".git"));
-  assert.rejects(async () => createAgentWorkspaceProvisioner({
+  await assert.rejects(async () => createAgentWorkspaceProvisioner({
     sourceSnapshotRoot: f.source, workspaceBaseDir: f.base,
     sourceBranch: "company-runtime-integration", commitSha: sha
   }).provisionAll(), /forbidden Git metadata/);
