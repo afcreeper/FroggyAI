@@ -94,3 +94,28 @@ test("state client forwards shutdown lease fields only when supplied", async () 
   assert.equal(calls[5].body.job_id, "shutdown-review:2026-12-29");
   assert.equal(calls[5].body.include_not_due, true);
 });
+
+test("state client sends canonical audit events through the authenticated state API", async () => {
+  let call;
+  const client = createCompanyStateClient({
+    baseUrl: "https://state.example.test",
+    token: "private-token",
+    fetchImpl: async (url, options) => {
+      call = { url, options };
+      return new Response(JSON.stringify({ stored: true, inserted: true, event_id: "evt:1" }), { status: 200 });
+    }
+  });
+  const event = { eventId: "evt:1", event: "agent_task_started", agentId: "J1", workdayId: "2026-12-30", taskId: "task-1" };
+  const result = await client.appendAuditEvent(event);
+  assert.equal(result.inserted, true);
+  assert.equal(call.url, "https://state.example.test/api/company/state/audit-events");
+  assert.equal(call.options.headers.authorization, "Bearer private-token");
+  assert.equal(call.options.headers["idempotency-key"], "evt:1");
+  assert.deepEqual(JSON.parse(call.options.body), {
+    event_id: "evt:1",
+    workday_id: "2026-12-30",
+    event_type: "agent_task_started",
+    agent_id: "J1",
+    payload: event
+  });
+});
