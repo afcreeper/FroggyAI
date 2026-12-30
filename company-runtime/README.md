@@ -106,3 +106,17 @@ The state API must enforce the matching active-to-idle transition rules and expe
 `npm run worker` starts the separate Render Background Worker process. It polls the authenticated D1 state API for due jobs, claims work using a short lease, and processes shutdown-review jobs independently of the Web Service's HTTP lifecycle. The active-workday transition enqueues one durable review for five hours after `started_at`. If Tod chooses to continue, the worker reschedules the same job for another review one hour later. Expired leases can be reclaimed after a worker restart.
 
 The state API must have migrations `0005_company_runtime_jobs.sql` and `0006_company_shutdown_recovery.sql` applied before this worker is connected. Migration 0006 adds a durable shutdown-intent marker. Once Tod approves shutdown, the runtime writes that marker before transitioning the first agent. If a worker crashes mid-sequence, the next worker detects the marker, skips a second Gemini decision, and resumes the remaining reverse-order transitions from persisted agent statuses. The state API only accepts shutdown transitions after the marker exists. Configure the same state API URL and token on both Render services, and provide the Gemini key to the worker as a Render environment secret. The worker is not deployed or enabled yet.
+
+
+## Durable task queue (infrastructure implemented; execution pending)
+
+Migration `0007_company_tasks.sql` adds the durable task and dependency tables. The authenticated state API exposes:
+
+- `POST /api/company/state/workdays/:workday_id/tasks` — create an assigned task with priority, retry limit, stable idempotency key, and optional dependencies.
+- `GET /api/company/state/workdays/:workday_id/tasks` — list tasks in priority/creation order.
+- `POST /api/company/state/tasks/claim` — atomically claim a queued task (or reclaim an expired lease) for its assigned active agent, only when all dependencies are completed.
+- `POST /api/company/state/tasks/:task_id/finish` — finish a claimed task as completed or failed, provided the caller still owns an unexpired lease.
+
+Task IDs are unique, and task creation is idempotent within a workday. Dependencies may reference only tasks already created in the same workday, which prevents new dependency cycles. Task leases prevent two workers from owning the same attempt at once. A failed task is terminal in this initial schema; retry policy and explicit requeue behavior need to be designed before production use.
+
+The current background worker processes shutdown-review jobs only. It does **not** yet claim or execute these coding tasks. Real agent execution still needs a constrained workspace/tool runner, per-agent model instructions and context, safe Git operations, test execution, review/approval gates, and backend-only audit logging. Never pass Gemini, GitHub, Render, or state API credentials to an agent model or task process. Apply migration 0007 and complete the execution/security review before connecting task execution to Render; no production migration or deployment is implied by this documentation.
