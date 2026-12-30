@@ -134,9 +134,9 @@ test("does not persist shutdown changes or complete a job after its lease is los
       job: { job_id: "shutdown-review:2026-12-29", workday_id: "2026-12-29", job_type: "shutdown_review" },
       workerId: "worker-one",
       now,
-      heartbeatIntervalMs: 5,
+      heartbeatIntervalMs: 1,
       decide: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise((resolve) => setTimeout(resolve, 100));
         return { decision: "end", reason: "Finished." };
       }
     }),
