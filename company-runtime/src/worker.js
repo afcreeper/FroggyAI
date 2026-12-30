@@ -3,6 +3,7 @@ import { createCompanyStateClient } from "./state-client.js";
 import { requestShutdownDecision } from "./gemini-boss.js";
 import { runShutdownSequence } from "./shutdown-orchestrator.js";
 import { processPendingAgentTasks } from "./agent-task-poller.js";
+import { getWorkdayId } from "./wake-orchestrator.js";
 
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
@@ -90,7 +91,7 @@ export async function runCompanyWorker({
   while (!shouldStop()) {
     try {
       if (executionServiceFactory || activeExecutionService) {
-        const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const workdayId = getWorkdayId(new Date(), "Asia/Kolkata");
         const workday = await state.getWorkday(workdayId).catch((error) => {
           if (error?.status === 404) return null;
           throw error;
