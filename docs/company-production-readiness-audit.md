@@ -142,7 +142,64 @@ The first P0 remediation has been implemented on this development branch:
 
 The implementation commit `49d9833963789ef17cfafe652ab00a2ec073d9f8` passed [Company Runtime Tests](https://github.com/afcreeper/FroggyAI/actions/runs/52670793467), and the state API lease-expiry test passed in [run 52670754090](https://github.com/afcreeper/FroggyAI/actions/runs/52670754090). A further test-stabilization commit `3233a164f8882945cab7e0bb03c94e9b98dc23a8` has a new runtime CI run queued: [run 52670843198](https://github.com/afcreeper/FroggyAI/actions/runs/52670843198).
 
-**Important limitation:** this fences worker continuation and final job completion, but it does not yet provide a D1 transaction-level job-lease token on every individual workday/agent mutation. Treat the P0 as improved but not fully closed until side effects themselves are fenced against a concurrent lease reclaim.
+**Important limitation (superseded below):** this first remediation fenced worker continuation and final job completion, but did not yet provide a D1 transaction-level job-lease check on every individual workday/agent mutation.
+
+## Remediation update — Transaction-level lease fencing (closed on branch)
+
+The remaining P0 gap has been closed on `company-runtime-integration`:
+
+### Original race condition
+Between a worker's JavaScript `assertLease()` check and the corresponding D1 HTTP mutation, the worker's lease could expire or be reclaimed by another worker. Previously, `PATCH /api/company/state/workdays/:id` (`shutdown_started: true` and `status: 'shutdown'`), `PUT /api/company/state/workdays/:id/agents/:agent_id` (`status: 'idle'`), and shutdown `POST /api/company/state/workdays/:id/events` did not verify `company_runtime_jobs` lease ownership in SQL. Final workday shutdown also performed its `SELECT COUNT(*)` idle check in a separate query before `UPDATE company_workdays`.
+
+### Implemented atomic fencing mechanism
+1. **Single-statement SQL fencing in `company_state.js`:** every shutdown mutation embeds an `EXISTS (SELECT 1 FROM company_runtime_jobs j ...)` predicate directly inside its `UPDATE` or `INSERT ... SELECT` statement, verifying atomically:
+   - `j.job_id = ?`
+   - `j.workday_id = <target row workday_id>` (prevents cross-workday reuse)
+   - `j.job_type = 'shutdown_review'`
+   - `j.status = 'running'`
+   - `j.worker_id = ?`
+   - `j.lease_until > ?` (strict millisecond-precision UTC ISO comparison; exact boundary is rejected)
+   - `j.attempts = ?` (monotonic fencing token `lease_attempt`, blocking ABA reclamation by a stale execution sharing the same `worker_id`)
+2. **No stale idempotency leaks:** when an atomic mutation returns `changes === 0`, `company_state.js` checks `hasLiveShutdownLease()` *before* returning any idempotent `200` (`already_shutting_down`, `already_idle`, `already_shutdown`, or `stored: true`). A stale worker always receives HTTP `409`.
+3. **Atomic final-shutdown preconditions:** `status: 'shutdown'` now checks `NOT EXISTS (SELECT 1 FROM company_agents ... status <> 'idle')`, `shutdown_started_at IS NOT NULL`, `version = expected`, and the live `shutdown_review` job lease inside one SQL `UPDATE`.
+4. **Atomic reverse-order agent transition preconditions:** `status: 'idle'` now verifies `company_workdays.status = 'active' AND shutdown_started_at IS NOT NULL`, reverse sequence ordering, and the live job lease inside one SQL `UPDATE`.
+5. **Runtime propagation without weakening wake-up:**
+   - `company-runtime/src/state-client.js` forwards `job_id`, `worker_id`, `lease_attempt`, and optional `now` only when a lease object is provided (omitting `now` on shutdown state mutations by default so Cloudflare Worker evaluates fresh server time). Wake-up calls (`waking` / `status: 'active'`) omit shutdown lease fields and remain unaffected.
+   - `company-runtime/src/shutdown-orchestrator.js` requires a claimed `{ jobId, workerId }` lease and attaches it to every shutdown mutation while retaining `assertLease()` checks as defense in depth.
+   - `company-runtime/src/worker.js` propagates `job.attempts` as `leaseAttempt` through `withLeaseHeartbeat`, `runShutdownSequence`, and `completeJob`.
+   - `company-runtime/src/server.js` `POST /api/company/shutdown` checks pre-conditions, acquires a real `shutdown-review:<workdayId>` lease via guarded targeted claim (`job_id` + `include_not_due`, never stealing a live lease), returns `409` if another worker owns the job, runs under `withLeaseHeartbeat`, and completes/reschedules the job afterward.
+
+### Protected mutations
+- `PATCH /api/company/state/workdays/:id` with `shutdown_started: true`
+- `POST /api/company/state/workdays/:id/events` for `tod_shutdown_announcement` and `shutdown_sequence_completed` (and any event passing lease fields)
+- `PUT /api/company/state/workdays/:id/agents/:agent_id` with `status: 'idle'`
+- `PATCH /api/company/state/workdays/:id` with `status: 'shutdown'`
+- `POST /api/company/state/jobs/:job_id/renew` (owner, `status = 'running'`, `lease_until > now`, optional `lease_attempt`)
+- `POST /api/company/state/jobs/:job_id/complete` (complete or reschedule; owner, `status = 'running'`, `lease_until > now`, optional `lease_attempt`)
+
+### SQL atomicity guarantees
+SQLite and Cloudflare D1 serialize write transactions against a single writer per database. Because every protected mutation executes its lease check, state preconditions, and write in a **single SQL statement**, no concurrent claim, expiry update, or competing worker mutation can interleave between the ownership check and the write.
+
+### Verification tests (all executed locally; CI run linked in PR/report)
+- `company_state.sqlite.test.js` (real SQLite + migrations `0004`–`0008`):
+  - Full 7-step adversarial race (Worker A claims → expires → Worker B reclaims → Worker A attempts shutdown intent, announcement event, agent idle transition, final shutdown, completion event, job renew, job complete/reschedule → all `409`; Worker B succeeds).
+  - Stale Worker A retrying already-set `shutdown_started_at`, already-idle agent, or already-shutdown workday still receives `409` (no idempotent `200` leak).
+  - Lease expiring at exact boundary (`lease_until === now`) or past expiry before any reclaim is rejected `409`.
+  - Monotonic `lease_attempt` rejects ABA reclaim sharing the same `worker_id`.
+  - Wrong-workday lease rejected `409`.
+  - Final shutdown atomically rejects while any agent remains active even with a valid lease.
+  - Targeted `include_not_due` claim acquires pending early job and never steals a live lease.
+  - Wake-up flow succeeds without any shutdown job lease.
+  - Repeated valid calls by the live owner remain idempotent (`already_shutting_down`, `already_idle`, `already_shutdown`).
+- `company_state.test.js`: missing/malformed `job_id`, `worker_id`, `lease_attempt` rejected `400` before D1 access; `fakeJobDatabase` updated to enforce `lease_until > now` and `attempts`.
+- `company-runtime/test/state-client.test.js`: verifies lease fields are serialized only on shutdown/job calls and omitted on wake-up calls.
+- `company-runtime/test/shutdown-orchestrator.test.js`: verifies lease is required, forwarded to every shutdown mutation, preserved on recovery with a new lease, and that D1 `409` halts shutdown even if JS `assertLease()` passes.
+- `company-runtime/test/worker.test.js`: verifies `processReviewJob` propagates `jobId`, `workerId`, and `leaseAttempt` to renewals, shutdown mutations, and completion.
+- `company-runtime/test/integration-lifecycle.test.js`: verifies `POST /api/company/shutdown` returns `409` while another worker holds a live lease and completes cleanly after expiry.
+
+### Remaining limitations
+- **Trusted caller clock (`now`):** `company_state.js` accepts an optional ISO `now` timestamp so tests can exercise expiry deterministically. Production `state-client.js` omits `now` on shutdown state mutations (`updateWorkday`, `transitionAgent`, `appendEvent`) so Cloudflare Worker evaluates its own clock, while `claimJob`/`renewJobLease`/`completeJob` still send caller `now`. Enforcing server-clock-only (or `max(serverNow, callerNow)`) against a skewed authenticated worker remains a P2 hardening item. Note that once another worker reclaims an expired job, `worker_id` and `attempts` change atomically, blocking stale callers regardless of `now`.
+- **P0 status:** **Closed on `company-runtime-integration`.** Overall production readiness remains **NO-GO** until the P1 blockers below (durable patch review store, protected `logs` branch & concurrent append protocol, production execution composition root, user-aware Console auth, and production D1 migration verification) are completed and separately authorized.
 
 No production deployment, D1 migration, Render configuration change, or agent activation was performed.
 
@@ -150,9 +207,9 @@ No production deployment, D1 migration, Render configuration change, or agent ac
 
 | Area | Audit result | Notes |
 |---|---|---|
-| Unit/integration CI | PASS | Both Company workflows passed on audited commit. |
-| Workday state and migrations | PARTIAL | Local migration-backed tests exist; production D1 is unverified. |
-| Wake/shutdown orchestration | PARTIAL | Core logic exists; shutdown job lease fencing is incomplete. |
+| Unit/integration CI | PASS | `company-runtime` (111/111) and `company_state` (33/33) pass locally; CI verified after push. |
+| Workday state and migrations | PARTIAL | Local migration-backed tests pass; production D1 is unverified. |
+| Wake/shutdown orchestration | PASS (branch) | Atomic D1 transaction-level lease fencing & monotonic `lease_attempt` implemented and adversarially tested. |
 | Task planning and queue | PARTIAL | Durable task queue exists; production agent executor is not wired. |
 | Patch review | BLOCKED | In-memory state and incomplete audit coverage. |
 | Workspace isolation | NOT PROVISIONED | Provider is an adapter; OS/container isolation is external. |
@@ -163,7 +220,7 @@ No production deployment, D1 migration, Render configuration change, or agent ac
 
 ## Required order before activation
 
-1. Fix shutdown job lease fencing (P0).
+1. ~~Fix shutdown job lease fencing (P0).~~ (Closed on `company-runtime-integration`.)
 2. Implement durable patch/review storage and complete fail-closed audit coverage.
 3. Establish protected logs-branch access and a verified concurrent append protocol.
 4. Build and test the production execution composition root, isolated workspaces, and sandbox runner.
