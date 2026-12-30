@@ -298,3 +298,12 @@ The execution composition root now requires each trusted workspace provisioner t
 Agent tools expose only bounded list/read/diff/propose-patch/test operations. They do not expose Git commands, commits, pushes, branch checkout, or direct promotion. Changes must go through the durable patch-review workflow. The provisioner and sandbox remain trusted infrastructure: they must materialize snapshots from the approved integration ref, withhold GitHub credentials, and deny network access to GitHub from agent sandboxes. The branch descriptor is a host-side assertion, not cryptographic proof of snapshot provenance.
 
 **Status:** Code-level main-branch and Git-metadata denial implemented and covered by tests. Actual production workspace provisioning, credential isolation, network denial, and sandbox boundary verification remain outstanding. No agent activation or deployment is authorized by this change.
+
+
+## Remediation update — Git-free per-agent workspace provisioning (in progress)
+
+Added `company-runtime/src/agent-workspace-provisioner.js` to create 15 independent filesystem snapshots from a trusted `company-runtime-integration` source directory. The provisioner rejects any source-branch label other than `company-runtime-integration`, requires a full commit SHA from its trusted caller, rejects overlapping source/workspace roots, and rejects Git metadata, common environment-secret names, symlinks, and special filesystem entries. It does not fetch GitHub refs and does not receive Git credentials. Each agent receives a separate copy with no `.git` directory, so the workspace itself provides no Git route to `main`.
+
+The source branch and commit metadata are trusted inputs from the build/deployment controller; they are not cryptographic proof of provenance. Production must supply a snapshot built from the exact integration commit by a trusted CI/deployment process. The module's filesystem separation is not OS/container isolation. The agent execution composition still requires a separately verified sandbox runner and protected audit backend, and the Render worker executable does not yet provision these dependencies.
+
+Tests cover all 15 distinct roots, branch rejection, Git/secret-file rejection, symlink rejection, overlap rejection, unknown agent rejection, and cleanup. This is a partial implementation and does not authorize agent activation or close the real-execution P1.
