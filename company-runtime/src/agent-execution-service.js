@@ -23,9 +23,26 @@ export function createAgentExecutionService({
     throw new TypeError("A backend audit writer is required.");
   }
 
+  const eventSequences = new Map();
+  const emitAudit = async (event) => {
+    const taskId = event.taskId || "unassigned";
+    const agentId = event.agentId || "unknown";
+    const eventType = event.event || (event.outcome ? "agent_tool_result" : "agent_tool_call");
+    const key = `${taskId}:${agentId}`;
+    const sequence = (eventSequences.get(key) || 0) + 1;
+    eventSequences.set(key, sequence);
+    await audit({
+      ...event,
+      event: eventType,
+      eventId: `${taskId}:${agentId}:${sequence}`,
+      taskId,
+      agentId
+    });
+  };
+
   const repositoryAdapter = createRepositoryWorkspaceAdapter({
     workspaceForAgent: (agentId) => workspaceProvider.forAgent(agentId),
-    audit
+    audit: emitAudit
   });
 
   async function executeTask({ agentId, task, signal }) {
@@ -40,7 +57,7 @@ export function createAgentExecutionService({
       repositoryAdapter,
       fetchImpl,
       signal,
-      audit,
+      audit: emitAudit,
       maxToolRounds
     });
   }
