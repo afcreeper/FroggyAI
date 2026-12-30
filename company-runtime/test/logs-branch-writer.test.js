@@ -38,7 +38,7 @@ test("appends observable events as JSONL and redacts credential-like values", as
   assert.match(storage.content, /Visible report/);
   assert.doesNotMatch(storage.content, /super-secret-value/);
   assert.match(storage.content, /\\[REDACTED\\]/);
-  assert.equal(storage.content.trim().split("\\n").length, 1);
+  assert.equal(storage.content.trim().split("\n").length, 1);
 });
 
 test("makes duplicate event IDs idempotent", async () => {
@@ -71,7 +71,7 @@ test("retries cross-writer compare-and-swap conflicts", async () => {
     compareAndSwapLog: async ({ expectedSha, content: next }) => {
       if (!conflicted) {
         conflicted = true;
-        content = JSON.stringify({ event: "agent_message", eventId: "other", agentId: "J3", message: "other writer" }) + "\\n";
+        content = JSON.stringify({ event: "agent_message", eventId: "other", agentId: "J3", message: "other writer" }) + "\n";
         sha = "v2";
       }
       if (expectedSha !== sha) return { status: "conflict" };
