@@ -85,6 +85,66 @@ test("renews a claimed job lease while long-running work is active", async () =>
 });
 
 
+
+test("stops leased work and rejects further side effects after heartbeat renewal fails", async () => {
+  const logs = [];
+  let sideEffects = 0;
+  await assert.rejects(
+    withLeaseHeartbeat({
+      state: {
+        async renewJobLease() { throw new Error("lease expired"); }
+      },
+      jobId: "shutdown-review:2026-12-29",
+      workerId: "worker-one",
+      intervalMs: 5,
+      log: (message) => logs.push(message),
+      work: async ({ assertLease }) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assertLease();
+        sideEffects += 1;
+      }
+    }),
+    /lease lost/
+  );
+  assert.equal(sideEffects, 0);
+  assert.equal(logs.length, 1);
+});
+
+test("does not persist shutdown changes or complete a job after its lease is lost during Tod's decision", async () => {
+  const now = new Date("2026-12-29T12:00:00.000Z");
+  const calls = [];
+  const state = {
+    async getWorkday() {
+      return {
+        status: "active",
+        decision: "approved",
+        started_at: new Date(now.getTime() - 6 * 60 * 60 * 1000).toISOString(),
+        version: 2,
+        agents: []
+      };
+    },
+    async renewJobLease() { throw new Error("lease expired"); },
+    async updateWorkday() { calls.push("update"); },
+    async appendEvent() { calls.push("event"); },
+    async transitionAgent() { calls.push("transition"); },
+    async completeJob() { calls.push("complete"); }
+  };
+  await assert.rejects(
+    processReviewJob({
+      state,
+      job: { job_id: "shutdown-review:2026-12-29", workday_id: "2026-12-29", job_type: "shutdown_review" },
+      workerId: "worker-one",
+      now,
+      decide: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { decision: "end", reason: "Finished." };
+      }
+    }),
+    /lease lost/
+  );
+  assert.deepEqual(calls, []);
+});
+
 test("background worker polls active workday tasks only when a trusted execution service is injected", async () => {
   const { runCompanyWorker } = await import("../src/worker.js");
   const processed = [];
