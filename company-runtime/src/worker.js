@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { createCompanyStateClient } from "./state-client.js";
 import { requestShutdownDecision } from "./gemini-boss.js";
 import { runShutdownSequence } from "./shutdown-orchestrator.js";
 import { processPendingAgentTasks } from "./agent-task-poller.js";
 import { getWorkdayId } from "./wake-orchestrator.js";
+import { createWorkerRuntimeOptions } from "./production-worker-bootstrap.js";
 
 const POLL_INTERVAL_MS = 15_000;
 const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
@@ -170,8 +172,16 @@ export async function runCompanyWorker({
   log("The Pond background worker stopped.");
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
-  runCompanyWorker().catch((error) => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const options = createWorkerRuntimeOptions();
+  process.once("SIGINT", () => options.requestStop());
+  process.once("SIGTERM", () => options.requestStop());
+  runCompanyWorker({
+    env: options.env,
+    state: options.state,
+    executionServiceFactory: options.executionServiceFactory,
+    shouldStop: options.shouldStop
+  }).catch((error) => {
     console.error(`The Pond background worker could not start: ${error.message}`);
     process.exitCode = 1;
   });
