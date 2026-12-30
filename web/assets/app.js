@@ -442,22 +442,54 @@
           const preview = document.createElement("div");
           preview.className = "svg-code-preview";
           preview.hidden = true;
-          const frame = document.createElement("iframe");
-          frame.className = "svg-preview-frame";
-          frame.title = "Rendered SVG preview";
-          frame.setAttribute("sandbox", "");
-          frame.setAttribute("referrerpolicy", "no-referrer");
-          preview.appendChild(frame);
 
           function renderSvgPreview() {
-            const source = editor.value;
-            if (!/^\s*<svg(?:\s|>)/i.test(source) || !/<\/svg>\s*$/i.test(source)) {
+            const source = editor.value.trim();
+            if (!/^<svg(?:\\s|>)/i.test(source) || !/<\\/svg>\\s*$/i.test(source)) {
+              preview.replaceChildren();
               preview.dataset.error = "Enter a complete SVG document to see its preview.";
               return;
             }
-            delete preview.dataset.error;
-            const safeDocument = "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:\"><style>html,body{margin:0;width:100%;height:100%;display:grid;place-items:center;background:#fff}svg{display:block;width:100%;height:100%;max-width:100%;max-height:100%}</style>" + source;
-            frame.srcdoc = safeDocument;
+
+            try {
+              const parsed = new DOMParser().parseFromString(source, "image/svg+xml");
+              const svg = parsed.documentElement;
+              if (svg.localName !== "svg" || parsed.querySelector("parsererror")) {
+                throw new Error("Invalid SVG");
+              }
+
+              // Preserve SVG graphics and SMIL animation while removing active
+              // content and external resource loads from generated markup.
+              svg.querySelectorAll("script, foreignObject, iframe, object, embed, audio, video").forEach((node) => node.remove());
+              [svg, ...svg.querySelectorAll("*")].forEach((node) => {
+                Array.from(node.attributes || []).forEach((attribute) => {
+                  const name = attribute.name.toLowerCase();
+                  const value = attribute.value.trim();
+                  if (name.startsWith("on")) {
+                    node.removeAttribute(attribute.name);
+                  } else if ((name === "href" || name.endsWith(":href")) && value && !value.startsWith("#")) {
+                    node.removeAttribute(attribute.name);
+                  } else if ((name === "style" || name === "filter" || name === "fill" || name === "stroke" || name === "clip-path" || name === "mask") &&
+                    /url\\(\\s*(['"]?)(?!#)[^)]/i.test(value)) {
+                    node.removeAttribute(attribute.name);
+                  }
+                });
+              });
+              svg.querySelectorAll("style").forEach((styleNode) => {
+                if (/@import|url\\(\\s*(['"]?)(?!#)/i.test(styleNode.textContent || "")) styleNode.remove();
+              });
+
+              const rendered = document.importNode(svg, true);
+              rendered.style.maxWidth = "100%";
+              rendered.style.maxHeight = "100%";
+              rendered.style.width = "100%";
+              rendered.style.height = "100%";
+              preview.replaceChildren(rendered);
+              delete preview.dataset.error;
+            } catch (_error) {
+              preview.replaceChildren();
+              preview.dataset.error = "This SVG could not be parsed. Check the SVG markup and try again.";
+            }
           }
 
           function setSvgTab(showPreview) {
