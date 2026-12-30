@@ -260,7 +260,7 @@ test("background worker constructs a workday-scoped execution service through th
     },
     state: {
       async getWorkday(id) {
-        assert.match(id, /^\\d{4}-\\d{2}-\\d{2}$/);
+        assert.match(id, /^\d{4}-\d{2}-\d{2}$/);
         return { status: "active", decision: "approved" };
       },
       async listTasks() {
