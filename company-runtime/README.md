@@ -153,3 +153,12 @@ The provider is still an integration boundary: no production workspace roots, pr
 Profiles provide role objectives, responsibilities, and default repository-tool permissions. The security and QA leads are review-oriented and cannot propose patches by default. Implementation agents can propose patches and run the approved test command. These are default permissions only: the host executor must enforce the profile allowlist on every tool call and must never trust a model-generated role or permission claim. Management profiles are coordination/review roles and do not receive patch-writing permissions by default.
 
 The profiles are configuration, not running agents. No Gemini agent loop, live workspace provisioning, sandbox runner, or task-worker integration is enabled by this change.
+
+
+## Gemini-powered agent task executor
+
+`src/gemini-agent-executor.js` implements a real Gemini generateContent tool-call loop for one claimed agent task. It loads the immutable role profile, provides only that role's declared repository tools to Gemini, independently checks every requested tool against the profile, and dispatches approved calls through the trusted repository workspace adapter. It caps task input, tool-result size, and tool-call rounds. The API key remains in the backend request path and is never included in model messages.
+
+Observable audit events are emitted for task start, tool calls, tool results, and the final visible agent report. These are event callbacks, not yet the protected logs-branch writer. The caller must connect them to the backend audit pipeline and must ensure redaction and durable failure recording.
+
+This module is an executor boundary, not a running agent service. It is not connected to the task worker, no production workspace provider or sandbox runner is configured, and no agent loop is currently active. The next integration step is to compose this executor with the lease-safe task runner and a trusted repository adapter in the background worker, after durable audit storage and sandbox provisioning are ready.
