@@ -40,7 +40,7 @@ export async function withLeaseHeartbeat({ state, jobId, workerId, work, interva
   }
 }
 
-export async function processReviewJob({ state, job, workerId, decide, now = new Date() }) {
+export async function processReviewJob({ state, job, workerId, decide, now = new Date(), heartbeatIntervalMs = 30_000 }) {
   if (!job || job.job_type !== "shutdown_review") {
     throw new TypeError("A claimed shutdown review job is required.");
   }
@@ -48,6 +48,7 @@ export async function processReviewJob({ state, job, workerId, decide, now = new
     state,
     jobId: job.job_id,
     workerId,
+    intervalMs: heartbeatIntervalMs,
     work: ({ assertLease }) => runShutdownSequence({
       state,
       workdayId: job.workday_id,
