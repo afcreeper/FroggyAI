@@ -8,6 +8,7 @@ on:
       - "worker.js"
       - "auth/**"
       - "plugins/**"
+      - "web/**"
       - "wrangler.toml"
       - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
