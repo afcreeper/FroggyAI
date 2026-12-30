@@ -289,3 +289,12 @@ A workday-scoped composition factory has been added in `company-runtime/src/exec
 The factory fails closed unless all 15 agent workspace roots are provisioned as distinct, non-overlapping real directories, a sandbox runner explicitly attests `isolationVerified: true`, and an audit callback explicitly attests `failClosed: true`. These flags are configuration assertions supplied by trusted host adapters; they are **not** independent proof of container isolation or audit-store atomicity. The filesystem provider's path and symlink checks remain defense in depth, not an OS security boundary.
 
 **Current status: partial implementation only.** The Render worker executable does not yet provision these dependencies, no verified sandbox runner or protected audit backend is supplied by this repository, and no agents have been activated. The composition factory is tested with injected adapters; production infrastructure and adversarial isolation verification remain required. Do not mark the real-agent-execution P1 closed.
+
+
+## Agent repository access boundary — main branch denied
+
+The execution composition root now requires each trusted workspace provisioner to return a descriptor identifying its source branch. Only `company-runtime-integration` is accepted; `main` and all other branch labels fail closed. Each workspace must be a distinct, non-overlapping directory and must contain no `.git` metadata. This prevents the agent-facing repository tools from using Git metadata, switching branches, or directly operating on the repository's main branch.
+
+Agent tools expose only bounded list/read/diff/propose-patch/test operations. They do not expose Git commands, commits, pushes, branch checkout, or direct promotion. Changes must go through the durable patch-review workflow. The provisioner and sandbox remain trusted infrastructure: they must materialize snapshots from the approved integration ref, withhold GitHub credentials, and deny network access to GitHub from agent sandboxes. The branch descriptor is a host-side assertion, not cryptographic proof of snapshot provenance.
+
+**Status:** Code-level main-branch and Git-metadata denial implemented and covered by tests. Actual production workspace provisioning, credential isolation, network denial, and sandbox boundary verification remain outstanding. No agent activation or deployment is authorized by this change.
