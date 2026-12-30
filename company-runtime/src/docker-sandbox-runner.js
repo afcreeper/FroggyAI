@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 const APPROVED_WORKSPACES = new Set(["company-runtime", "company-state-api"]);
 const APPROVED_COMMAND = "npm test";
@@ -79,8 +80,9 @@ export function createDockerSandboxRunner({
         Number.isInteger(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : timeoutMs,
         timeoutMs
       );
+      const containerName = `pond-agent-${randomUUID()}`;
       const args = [
-        "run", "--rm", "--pull=never",
+        "run", "--rm", `--name=${containerName}`, "--pull=never",
         "--network=none",
         "--read-only",
         "--cap-drop=ALL",
@@ -104,6 +106,7 @@ export function createDockerSandboxRunner({
         let stderr = "";
         let settled = false;
         let timedOut = false;
+        let terminationPromise = null;
         const finish = (fn, value) => {
           if (settled) return;
           settled = true;
@@ -111,15 +114,46 @@ export function createDockerSandboxRunner({
           signal?.removeEventListener("abort", onAbort);
           fn(value);
         };
-        const terminate = () => {
-          if (!child || child.killed) return;
-          child.kill("SIGTERM");
+        const removeContainer = () => {
+          if (terminationPromise) return terminationPromise;
+          terminationPromise = (async () => {
+            for (let attempt = 0; attempt < 12; attempt += 1) {
+              const removed = await new Promise((done) => {
+                let remover;
+                try {
+                  remover = spawn("docker", ["rm", "--force", containerName], {
+                    shell: false,
+                    windowsHide: true,
+                    stdio: ["ignore", "ignore", "ignore"],
+                    env: { PATH: process.env.PATH || "/usr/bin:/bin", HOME: "/tmp" }
+                  });
+                } catch {
+                  done(false);
+                  return;
+                }
+                remover.once("error", () => done(false));
+                remover.once("close", (code) => done(code === 0));
+              });
+              if (removed) return true;
+              await new Promise((done) => setTimeout(done, 100));
+            }
+            return false;
+          })();
+          return terminationPromise;
+        };
+        const terminate = async () => {
+          if (child && !child.killed) child.kill("SIGTERM");
           const hardStop = setTimeout(() => child?.kill("SIGKILL"), 2_000);
           hardStop.unref?.();
+          const removed = await removeContainer();
+          clearTimeout(hardStop);
+          return removed;
         };
-        const onAbort = () => {
-          terminate();
-          finish(reject, signal.reason || new Error("Sandbox execution cancelled."));
+        const onAbort = async () => {
+          const removed = await terminate();
+          finish(reject, removed
+            ? (signal.reason || new Error("Sandbox execution cancelled."))
+            : new Error("Sandbox cancellation could not be confirmed by the Docker daemon."));
         };
         try {
           child = spawn("docker", args, {
@@ -132,9 +166,12 @@ export function createDockerSandboxRunner({
           finish(reject, new Error("Docker sandbox could not be started."));
           return;
         }
-        timer = setTimeout(() => {
+        timer = setTimeout(async () => {
           timedOut = true;
-          terminate();
+          const removed = await terminate();
+          finish(reject, new Error(removed
+            ? "Sandbox test execution timed out."
+            : "Sandbox timeout occurred but container removal could not be confirmed."));
         }, effectiveTimeout);
         timer.unref?.();
         signal?.addEventListener("abort", onAbort, { once: true });
@@ -142,14 +179,8 @@ export function createDockerSandboxRunner({
         child.stderr?.on("data", (chunk) => { stderr = appendBounded(stderr, chunk); });
         child.once("error", () => finish(reject, new Error("Docker sandbox process failed to start.")));
         child.once("close", (code, terminationSignal) => {
-          if (timedOut) {
-            finish(reject, new Error("Sandbox test execution timed out."));
-            return;
-          }
-          if (signal?.aborted) {
-            finish(reject, signal.reason || new Error("Sandbox execution cancelled."));
-            return;
-          }
+          if (timedOut) return;
+          if (signal?.aborted) return;
           finish(resolve, Object.freeze({
             exitCode: Number.isInteger(code) ? code : 128,
             signal: terminationSignal || null,
