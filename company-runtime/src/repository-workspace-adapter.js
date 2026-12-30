@@ -5,12 +5,14 @@ const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024;
 function boundedText(value, maxBytes) {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const marker = "\n[output truncated]";
+  const contentLimit = Math.max(0, maxBytes - Buffer.byteLength(marker, "utf8"));
   let output = "";
   for (const character of text) {
-    if (Buffer.byteLength(output + character, "utf8") > maxBytes) break;
+    if (Buffer.byteLength(output + character, "utf8") > contentLimit) break;
     output += character;
   }
-  return output + "\n[output truncated]";
+  return output + marker;
 }
 
 /**
