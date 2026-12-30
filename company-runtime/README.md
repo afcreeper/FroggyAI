@@ -162,3 +162,10 @@ The profiles are configuration, not running agents. No Gemini agent loop, live w
 Observable audit events are emitted for task start, tool calls, tool results, and the final visible agent report. These are event callbacks, not yet the protected logs-branch writer. The caller must connect them to the backend audit pipeline and must ensure redaction and durable failure recording.
 
 This module is an executor boundary, not a running agent service. It is not connected to the task worker, no production workspace provider or sandbox runner is configured, and no agent loop is currently active. The next integration step is to compose this executor with the lease-safe task runner and a trusted repository adapter in the background worker, after durable audit storage and sandbox provisioning are ready.
+
+
+## Composed agent execution service
+
+`src/agent-execution-service.js` now composes the lease-safe task runner, Gemini agent executor, and repository workspace adapter behind one host-side service. A caller supplies the durable state client, a trusted isolated workspace provider, and a backend audit writer; the service claims the assigned task, runs the Gemini tool loop under the agent's role permissions, and persists the bounded task result through the existing task state API.
+
+This is a tested composition seam, not a production worker integration. Workspace roots, proposal storage, the sandbox runner, and the protected audit writer are still injected dependencies and have not been provisioned. The background worker still handles shutdown-review jobs only; it does not poll or execute coding tasks. Do not configure a placeholder audit callback or a normal unsandboxed child process in production.
