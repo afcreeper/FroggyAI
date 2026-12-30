@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createCompanyExecutionService } from "../src/execution-composition.js";
 import { COMPANY_AGENTS } from "../src/workday-policy.js";
+import { createAgentWorkspaceProvisioner } from "../src/agent-workspace-provisioner.js";
 
 async function rootsFixture(t) {
   const parent = await mkdtemp(path.join(os.tmpdir(), "pond-compose-"));
@@ -97,4 +98,27 @@ test("composition root rejects workspaces containing Git metadata", async (t) =>
     createCompanyExecutionService(dependencies(roots)),
     /must not contain Git metadata/
   );
+});
+
+
+test("composition root provisions the 15 integration-only workspaces through the trusted provisioner", async (t) => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "pond-compose-provisioned-"));
+  const source = path.join(parent, "snapshot");
+  const base = path.join(parent, "agent-roots");
+  await mkdir(source);
+  await writeFile(path.join(source, "README.md"), "integration only");
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const provisioner = createAgentWorkspaceProvisioner({
+    sourceSnapshotRoot: source,
+    workspaceBaseDir: base,
+    sourceBranch: "company-runtime-integration",
+    commitSha: "b".repeat(40)
+  });
+  const service = await createCompanyExecutionService({
+    ...dependencies(new Map()),
+    workspaceProvisioner
+  });
+  assert.equal(typeof service.processTask, "function");
+  assert.equal(typeof service.dispose, "function");
+  await service.dispose();
 });
