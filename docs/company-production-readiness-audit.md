@@ -336,3 +336,20 @@ The Docker runner now re-checks the abort signal immediately after registering i
 **Verification:** Company Runtime Tests passed on commit `01909b75e32edd7059e5d29252fb52fadbfe2833` ([CI run 52675759232](https://github.com/afcreeper/FroggyAI/actions/runs/52675759232)). The earlier cancellation-test failure on commit `45cd820c4b45a153a5143848e394498897944d4d` remains historical and is superseded by this passing run.
 
 This verifies the repository's mocked-process test suite only. It does not prove daemon behavior, host isolation, or Render compatibility. Production remains **NO-GO**; no agent activation, deployment, D1 migration, or production configuration change was performed.
+
+
+## Remediation update — trusted integration snapshot provenance
+
+The worker's factory-based execution path now requires `COMPANY_SOURCE_COMMIT_SHA` to be a full 40-character commit SHA before it will construct an agent execution service. The worker passes the normalized SHA as `expectedSourceCommitSha` into the composition root. The composition root validates every one of the 15 workspace descriptors against the exact same approved SHA and rejects mixed snapshots or a mismatch with the worker's approved SHA.
+
+This strengthens the earlier branch-label check: the agent workspace metadata must identify `company-runtime-integration`, and all 15 workspaces must claim the exact same approved source commit. The metadata is still supplied by a trusted provisioning/build controller. It is not independent cryptographic proof that the directory contents were actually built from that commit; production must bind the SHA to a verified CI artifact or equivalent trusted snapshot process.
+
+**Verification:** the worker source-SHA enforcement and propagation tests passed in [Company Runtime Tests run 52676165066](https://github.com/afcreeper/FroggyAI/actions/runs/52676165066). The earlier run for the initial worker enforcement commit failed, but the subsequent test commit is the passing revision. Workspace-level mixed-snapshot and explicit-SHA mismatch tests passed in [run 52675913046](https://github.com/afcreeper/FroggyAI/actions/runs/52675913046).
+
+## Remediation update — workday-scoped workspace cleanup
+
+The worker now disposes factory-managed execution services when the current workday becomes ineligible for task execution (including when shutdown has started), before replacing a service for a different workday, and during graceful worker shutdown. This allows the trusted provisioner to clean up per-agent workspace snapshots instead of leaving them allocated across workdays or worker restarts. Cleanup failures are logged and do not cause the worker to claim cleanup succeeded.
+
+**Verification:** the worker lifecycle implementation passed [Company Runtime Tests run 52676721336](https://github.com/afcreeper/FroggyAI/actions/runs/52676721336). Additional tests for disposal on workday ineligibility and graceful stop are in commit `fd2bdc27903536afc947088ae67ad27baac0d023`; its CI run was still in progress at the time this audit note was written.
+
+**Remaining boundary:** this is lifecycle cleanup, not proof of host isolation. The worker still does not instantiate a production workspace provisioner, a hardened Docker host, or a protected fail-closed audit backend. No agents have been activated, and production remains **NO-GO**.
