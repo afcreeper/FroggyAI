@@ -292,6 +292,8 @@
         list.appendChild(emptyState("icon-plug", "No plugins registered", "Plugins registered with FroggyAI's Plugin Manager will appear here."));
       }
       state.plugins.forEach((plugin) => {
+        // Website-only display alias; keep the backend plugin ID and tool names unchanged.
+        const displayName = plugin.id === "web_fetch" ? "Web Search" : plugin.name;
         const statusPill = el("span", {
           class: "plugin-pill " + (plugin.enabled ? "is-ok" : "is-warn"),
           text: plugin.enabled ? "Enabled" : "Disabled"
@@ -299,7 +301,7 @@
         const toggle = el("input", {
           type: "checkbox",
           class: "switch",
-          "aria-label": "Enable " + plugin.name
+          "aria-label": "Enable " + displayName
         });
         toggle.checked = Boolean(plugin.enabled);
         toggle.addEventListener("change", async () => {
@@ -315,7 +317,7 @@
             const activeCount = state.plugins.filter((p) => p.enabled).length;
             if (pluginsCountEl) pluginsCountEl.textContent = activeCount + " / " + state.plugins.length + " active";
             renderMarketplace();
-            setStatus("plugins-overview-status", plugin.name + (plugin.enabled ? " enabled." : " disabled."));
+            setStatus("plugins-overview-status", displayName + (plugin.enabled ? " enabled." : " disabled."));
           } catch (err) {
             toggle.checked = !toggle.checked;
             setStatus("plugins-overview-status", err.message, true);
@@ -331,7 +333,7 @@
               ]),
               el("div", { class: "plugin-card-info" }, [
                 el("div", { class: "plugin-card-title" }, [
-                  el("strong", { text: plugin.name + " v" + (plugin.version || "1.0.0") }),
+                  el("strong", { text: displayName + " v" + (plugin.version || "1.0.0") }),
                   statusPill
                 ]),
                 el("small", { text: plugin.description || "" }),
