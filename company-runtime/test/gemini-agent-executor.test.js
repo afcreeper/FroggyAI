@@ -118,5 +118,5 @@ test("does not allow model arguments to override the agent identity or tool name
   }), /maximum tool-call rounds/);
   assert.equal(captured.agentId, "M1");
   assert.equal(captured.tool, "repository.read");
-  assert.deepEqual(Object.keys(captured).sort(), ["agentId", "path", "tool"]);
+  assert.deepEqual(Object.keys(captured).sort(), ["agentId", "path", "taskId", "tool"]);
 });
