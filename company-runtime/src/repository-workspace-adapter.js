@@ -2,6 +2,13 @@ import { authorizeRepositoryToolCall } from "./repository-tool-policy.js";
 
 const DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024;
 
+export class AuditWriteError extends Error {
+  constructor() {
+    super("Repository audit write failed.");
+    this.name = "AuditWriteError";
+  }
+}
+
 function boundedText(value, maxBytes) {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
@@ -72,11 +79,9 @@ export function createRepositoryWorkspaceAdapter({
         workspace: authorized.workspace ?? null
       };
 
+      let rawResult;
       try {
-        const rawResult = await workspace[method](args);
-        const result = boundedText(rawResult, maxOutputBytes);
-        await audit({ ...auditBase, outcome: "success", result });
-        return Object.freeze({ ok: true, result });
+        rawResult = await workspace[method](args);
       } catch (error) {
         await audit({
           ...auditBase,
@@ -85,6 +90,14 @@ export function createRepositoryWorkspaceAdapter({
         });
         throw new Error("Repository operation failed.");
       }
+
+      const result = boundedText(rawResult, maxOutputBytes);
+      try {
+        await audit({ ...auditBase, outcome: "success", result });
+      } catch {
+        throw new AuditWriteError();
+      }
+      return Object.freeze({ ok: true, result });
     }
   });
 }
