@@ -64,6 +64,15 @@ export async function processReviewJob({ state, job, workerId, decide, now = new
   return result;
 }
 
+async function disposeExecutionService(service, log) {
+  if (typeof service?.dispose !== "function") return;
+  try {
+    await service.dispose();
+  } catch (error) {
+    log(`Could not clean up the previous Company execution workspace: ${error?.message || "unknown error"}`);
+  }
+}
+
 export async function runCompanyWorker({
   env = process.env,
   state = createCompanyStateClient({ baseUrl: env.COMPANY_STATE_API_URL, token: env.COMPANY_STATE_API_TOKEN }),
@@ -91,52 +100,71 @@ export async function runCompanyWorker({
   }
   let activeExecutionService = executionService;
   let activeExecutionWorkdayId = null;
-  while (!shouldStop()) {
-    try {
-      if (executionServiceFactory || activeExecutionService) {
-        const workdayId = getWorkdayId(new Date(), "Asia/Kolkata");
-        const workday = await state.getWorkday(workdayId).catch((error) => {
-          if (error?.status === 404) return null;
-          throw error;
-        });
-        if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at) {
-          if (executionServiceFactory && activeExecutionWorkdayId !== workdayId) {
-            activeExecutionService = await executionServiceFactory({
-              env, state, workdayId,
-              expectedSourceCommitSha: env.COMPANY_SOURCE_COMMIT_SHA.toLowerCase()
-            });
-            if (!activeExecutionService || typeof activeExecutionService.processTask !== "function") {
-              throw new TypeError("Execution factory did not return a trusted task execution service.");
+  let factoryManagedExecutionService = false;
+  try {
+    while (!shouldStop()) {
+      try {
+        if (executionServiceFactory || activeExecutionService) {
+          const workdayId = getWorkdayId(new Date(), "Asia/Kolkata");
+          const workday = await state.getWorkday(workdayId).catch((error) => {
+            if (error?.status === 404) return null;
+            throw error;
+          });
+          const eligible = workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at;
+          if (eligible) {
+            if (executionServiceFactory && activeExecutionWorkdayId !== workdayId) {
+              if (factoryManagedExecutionService) await disposeExecutionService(activeExecutionService, log);
+              activeExecutionService = null;
+              activeExecutionWorkdayId = null;
+              activeExecutionService = await executionServiceFactory({
+                env, state, workdayId,
+                expectedSourceCommitSha: env.COMPANY_SOURCE_COMMIT_SHA.toLowerCase()
+              });
+              if (!activeExecutionService || typeof activeExecutionService.processTask !== "function") {
+                await disposeExecutionService(activeExecutionService, log);
+                activeExecutionService = null;
+                throw new TypeError("Execution factory did not return a trusted task execution service.");
+              }
+              activeExecutionWorkdayId = workdayId;
+              factoryManagedExecutionService = true;
+              log(`Trusted agent execution dependencies are ready for workday ${workdayId}.`);
             }
-            activeExecutionWorkdayId = workdayId;
-            log(`Trusted agent execution dependencies are ready for workday ${workdayId}.`);
-          }
-          if (activeExecutionService) {
-            const taskResults = await processPendingAgentTasks({
-              state, executionService: activeExecutionService, workdayId, workerId, log
-            });
-            if (taskResults.some((item) => ["completed", "failed", "error", "retry_queued"].includes(item.status))) {
-              log(`Processed ${taskResults.length} eligible Company task(s).`);
+            if (activeExecutionService) {
+              const taskResults = await processPendingAgentTasks({
+                state, executionService: activeExecutionService, workdayId, workerId, log
+              });
+              if (taskResults.some((item) => ["completed", "failed", "error", "retry_queued"].includes(item.status))) {
+                log(`Processed ${taskResults.length} eligible Company task(s).`);
+              }
             }
+          } else if (factoryManagedExecutionService) {
+            await disposeExecutionService(activeExecutionService, log);
+            activeExecutionService = null;
+            activeExecutionWorkdayId = null;
+            factoryManagedExecutionService = false;
           }
         }
-      }
-      const claimed = await state.claimJob({ workerId, leaseSeconds: 120 });
-      if (claimed.job) {
-        log(`Claimed Company job ${claimed.job.job_id}.`);
-        const result = await processReviewJob({
-          state, job: claimed.job, workerId, now: new Date(),
-          decide: ({ now, ...context }) => decide({
-            apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, date: now, timezone: "Asia/Kolkata", ...context
-          })
-        });
-        log(`Company job ${claimed.job.job_id} finished with status ${result.status}.`);
-      } else {
+        const claimed = await state.claimJob({ workerId, leaseSeconds: 120 });
+        if (claimed.job) {
+          log(`Claimed Company job ${claimed.job.job_id}.`);
+          const result = await processReviewJob({
+            state, job: claimed.job, workerId, now: new Date(),
+            decide: ({ now, ...context }) => decide({
+              apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, date: now, timezone: "Asia/Kolkata", ...context
+            })
+          });
+          log(`Company job ${claimed.job.job_id} finished with status ${result.status}.`);
+        } else {
+          await sleep(POLL_INTERVAL_MS);
+        }
+      } catch (error) {
+        log(`Company worker operation failed: ${error?.message || "unknown error"}`);
         await sleep(POLL_INTERVAL_MS);
       }
-    } catch (error) {
-      log(`Company worker operation failed: ${error?.message || "unknown error"}`);
-      await sleep(POLL_INTERVAL_MS);
+    }
+  } finally {
+    if (factoryManagedExecutionService) {
+      await disposeExecutionService(activeExecutionService, log);
     }
   }
   log("The Pond background worker stopped.");
