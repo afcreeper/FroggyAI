@@ -1,22 +1,28 @@
 const ALLOWED_AGENTS = /^(?:M[12]|S[1-5]|J[1-8]|Tod|system)$/;
 const MAX_EVENT_BYTES = 64 * 1024;
 
+const PRIVATE_REASONING_KEY = /^(?:chain[_-]?of[_-]?thought|private[_-]?reasoning|internal[_-]?reasoning|reasoning|thought|thinking|hidden[_-]?reasoning)$/i;
+const SECRET_KEY = /^(?:api[_-]?key|x[_-]?api[_-]?key|token|access[_-]?token|refresh[_-]?token|session[_-]?token|bearer[_-]?token|client[_-]?secret|authorization|password|secret|credential|cookie|private_key)$/i;
+
 function redact(value, depth = 0) {
   if (depth > 5) return "[MAX_DEPTH]";
   if (typeof value === "string") {
     return value
+      .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, "[REDACTED_PRIVATE_KEY]")
       .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, "$1[REDACTED]")
       .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\s*[:=]\s*)["']?[^\s"'&,;]+/gi, "$1[REDACTED]")
       .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_GEMINI_KEY]")
-      .replace(/gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]");
+      .replace(/gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]")
+      .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_API_KEY]");
   }
   if (value === null || typeof value === "boolean" || typeof value === "number") return value;
   if (Array.isArray(value)) return value.slice(0, 200).map((v) => redact(v, depth + 1));
   if (value && typeof value === "object") {
     const out = {};
     for (const [key, item] of Object.entries(value).slice(0, 100)) {
-      out[key] = /^(?:api[_-]?key|token|authorization|password|secret|credential|cookie|private_key)$/i.test(key)
-        ? "[REDACTED]" : redact(item, depth + 1);
+      if (PRIVATE_REASONING_KEY.test(key)) out[key] = "[STRIPPED_PRIVATE_REASONING]";
+      else if (SECRET_KEY.test(key)) out[key] = "[REDACTED]";
+      else out[key] = redact(item, depth + 1);
     }
     return out;
   }

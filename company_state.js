@@ -1370,6 +1370,38 @@ async function completePatchPromotion(db, proposalId, data) {
   return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
 }
 
+const AUDIT_PRIVATE_REASONING_KEY = /^(?:chain[_-]?of[_-]?thought|private[_-]?reasoning|internal[_-]?reasoning|reasoning|thought|thinking|hidden[_-]?reasoning)$/i;
+const AUDIT_SECRET_KEY = /^(?:api[_-]?key|x[_-]?api[_-]?key|token|access[_-]?token|refresh[_-]?token|session[_-]?token|bearer[_-]?token|client[_-]?secret|authorization|password|secret|credential|cookie|private[_-]?key)$/i;
+
+function redactAuditValue(value, depth = 0) {
+  if (depth > 5) return "[MAX_DEPTH]";
+  if (typeof value === "string") {
+    return value
+      .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, "[REDACTED_PRIVATE_KEY]")
+      .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, "$1[REDACTED]")
+      .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\s*[:=]\s*)["']?[^\s"'&,;]+/gi, "$1[REDACTED]")
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_GEMINI_KEY]")
+      .replace(/gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]")
+      .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_API_KEY]");
+  }
+  if (value === null || typeof value === "boolean" || typeof value === "number") return value;
+  if (Array.isArray(value)) return value.slice(0, 200).map((item) => redactAuditValue(item, depth + 1));
+  if (value && typeof value === "object") {
+    const output = {};
+    for (const [key, item] of Object.entries(value).slice(0, 100)) {
+      if (AUDIT_PRIVATE_REASONING_KEY.test(key)) {
+        output[key] = "[STRIPPED_PRIVATE_REASONING]";
+      } else if (AUDIT_SECRET_KEY.test(key)) {
+        output[key] = "[REDACTED]";
+      } else {
+        output[key] = redactAuditValue(item, depth + 1);
+      }
+    }
+    return output;
+  }
+  return String(value);
+}
+
 async function appendCanonicalAuditEvent(db, data) {
   if (!validId(data.event_id, 180) || !/^[a-z][a-z0-9_]{1,63}$/.test(data.event_type || "") ||
       !/^(?:M[12]|S[1-5]|J[1-8]|Tod|system)$/.test(data.agent_id || "")) {
@@ -1377,37 +1409,54 @@ async function appendCanonicalAuditEvent(db, data) {
   }
   const payload = data.payload && typeof data.payload === "object" && !Array.isArray(data.payload)
     ? data.payload : {};
-  const redact = (value, depth = 0) => {
-    if (depth > 5) return "[MAX_DEPTH]";
-    if (typeof value === "string") return value
-      .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, "$1[REDACTED]")
-      .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\s*[:=]\s*)["']?[^\s"'&,;]+/gi, "$1[REDACTED]")
-      .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_GEMINI_KEY]")
-      .replace(/gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]");
-    if (value === null || typeof value === "boolean" || typeof value === "number") return value;
-    if (Array.isArray(value)) return value.slice(0, 200).map((item) => redact(item, depth + 1));
-    if (value && typeof value === "object") {
-      const output = {};
-      for (const [key, item] of Object.entries(value).slice(0, 100)) {
-        output[key] = /^(?:api[_-]?key|token|authorization|password|secret|credential|cookie|private_key)$/i.test(key)
-          ? "[REDACTED]" : redact(item, depth + 1);
-      }
-      return output;
-    }
-    return String(value);
-  };
-  const safePayload = JSON.stringify(redact(payload));
+  const safePayload = JSON.stringify(redactAuditValue(payload));
   if (new TextEncoder().encode(safePayload).byteLength > 64 * 1024) {
     return json({ error: "Audit payload exceeds the maximum allowed size." }, 413);
   }
   const workdayId = data.workday_id == null ? null : data.workday_id;
   if (workdayId !== null && !validWorkdayId(workdayId)) return json({ error: "Invalid audit workday_id." }, 400);
+  const eventDate = data.event_date == null ? new Date().toISOString().slice(0, 10) : data.event_date;
+  if (!validWorkdayId(eventDate)) return json({ error: "Invalid audit event_date." }, 400);
   const result = await db.prepare(
     "INSERT INTO company_audit_events (event_id, workday_id, event_type, agent_id, payload_json, event_date) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-  ).bind(data.event_id, workdayId, data.event_type, data.agent_id, safePayload, new Date().toISOString().slice(0, 10)).run();
+  ).bind(data.event_id, workdayId, data.event_type, data.agent_id, safePayload, eventDate).run();
   if (result.meta?.changes === 1) return json({ stored: true, inserted: true, event_id: data.event_id });
   if (result.meta?.changes === 0) return json({ stored: true, inserted: false, event_id: data.event_id });
   return json({ error: "D1 audit insert could not be verified." }, 500);
+}
+
+async function listCanonicalAuditEvents(db, searchParams) {
+  const clauses = [];
+  const bindings = [];
+  const eventDate = searchParams.get("date");
+  if (eventDate !== null) {
+    if (!validWorkdayId(eventDate)) return json({ error: "Invalid audit date filter." }, 400);
+    clauses.push("event_date = ?");
+    bindings.push(eventDate);
+  }
+  const workdayId = searchParams.get("workday_id");
+  if (workdayId !== null) {
+    if (!validWorkdayId(workdayId)) return json({ error: "Invalid audit workday_id filter." }, 400);
+    clauses.push("workday_id = ?");
+    bindings.push(workdayId);
+  }
+  const rawLimit = Number(searchParams.get("limit") ?? 200);
+  const limit = Number.isInteger(rawLimit) ? Math.max(1, Math.min(500, rawLimit)) : 200;
+  bindings.push(limit);
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const { results = [] } = await db.prepare(
+    `SELECT event_id, workday_id, event_type, agent_id, payload_json, event_date, created_at FROM company_audit_events ${where} ORDER BY created_at ASC, event_id ASC LIMIT ?`
+  ).bind(...bindings).all();
+  const events = results.map((row) => ({
+    event_id: row.event_id,
+    workday_id: row.workday_id || null,
+    event_type: row.event_type,
+    agent_id: row.agent_id,
+    payload: redactAuditValue(safeJsonParse(row.payload_json, {})),
+    event_date: row.event_date,
+    created_at: row.created_at
+  }));
+  return json({ events });
 }
 
 export async function handleCompanyStateRequest(request, env, url) {
@@ -1418,6 +1467,9 @@ export async function handleCompanyStateRequest(request, env, url) {
   try {
     if (url.pathname === "/api/company/state/audit-events" && request.method === "POST") {
       return await appendCanonicalAuditEvent(env.DB, await readJson(request, 80 * 1024));
+    }
+    if (url.pathname === "/api/company/state/audit-events" && request.method === "GET") {
+      return await listCanonicalAuditEvents(env.DB, url.searchParams);
     }
     const base = "/api/company/state/workdays";
     if (url.pathname === base && request.method === "POST") {
@@ -1447,27 +1499,37 @@ export async function handleCompanyStateRequest(request, env, url) {
     }
     const renewTaskPrefix = "/api/company/state/tasks/";
     if (url.pathname.startsWith(renewTaskPrefix) && url.pathname.endsWith("/renew") && request.method === "POST") {
-      const taskId = url.pathname.slice(renewTaskPrefix.length, -"/renew".length);
-      if (!/^[a-zA-Z0-9:_-]{1,160}$/.test(taskId)) return json({ error: "Invalid task ID." }, 400);
+      let taskId;
+      try { taskId = decodeURIComponent(url.pathname.slice(renewTaskPrefix.length, -"/renew".length)); }
+      catch { return json({ error: "Invalid task ID." }, 400); }
+      if (!validId(taskId, 160)) return json({ error: "Invalid task ID." }, 400);
       return await renewCompanyTaskLease(env.DB, taskId, await readJson(request));
     }
     const finishPrefix = "/api/company/state/tasks/";
     if (url.pathname.startsWith(finishPrefix) && url.pathname.endsWith("/finish") && request.method === "POST") {
-      const taskId = url.pathname.slice(finishPrefix.length, -"/finish".length);
-      if (!/^[a-zA-Z0-9:_-]{1,160}$/.test(taskId)) return json({ error: "Invalid task ID." }, 400);
+      let taskId;
+      try { taskId = decodeURIComponent(url.pathname.slice(finishPrefix.length, -"/finish".length)); }
+      catch { return json({ error: "Invalid task ID." }, 400); }
+      if (!validId(taskId, 160)) return json({ error: "Invalid task ID." }, 400);
       return await finishCompanyTask(env.DB, taskId, await readJson(request));
     }
     if (url.pathname === "/api/company/state/tasks/claim" && request.method === "POST") return await claimCompanyTask(env.DB, await readJson(request));
     if (url.pathname === "/api/company/state/jobs/claim" && request.method === "POST") {
       return await claimRuntimeJob(env.DB, await readJson(request));
     }
-    const jobRenew = url.pathname.match(new RegExp("^/api/company/state/jobs/([a-zA-Z0-9:_-]{1,160})/renew$"));
+    const jobRenew = url.pathname.match(/^\/api\/company\/state\/jobs\/([^/]+)\/renew$/);
     if (jobRenew && request.method === "POST") {
-      return await renewRuntimeJobLease(env.DB, jobRenew[1], await readJson(request));
+      let jobId;
+      try { jobId = decodeURIComponent(jobRenew[1]); } catch { return json({ error: "Invalid job ID." }, 400); }
+      if (!validId(jobId, 160)) return json({ error: "Invalid job ID." }, 400);
+      return await renewRuntimeJobLease(env.DB, jobId, await readJson(request));
     }
-    const jobComplete = url.pathname.match(/^\/api\/company\/state\/jobs\/([a-zA-Z0-9:_-]{1,160})\/complete$/);
+    const jobComplete = url.pathname.match(/^\/api\/company\/state\/jobs\/([^/]+)\/complete$/);
     if (jobComplete && request.method === "POST") {
-      return await completeRuntimeJob(env.DB, jobComplete[1], await readJson(request));
+      let jobId;
+      try { jobId = decodeURIComponent(jobComplete[1]); } catch { return json({ error: "Invalid job ID." }, 400); }
+      if (!validId(jobId, 160)) return json({ error: "Invalid job ID." }, 400);
+      return await completeRuntimeJob(env.DB, jobId, await readJson(request));
     }
     const events = url.pathname.match(/^\/api\/company\/state\/workdays\/(\d{4}-\d{2}-\d{2})\/events$/);
     if (events && !validWorkdayId(events[1])) return json({ error: "Invalid workday date." }, 400);

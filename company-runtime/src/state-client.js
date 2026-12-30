@@ -96,6 +96,13 @@ export function createCompanyStateClient({
       },
       idempotencyKey: event.eventId
     }),
+    listAuditEvents: ({ date, workdayId, limit = 200 } = {}) => {
+      const params = new URLSearchParams();
+      if (date) params.set("date", date);
+      if (workdayId) params.set("workday_id", workdayId);
+      if (Number.isInteger(limit)) params.set("limit", String(Math.max(1, Math.min(500, limit))));
+      return request(`/api/company/state/audit-events?${params.toString()}`);
+    },
     appendEvent: (workdayId, event, lease) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}/events`,
       {

@@ -335,6 +335,8 @@ export function createPatchReviewStore({
     return { current, version: expectedVersion ?? current.version };
   }
 
+  const emitAudit = (event) => audit({ workdayId, ...event });
+
   return Object.freeze({
     async create({
       agentId,
@@ -347,7 +349,7 @@ export function createPatchReviewStore({
       idempotencyKey = makeKey("propose")
     }) {
       const validated = validatePatchProposal({ agentId, path: relativePath, content, changes });
-      await audit({
+      await emitAudit({
         event: "patch_proposed",
         eventId: `patch:${idempotencyKey}:proposed`,
         agentId: validated.agentId,
@@ -410,7 +412,7 @@ export function createPatchReviewStore({
           throw new Error("Self-review assignment is forbidden.");
         }
       }
-      await audit({
+      await emitAudit({
         event: "patch_review_assigned",
         eventId: `patch:${proposalId}:assign:${idempotencyKey}`,
         agentId: actorId,
@@ -448,7 +450,7 @@ export function createPatchReviewStore({
       if (TERMINAL_STATES.has(current.status)) {
         throw new Error(`Cannot review a proposal in terminal state '${current.status}'.`);
       }
-      await audit({
+      await emitAudit({
         event: reviewer.id === "S2" ? "patch_security_reviewed" : "patch_reviewed",
         eventId: `patch:${proposalId}:review:${reviewer.id}:${idempotencyKey}`,
         agentId: reviewer.id,
@@ -488,7 +490,7 @@ export function createPatchReviewStore({
       if (TERMINAL_STATES.has(current.status)) {
         throw new Error(`Cannot record tests on a proposal in terminal state '${current.status}'.`);
       }
-      await audit({
+      await emitAudit({
         event: runner.id === "S5" ? "patch_qa_verified" : "patch_test_recorded",
         eventId: `patch:${proposalId}:test:${runner.id}:${idempotencyKey}`,
         agentId: runner.id,
@@ -522,7 +524,7 @@ export function createPatchReviewStore({
       if (!canCancel) {
         throw new Error(`Actor ${actorId} is not permitted to cancel this patch proposal.`);
       }
-      await audit({
+      await emitAudit({
         event: "patch_cancelled",
         eventId: `patch:${proposalId}:cancel:${idempotencyKey}`,
         agentId: actorId,
@@ -558,7 +560,7 @@ export function createPatchReviewStore({
         throw new Error(`Patch ${proposalId} cannot be promoted: ${check.missing.join(", ") || `status_${current.status}`}.`);
       }
       // Fail closed: external audit must succeed before durable promotion authorization.
-      await audit({
+      await emitAudit({
         event: "patch_promotion_authorized",
         eventId: `patch:${proposalId}:promote_auth:${idempotencyKey}`,
         agentId: actorId,
@@ -577,7 +579,7 @@ export function createPatchReviewStore({
       try {
         promotionResult = await promoter(authorized);
       } catch (error) {
-        await audit({
+        await emitAudit({
           event: "patch_promotion_failed",
           eventId: `patch:${proposalId}:promote_failed:${idempotencyKey}`,
           agentId: actorId,
@@ -594,7 +596,7 @@ export function createPatchReviewStore({
         throw error;
       }
 
-      await audit({
+      await emitAudit({
         event: "patch_promoted",
         eventId: `patch:${proposalId}:promoted:${idempotencyKey}`,
         agentId: actorId,
