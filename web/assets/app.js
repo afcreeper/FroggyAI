@@ -407,7 +407,7 @@
         const headerActions = document.createElement("div");
         headerActions.className = "code-header-actions";
 
-        if (lang.toLowerCase() === "svg") {
+        const isSvgCode = lang.toLowerCase() === "svg" || /^\\s*<svg(?:\\s|>)/i.test(codeText);\n        if (isSvgCode) {
           wrapper.classList.add("svg-code-block");
           const tabs = document.createElement("div");
           tabs.className = "svg-code-tabs";
