@@ -369,3 +369,14 @@ Tests were updated to exercise the atomic backend contract, initial file creatio
 Added migration `0010_company_audit_events.sql` and a backend-only D1 audit writer. Each event is inserted under a stable primary-key `event_id`; the database uniqueness constraint is the cross-process idempotency boundary, and duplicate inserts are reported separately from new appends. The writer validates event IDs and agent IDs, bounds payload size, redacts common credential patterns, and fails closed when D1 does not return a verifiable change count.
 
 The D1 writer is currently an independently tested component. It has **not** yet been wired into the production worker composition, and migration 0010 has **not** been applied to production. The GitHub logs adapter remains present but is no longer considered a proven atomic backend. The next integration step is to route trusted runtime audit events through D1 and verify transaction, retention, access-control, and concurrent-write behavior using a disposable D1 environment. No production systems were changed and no agents were activated.
+
+
+## Canonical D1 audit ingestion integration update
+
+- Added authenticated `POST /api/company/state/audit-events` to the Cloudflare Company state API. It uses the existing state API bearer boundary and the D1 binding already owned by that service.
+- The route validates event IDs, event types, agent IDs, and optional workday dates; bounds payload size; redacts common credentials; and inserts into `company_audit_events` using the primary-key idempotency boundary.
+- Added `appendAuditEvent` to the Render state API client and a fail-closed `createStateApiAuditWriter` adapter. Execution composition now uses this adapter by default when no explicit trusted audit callback is supplied.
+- Added SQLite-backed request tests for duplicate/concurrent ingestion and secret redaction, plus client and adapter tests.
+- The worker still does not instantiate an execution factory by default. This integration makes the trusted audit path available when the separately provisioned execution dependencies are supplied; it does not activate agents.
+- Migration `0010_company_audit_events.sql` remains unapplied to production D1. The new route will fail closed until the migration is applied in an explicitly approved environment.
+- No Render environment variables, Cloudflare production resources, production D1 schema, deployments, or agent activation were changed.
