@@ -861,24 +861,34 @@
       return null;
     }
 
+    const wasCollapsed = existing ? existing.dataset.collapsed === "true" : false;
     const panel = existing || document.createElement("section");
     panel.className = "github-activity";
     panel.setAttribute("aria-label", "Task activity");
     panel.setAttribute("aria-live", "polite");
+    panel.dataset.collapsed = String(wasCollapsed);
     panel.replaceChildren();
 
     const heading = document.createElement("div");
     heading.className = "github-activity-heading";
-    const statuses = items.map((item) => item.status);
-    const overallStatus = statuses.includes("running")
-      ? "running"
-      : statuses.includes("waiting")
-        ? "waiting"
-        : statuses.includes("error")
-          ? "error"
-          : "done";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "github-activity-collapse";
+    toggle.textContent = wasCollapsed ? "▸" : "▾";
+    toggle.setAttribute("aria-label", wasCollapsed ? "Expand activity details" : "Collapse activity details");
+    toggle.setAttribute("aria-expanded", String(!wasCollapsed));
+    toggle.addEventListener("click", () => {
+      const collapsed = panel.dataset.collapsed !== "true";
+      panel.dataset.collapsed = String(collapsed);
+      list.hidden = collapsed;
+      toggle.textContent = collapsed ? "▸" : "▾";
+      toggle.setAttribute("aria-label", collapsed ? "Expand activity details" : "Collapse activity details");
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+    });
+    heading.appendChild(toggle);
     const list = document.createElement("div");
     list.className = "github-activity-list";
+    list.hidden = wasCollapsed;
     items.forEach((item) => {
       const actionText = item.action;
       const isGithub = /github|repository|commit|pull request|file/i.test(`${actionText} ${item.detail} ${item.tool || ""}`);
