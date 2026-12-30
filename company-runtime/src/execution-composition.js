@@ -45,13 +45,23 @@ export async function createCompanyExecutionService({
   // configuration sanity check, not a substitute for OS/container isolation.
   const roots = new Map();
   for (const agent of COMPANY_AGENTS) {
-    const configured = await workspaceRootForAgent(agent.id);
-    if (typeof configured !== "string" || !path.isAbsolute(configured)) {
-      throw new Error(`Workspace for ${agent.id} must be an absolute provisioned path.`);
+    const provisioned = await workspaceRootForAgent(agent.id);
+    if (!provisioned || typeof provisioned !== "object" ||
+        provisioned.sourceBranch !== "company-runtime-integration" ||
+        typeof provisioned.root !== "string" || !path.isAbsolute(provisioned.root)) {
+      throw new Error(`Workspace for ${agent.id} must be a snapshot of company-runtime-integration; main and other branches are forbidden.`);
     }
+    const configured = provisioned.root;
     const info = await lstat(configured);
     if (info.isSymbolicLink() || !info.isDirectory()) {
       throw new Error(`Workspace for ${agent.id} must be a real directory, not a symlink.`);
+    }
+    const gitMetadata = path.join(configured, ".git");
+    try {
+      await lstat(gitMetadata);
+      throw new Error(`Workspace for ${agent.id} must not contain Git metadata or branch access.`);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
     }
     roots.set(agent.id, await realpath(configured));
   }
