@@ -115,11 +115,13 @@ Migration `0007_company_tasks.sql` adds the durable task and dependency tables. 
 - `POST /api/company/state/workdays/:workday_id/tasks` — create an assigned task with priority, retry limit, stable idempotency key, and optional dependencies.
 - `GET /api/company/state/workdays/:workday_id/tasks` — list tasks in priority/creation order.
 - `POST /api/company/state/tasks/claim` — atomically claim a queued task (or reclaim an expired lease) for its assigned active agent, only when all dependencies are completed.
-- `POST /api/company/state/tasks/:task_id/finish` — finish a claimed task as completed or failed, provided the caller still owns an unexpired lease.
+- `POST /api/company/state/tasks/:task_id/finish` — complete a task or record a failed attempt, provided the caller still owns an unexpired lease.
 
-Task IDs are unique, and task creation is idempotent within a workday. Dependencies may reference only tasks already created in the same workday, which prevents new dependency cycles. Task leases prevent two workers from owning the same attempt at once. A failed task is terminal in this initial schema; retry policy and explicit requeue behavior need to be designed before production use.
+Migration `0008_company_task_retries.sql` adds durable `next_attempt_at` scheduling. Failed attempts are requeued while `attempt_count < max_attempts`, with exponential delays starting at 30 seconds and capped at 15 minutes. Claims are rejected until the scheduled retry time. Once the attempt limit is reached, the task becomes terminally failed. The finish response reports the actual persisted status and retry time; the task runner distinguishes `retry_queued` from terminal failure.
 
-The current background worker processes shutdown-review jobs only. It does **not** yet claim or execute these coding tasks. Real agent execution still needs a constrained workspace/tool runner, per-agent model instructions and context, safe Git operations, test execution, review/approval gates, and backend-only audit logging. Never pass Gemini, GitHub, Render, or state API credentials to an agent model or task process. Apply migration 0007 and complete the execution/security review before connecting task execution to Render; no production migration or deployment is implied by this documentation.
+Task IDs are unique, and task creation is idempotent within a workday. Dependencies may reference only tasks already created in the same workday, which prevents new dependency cycles. Task leases prevent two workers from owning the same attempt at once.
+
+The current background worker processes shutdown-review jobs only. It does **not** yet claim or execute these coding tasks. Real agent execution still needs a constrained workspace/tool runner, per-agent model instructions and context, safe Git operations, test execution, review/approval gates, and backend-only audit logging. Never pass Gemini, GitHub, Render, or state API credentials to an agent model or task process. Apply migrations 0007 and 0008 and complete the execution/security review before connecting task execution to Render; no production migration or deployment is implied by this documentation.
 
 
 ## Lease-safe agent task runner boundary
