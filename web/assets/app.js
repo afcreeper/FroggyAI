@@ -2292,3 +2292,5 @@
     unlock();
   }
 })();
+
+// SVG preview renderer deployment trigger.
