@@ -122,11 +122,11 @@ export function createCompanyStateClient({
       `/api/company/state/jobs/${encodeURIComponent(jobId)}/renew`,
       { method: "POST", body: { worker_id: workerId, now, lease_seconds: leaseSeconds } }
     ),
-    completeJob: (jobId, { workerId, rescheduleAt } = {}) => request(
+    completeJob: (jobId, { workerId, rescheduleAt, now = new Date().toISOString() } = {}) => request(
       `/api/company/state/jobs/${encodeURIComponent(jobId)}/complete`,
       {
         method: "POST",
-        body: { worker_id: workerId, ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}) }
+        body: { worker_id: workerId, now, ...(rescheduleAt ? { reschedule_at: rescheduleAt } : {}) }
       }
     )
   });
