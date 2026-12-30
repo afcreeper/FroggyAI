@@ -869,10 +869,6 @@
 
     const heading = document.createElement("div");
     heading.className = "github-activity-heading";
-    const headingTitle = document.createElement("strong");
-    headingTitle.className = "github-activity-title";
-    headingTitle.textContent = "Actions";
-
     const statuses = items.map((item) => item.status);
     const overallStatus = statuses.includes("running")
       ? "running"
@@ -888,10 +884,10 @@
       : overallStatus === "waiting"
         ? "Waiting"
         : overallStatus === "error"
-          ? "Needs attention"
+          ? "Failed"
           : "Completed";
 
-    heading.append(headingTitle, statusLabel);
+    heading.append(statusLabel);
 
     const list = document.createElement("div");
     list.className = "github-activity-list";
