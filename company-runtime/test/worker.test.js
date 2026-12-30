@@ -301,3 +301,64 @@ test("background worker refuses factory-based execution without an approved sour
     /COMPANY_SOURCE_COMMIT_SHA/
   );
 });
+
+
+test("background worker disposes factory-managed workspaces when a workday becomes ineligible", async () => {
+  const { runCompanyWorker } = await import("../src/worker.js");
+  let stop = false;
+  let reads = 0;
+  let disposed = 0;
+  let factoryCalls = 0;
+  await runCompanyWorker({
+    env: {
+      GEMINI_API_KEY: "test-key",
+      COMPANY_STATE_API_URL: "https://state.example",
+      COMPANY_STATE_API_TOKEN: "test-token",
+      COMPANY_SOURCE_COMMIT_SHA: "b".repeat(40)
+    },
+    state: {
+      async getWorkday() {
+        reads += 1;
+        return reads === 1
+          ? { status: "active", decision: "approved" }
+          : { status: "active", decision: "approved", shutdown_started_at: "2026-12-30T12:00:00.000Z" };
+      },
+      async claimJob() { return { job: null }; }
+    },
+    executionServiceFactory: async () => {
+      factoryCalls += 1;
+      return { async processTask() {}, async dispose() { disposed += 1; } };
+    },
+    shouldStop: () => stop,
+    sleep: async () => { if (reads >= 2) stop = true; },
+    log: () => {}
+  });
+  assert.equal(factoryCalls, 1);
+  assert.equal(disposed, 1);
+});
+
+test("background worker disposes factory-managed workspaces on graceful stop", async () => {
+  const { runCompanyWorker } = await import("../src/worker.js");
+  let stop = false;
+  let disposed = 0;
+  await runCompanyWorker({
+    env: {
+      GEMINI_API_KEY: "test-key",
+      COMPANY_STATE_API_URL: "https://state.example",
+      COMPANY_STATE_API_TOKEN: "test-token",
+      COMPANY_SOURCE_COMMIT_SHA: "b".repeat(40)
+    },
+    state: {
+      async getWorkday() { return { status: "active", decision: "approved" }; },
+      async claimJob() { return { job: null }; }
+    },
+    executionServiceFactory: async () => ({
+      async processTask() {},
+      async dispose() { disposed += 1; }
+    }),
+    shouldStop: () => stop,
+    sleep: async () => { stop = true; },
+    log: () => {}
+  });
+  assert.equal(disposed, 1);
+});
