@@ -83,13 +83,13 @@ export function createLogsBranchWriter({
     for (let attempt = 0; attempt < maxRetries; attempt += 1) {
       const current = await readLog(path);
       const content = current?.content || "";
-      const existing = content.split("\\n").filter(Boolean);
+      const existing = content.split("\n").filter(Boolean);
       if (existing.some((entry) => {
         try { return JSON.parse(entry).eventId === safe.eventId; } catch { return false; }
       })) {
         return { status: "duplicate", path, eventId: safe.eventId };
       }
-      const nextContent = content + (content && !content.endsWith("\\n") ? "\\n" : "") + line + "\\n";
+      const nextContent = content + (content && !content.endsWith("\n") ? "\n" : "") + line + "\n";
       if (Buffer.byteLength(nextContent, "utf8") > MAX_LOG_BYTES) {
         throw new RangeError("Daily audit log reached its size limit; rotate the archive before retrying.");
       }
