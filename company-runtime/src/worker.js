@@ -89,26 +89,28 @@ export async function runCompanyWorker({
   let activeExecutionWorkdayId = null;
   while (!shouldStop()) {
     try {
-      const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      const workday = await state.getWorkday(workdayId).catch((error) => {
-        if (error?.status === 404) return null;
-        throw error;
-      });
-      if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at) {
-        if (executionServiceFactory && activeExecutionWorkdayId !== workdayId) {
-          activeExecutionService = await executionServiceFactory({ env, state, workdayId });
-          if (!activeExecutionService || typeof activeExecutionService.processTask !== "function") {
-            throw new TypeError("Execution factory did not return a trusted task execution service.");
+      if (executionServiceFactory || activeExecutionService) {
+        const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const workday = await state.getWorkday(workdayId).catch((error) => {
+          if (error?.status === 404) return null;
+          throw error;
+        });
+        if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at) {
+          if (executionServiceFactory && activeExecutionWorkdayId !== workdayId) {
+            activeExecutionService = await executionServiceFactory({ env, state, workdayId });
+            if (!activeExecutionService || typeof activeExecutionService.processTask !== "function") {
+              throw new TypeError("Execution factory did not return a trusted task execution service.");
+            }
+            activeExecutionWorkdayId = workdayId;
+            log(`Trusted agent execution dependencies are ready for workday ${workdayId}.`);
           }
-          activeExecutionWorkdayId = workdayId;
-          log(`Trusted agent execution dependencies are ready for workday ${workdayId}.`);
-        }
-        if (activeExecutionService) {
-          const taskResults = await processPendingAgentTasks({
-            state, executionService: activeExecutionService, workdayId, workerId, log
-          });
-          if (taskResults.some((item) => ["completed", "failed", "error", "retry_queued"].includes(item.status))) {
-            log(`Processed ${taskResults.length} eligible Company task(s).`);
+          if (activeExecutionService) {
+            const taskResults = await processPendingAgentTasks({
+              state, executionService: activeExecutionService, workdayId, workerId, log
+            });
+            if (taskResults.some((item) => ["completed", "failed", "error", "retry_queued"].includes(item.status))) {
+              log(`Processed ${taskResults.length} eligible Company task(s).`);
+            }
           }
         }
       }
