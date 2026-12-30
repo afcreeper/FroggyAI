@@ -1077,27 +1077,43 @@
   const messageInput = $("#message-input");
   const slashCommandMenu = $("#slash-command-menu");
   const githubCommandOption = $("#github-command-option");
+  const searchCommandOption = $("#search-command-option");
   const activeToolRow = $("#active-tool-row");
+  const activeSearchChip = $("#active-search-chip");
   const removeGithubTool = $("#remove-github-tool");
+  const removeSearchTool = $("#remove-search-tool");
   function syncGithubMention() {
     const value = messageInput.value;
     const githubActive = /^\/github(?:\s|$)/i.test(value);
-    const partial = /^\/(?:g(?:i(?:t(?:h(?:u(?:b)?)?)?)?)?)?$/i.test(value);
-    activeToolRow.classList.toggle("hidden", !githubActive);
-    slashCommandMenu.classList.toggle("hidden", !partial || githubActive);
+    const searchActive = /^\/search(?:\s|$)/i.test(value);
+    const partial = /^\/(?:g(?:i(?:t(?:h(?:u(?:b)?)?)?)?)?|s(?:e(?:a(?:r(?:c(?:h)?)?)?)?)?)?$/i.test(value);
+    activeToolRow.classList.toggle("hidden", !githubActive && !searchActive);
+    activeSearchChip.classList.toggle("hidden", !searchActive);
+    removeSearchTool.classList.toggle("hidden", !searchActive);
+    slashCommandMenu.classList.toggle("hidden", !partial || githubActive || searchActive);
   }
-  githubCommandOption.addEventListener("mousedown", (event) => event.preventDefault());
-  githubCommandOption.addEventListener("click", () => {
+  function selectComposerTool(tool) {
     const value = messageInput.value;
-    messageInput.value = /^\/g/i.test(value) ? value.replace(/^\/[^\s]*/i, "/github ") : "/github ";
+    const match = value.match(/^\/[^\s]*/);
+    const prefix = tool === "search" ? "/search " : "/github ";
+    messageInput.value = match ? prefix + value.slice(match[0].length).replace(/^\s*/, "") : prefix;
     if (!messageInput.value.endsWith(" ")) messageInput.value += " ";
     syncGithubMention();
     resizePrompt();
     messageInput.focus();
     messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
-  });
+  }
+  [githubCommandOption, searchCommandOption].forEach((option) => option.addEventListener("mousedown", (event) => event.preventDefault()));
+  githubCommandOption.addEventListener("click", () => selectComposerTool("github"));
+  searchCommandOption.addEventListener("click", () => selectComposerTool("search"));
   removeGithubTool.addEventListener("click", () => {
     messageInput.value = messageInput.value.replace(/^\/github\s*/i, "");
+    syncGithubMention();
+    resizePrompt();
+    messageInput.focus();
+  });
+  removeSearchTool.addEventListener("click", () => {
+    messageInput.value = messageInput.value.replace(/^\/search\s*/i, "");
     syncGithubMention();
     resizePrompt();
     messageInput.focus();
@@ -1111,7 +1127,8 @@
     }
     if (e.key === "Enter" && !slashCommandMenu.classList.contains("hidden")) {
       e.preventDefault();
-      githubCommandOption.click();
+      const value = messageInput.value.toLowerCase();
+      (value.startsWith('/s') ? searchCommandOption : githubCommandOption).click();
       return;
     }
     if (e.key !== "Enter") return;
