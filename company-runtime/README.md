@@ -144,3 +144,12 @@ Patch proposals are sent to an injected backend proposal store. The diff operati
 Test execution is deliberately delegated to an injected `sandboxRunner.runTests` implementation with a fixed timeout. The provider never spawns a process itself and does not pass environment variables or credentials to the runner. Before enabling it, the sandbox implementation must enforce process/container isolation, read-only access to runtime secrets, resource limits, network policy, and a minimal environment. A normal child process in the Render service is not an acceptable sandbox.
 
 The provider is still an integration boundary: no production workspace roots, proposal store, or sandbox runner are configured, and it is not connected to the background worker or task runner. No coding agents are running.
+
+
+## Agent role profiles and permission defaults
+
+`src/agent-profiles.js` defines the fifteen execution-agent profiles from the company roster. Arthur is the strategic director, Elena is the operations manager, Silas is the architect, Kael is security lead, Mira is DevOps lead, Jax is performance lead, Lyra is QA lead, and Pip, Dot, Ren, Finn, Kai, Neo, Sol, and Lux are implementation agents.
+
+Profiles provide role objectives, responsibilities, and default repository-tool permissions. The security and QA leads are review-oriented and cannot propose patches by default. Implementation agents can propose patches and run the approved test command. These are default permissions only: the host executor must enforce the profile allowlist on every tool call and must never trust a model-generated role or permission claim. Management profiles are coordination/review roles and do not receive patch-writing permissions by default.
+
+The profiles are configuration, not running agents. No Gemini agent loop, live workspace provisioning, sandbox runner, or task-worker integration is enabled by this change.
