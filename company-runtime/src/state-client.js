@@ -85,6 +85,17 @@ export function createCompanyStateClient({
         idempotencyKey: `agent-transition:${workdayId}:${agentId}:${status}`
       }
     ),
+    appendAuditEvent: (event) => request("/api/company/state/audit-events", {
+      method: "POST",
+      body: {
+        event_id: event.eventId,
+        workday_id: event.workdayId || null,
+        event_type: event.event,
+        agent_id: event.agentId,
+        payload: event
+      },
+      idempotencyKey: event.eventId
+    }),
     appendEvent: (workdayId, event, lease) => request(
       `/api/company/state/workdays/${encodeURIComponent(workdayId)}/events`,
       {
