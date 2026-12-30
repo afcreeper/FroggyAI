@@ -407,7 +407,8 @@
         const headerActions = document.createElement("div");
         headerActions.className = "code-header-actions";
 
-        const isSvgCode = lang.toLowerCase() === "svg" || /^\\s*<svg(?:\\s|>)/i.test(codeText);\n        if (isSvgCode) {
+        const isSvgCode = lang.toLowerCase() === "svg" || /^\uFEFF?\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg(?:\s|>)/i.test(codeText);
+        if (isSvgCode) {
           wrapper.classList.add("svg-code-block");
           const tabs = document.createElement("div");
           tabs.className = "svg-code-tabs";
@@ -445,7 +446,7 @@
 
           function renderSvgPreview() {
             const source = editor.value.trim();
-            if (!/^<svg(?:\s|>)/i.test(source) || !/<\/svg>\s*$/i.test(source)) {
+            if (!source) {
               preview.replaceChildren();
               preview.dataset.error = "Enter a complete SVG document to see its preview.";
               return;
