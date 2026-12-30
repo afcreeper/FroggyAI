@@ -246,3 +246,38 @@ test("background worker leaves agent task execution disabled without trusted dep
   });
   assert.ok(logs.some((message) => message.includes("execution is disabled")));
 });
+
+
+test("background worker constructs a workday-scoped execution service through the trusted factory", async () => {
+  const { runCompanyWorker } = await import("../src/worker.js");
+  const seen = [];
+  let stop = false;
+  await runCompanyWorker({
+    env: {
+      GEMINI_API_KEY: "test-key",
+      COMPANY_STATE_API_URL: "https://state.example",
+      COMPANY_STATE_API_TOKEN: "test-token"
+    },
+    state: {
+      async getWorkday(id) {
+        assert.match(id, /^\\d{4}-\\d{2}-\\d{2}$/);
+        return { status: "active", decision: "approved" };
+      },
+      async listTasks() {
+        return { tasks: [{ task_id: "task-factory", assigned_agent_id: "S1", status: "queued" }] };
+      },
+      async claimJob() { return { job: null }; }
+    },
+    executionServiceFactory: async ({ workdayId }) => {
+      seen.push(["factory", workdayId]);
+      return { async processTask(args) { seen.push(["task", args]); return { status: "completed" }; } };
+    },
+    workerId: "factory-worker",
+    shouldStop: () => stop,
+    sleep: async () => { stop = true; },
+    log: () => {}
+  });
+  assert.equal(seen[0][0], "factory");
+  assert.equal(seen[1][0], "task");
+  assert.equal(seen[1][1].agentId, "S1");
+});
