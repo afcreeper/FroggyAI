@@ -75,6 +75,9 @@ export async function runCompanyWorker({
   }
 
   log("The Pond background worker started.");
+  if (!executionService) {
+    log("Agent task execution is disabled: trusted execution dependencies are not provisioned.");
+  }
   while (!shouldStop()) {
     try {
       if (executionService) {
