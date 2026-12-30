@@ -362,3 +362,10 @@ The GitHub logs storage adapter no longer treats a Contents API create/update re
 Tests were updated to exercise the atomic backend contract, initial file creation, update CAS, conflicts, missing-file races, and rejection of clients without the atomic capability.
 
 **Important limitation:** the adapter cannot prove that an injected implementation truly provides atomicity. No production atomic backend has been provisioned or independently tested, and the `logs` branch remains unprotected. This change intentionally makes the current ordinary GitHub Contents API integration fail closed rather than claiming an unsupported guarantee. The logs archive remains **BLOCKED** until a trusted backend and GitHub-side access controls are established and tested under concurrent writers. No production systems were changed and no agents were activated.
+
+
+## Remediation update — D1 canonical audit event store
+
+Added migration `0010_company_audit_events.sql` and a backend-only D1 audit writer. Each event is inserted under a stable primary-key `event_id`; the database uniqueness constraint is the cross-process idempotency boundary, and duplicate inserts are reported separately from new appends. The writer validates event IDs and agent IDs, bounds payload size, redacts common credential patterns, and fails closed when D1 does not return a verifiable change count.
+
+The D1 writer is currently an independently tested component. It has **not** yet been wired into the production worker composition, and migration 0010 has **not** been applied to production. The GitHub logs adapter remains present but is no longer considered a proven atomic backend. The next integration step is to route trusted runtime audit events through D1 and verify transaction, retention, access-control, and concurrent-write behavior using a disposable D1 environment. No production systems were changed and no agents were activated.
