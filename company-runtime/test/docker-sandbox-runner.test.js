@@ -107,3 +107,38 @@ test("rejects a symlink workspace root before resolving it", async (t) => {
   }), /real directory/);
   assert.equal(fake.calls.length, 0);
 });
+
+test("cancellation requests daemon-confirmed removal of the named container", async (t) => {
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "pond-docker-cancel-"));
+  await fs.mkdir(path.join(root, "company-runtime"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+  const calls = [];
+  const spawn = (binary, args) => {
+    calls.push({ binary, args });
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.killed = false;
+    child.kill = () => { child.killed = true; return true; };
+    if (args[0] === "rm") queueMicrotask(() => child.emit("close", 0, null));
+    return child;
+  };
+  const controller = new AbortController();
+  const runner = createDockerSandboxRunner({ image, spawn, timeoutMs: 5_000 });
+  const pending = runner.runTests({
+    agentId: "J1", workspaceRoot: root, workspace: "company-runtime",
+    command: "npm test", signal: controller.signal
+  });
+  await new Promise((done) => setImmediate(done));
+  controller.abort(new Error("test cancellation"));
+  await assert.rejects(pending, /test cancellation/);
+  const run = calls.find((call) => call.args[0] === "run");
+  const removal = calls.find((call) => call.args[0] === "rm");
+  assert.ok(run.args.some((arg) => arg.startsWith("--name=pond-agent-")));
+  assert.deepEqual(removal.args.slice(0, 2), ["rm", "--force"]);
+  assert.equal(removal.args[2], run.args.find((arg) => arg.startsWith("--name=")).slice(7));
+});
