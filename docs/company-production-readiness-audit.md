@@ -307,3 +307,12 @@ Added `company-runtime/src/agent-workspace-provisioner.js` to create 15 independ
 The source branch and commit metadata are trusted inputs from the build/deployment controller; they are not cryptographic proof of provenance. Production must supply a snapshot built from the exact integration commit by a trusted CI/deployment process. The module's filesystem separation is not OS/container isolation. The agent execution composition still requires a separately verified sandbox runner and protected audit backend, and the Render worker executable does not yet provision these dependencies.
 
 Tests cover all 15 distinct roots, branch rejection, Git/secret-file rejection, symlink rejection, overlap rejection, unknown agent rejection, and cleanup. This is a partial implementation and does not authorize agent activation or close the real-execution P1.
+
+
+## Remediation update — Docker-backed sandbox runner (in progress)
+
+Added `company-runtime/src/docker-sandbox-runner.js` as a host-side Docker adapter for the two exact approved test targets. It requires a SHA-256-pinned image, invokes Docker without a shell, runs only the fixed `npm test` command, and configures containers with no network, read-only root filesystem and workspace mount, dropped Linux capabilities, no-new-privileges, an unprivileged UID, bounded memory/CPU/PIDs, a bounded timeout, and capped output. The runner does not pass the Render process environment into the container.
+
+Unit tests use a mocked process launcher to verify command allowlisting and container flags. These tests do not prove that a real Docker daemon, host kernel, runtime configuration, or Render environment enforces the isolation policy.
+
+**Status: adapter implementation only.** The Render worker does not yet instantiate this runner, no approved pinned image has been selected or built, and Docker availability / daemon hardening on the target host has not been verified. The `isolationVerified` property is an adapter policy attestation, not a hardware-backed or independent proof of isolation. Do not enable agent execution or mark P1 complete until the runner is exercised in a dedicated hardened host, adversarial isolation tests pass, and lease-loss cancellation is verified end-to-end. No deployment, agent activation, or production configuration changes were performed.
