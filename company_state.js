@@ -1370,12 +1370,55 @@ async function completePatchPromotion(db, proposalId, data) {
   return json({ proposal: (await hydratePatchProposal(db, proposalId)).formatted });
 }
 
+async function appendCanonicalAuditEvent(db, data) {
+  if (!validId(data.event_id, 180) || !/^[a-z][a-z0-9_]{1,63}$/.test(data.event_type || "") ||
+      !/^(?:M[12]|S[1-5]|J[1-8]|Tod|system)$/.test(data.agent_id || "")) {
+    return json({ error: "A valid audit event ID, type, and agent ID are required." }, 400);
+  }
+  const payload = data.payload && typeof data.payload === "object" && !Array.isArray(data.payload)
+    ? data.payload : {};
+  const redact = (value, depth = 0) => {
+    if (depth > 5) return "[MAX_DEPTH]";
+    if (typeof value === "string") return value
+      .replace(/(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,;]+/gi, "$1[REDACTED]")
+      .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\\s*[:=]\\s*)["']?[^\\s"'&,;]+/gi, "$1[REDACTED]")
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_GEMINI_KEY]")
+      .replace(/gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]");
+    if (value === null || typeof value === "boolean" || typeof value === "number") return value;
+    if (Array.isArray(value)) return value.slice(0, 200).map((item) => redact(item, depth + 1));
+    if (value && typeof value === "object") {
+      const output = {};
+      for (const [key, item] of Object.entries(value).slice(0, 100)) {
+        output[key] = /^(?:api[_-]?key|token|authorization|password|secret|credential|cookie|private_key)$/i.test(key)
+          ? "[REDACTED]" : redact(item, depth + 1);
+      }
+      return output;
+    }
+    return String(value);
+  };
+  const safePayload = JSON.stringify(redact(payload));
+  if (new TextEncoder().encode(safePayload).byteLength > 64 * 1024) {
+    return json({ error: "Audit payload exceeds the maximum allowed size." }, 413);
+  }
+  const workdayId = data.workday_id == null ? null : data.workday_id;
+  if (workdayId !== null && !validWorkdayId(workdayId)) return json({ error: "Invalid audit workday_id." }, 400);
+  const result = await db.prepare(
+    "INSERT INTO company_audit_events (event_id, workday_id, event_type, agent_id, payload_json, event_date) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+  ).bind(data.event_id, workdayId, data.event_type, data.agent_id, safePayload, new Date().toISOString().slice(0, 10)).run();
+  if (result.meta?.changes === 1) return json({ stored: true, inserted: true, event_id: data.event_id });
+  if (result.meta?.changes === 0) return json({ stored: true, inserted: false, event_id: data.event_id });
+  return json({ error: "D1 audit insert could not be verified." }, 500);
+}
+
 export async function handleCompanyStateRequest(request, env, url) {
   if (!env.DB) return json({ error: "Durable D1 database binding is unavailable." }, 503);
   if (!env.COMPANY_STATE_API_TOKEN) return json({ error: "Company state API is not configured." }, 503);
   if (!safeEqual(readBearer(request), env.COMPANY_STATE_API_TOKEN)) return json({ error: "Unauthorized." }, 401);
 
   try {
+    if (url.pathname === "/api/company/state/audit-events" && request.method === "POST") {
+      return await appendCanonicalAuditEvent(env.DB, await readJson(request, 80 * 1024));
+    }
     const base = "/api/company/state/workdays";
     if (url.pathname === base && request.method === "POST") {
       return await createWorkday(env.DB, await readJson(request));
