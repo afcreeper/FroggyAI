@@ -71,6 +71,8 @@ export function createAgentWorkspaceProvisioner({
   let provisioning = null;
 
   async function provision() {
+    const sourceInputInfo = await lstat(sourceSnapshotRoot);
+    if (sourceInputInfo.isSymbolicLink()) throw new Error("Trusted source snapshot cannot be a symbolic link.");
     const source = await realpath(sourceSnapshotRoot);
     const sourceInfo = await lstat(source);
     if (!sourceInfo.isDirectory() || sourceInfo.isSymbolicLink()) {
@@ -86,7 +88,6 @@ export function createAgentWorkspaceProvisioner({
     await inspectTree(source, { maxEntries });
     const sessionRoot = await mkdtemp(path.join(base, "pond-workday-"));
     try {
-      await mkdir(sessionRoot, { mode: 0o700 });
       const roots = new Map();
       for (const agent of COMPANY_AGENTS) {
         const target = path.join(sessionRoot, agent.id);
@@ -133,7 +134,7 @@ export function createAgentWorkspaceProvisioner({
       if (!COMPANY_AGENTS.some((agent) => agent.id === agentId)) {
         throw new Error("Unknown Pond agent.");
       }
-      const session = await this.provisionAll();
+      const session = provisioned || await (provisioning || provision());
       return Object.freeze({
         root: session.roots.get(agentId),
         sourceBranch: session.sourceBranch,
