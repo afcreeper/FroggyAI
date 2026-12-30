@@ -56,3 +56,69 @@ test("Tod shutdown provider rejects invalid structured decisions", async () => {
     fetchImpl: async () => geminiResponse({ decision: "approved", reason: "wrong schema" })
   }), /did not match the required schema/);
 });
+
+import { requestTodTaskPlan } from "../src/gemini-boss.js";
+
+const testAgents = Array.from({ length: 15 }, (_, index) => ({
+  id: index < 2 ? `M${index + 1}` : index < 7 ? `S${index - 1}` : `J${index - 6}`,
+  name: `Agent ${index + 1}`,
+  role: "implementation",
+  objective: "Build and verify.",
+  responsibilities: ["implement"]
+}));
+
+test("Tod returns a validated dependency-aware plan for the complete roster", async () => {
+  let body;
+  const plan = await requestTodTaskPlan({
+    apiKey: "test-key",
+    workdayId: "2026-12-30",
+    objective: "Add retry monitoring",
+    agents: testAgents,
+    fetchImpl: async (_url, options) => {
+      body = JSON.parse(options.body);
+      return geminiResponse({
+        summary: "Add monitoring and verify it.",
+        tasks: [
+          {
+            local_id: "instrument",
+            title: "Add retry metrics",
+            description: "Add bounded retry counters.",
+            assigned_agent_id: "J1",
+            priority: 2,
+            max_attempts: 3,
+            depends_on: []
+          },
+          {
+            local_id: "verify",
+            title: "Verify retry metrics",
+            description: "Add tests for retry metrics.",
+            assigned_agent_id: "J2",
+            priority: 3,
+            max_attempts: 2,
+            depends_on: ["instrument"]
+          }
+        ]
+      });
+    }
+  });
+  assert.equal(plan.tasks.length, 2);
+  assert.deepEqual(plan.tasks[1].depends_on, ["instrument"]);
+  assert.equal(body.generationConfig.responseMimeType, "application/json");
+  assert.equal(body.contents[0].parts[0].text.includes("2026-12-30"), true);
+});
+
+test("Tod task planner rejects cyclic or unknown dependencies", async () => {
+  await assert.rejects(() => requestTodTaskPlan({
+    apiKey: "test-key",
+    workdayId: "2026-12-30",
+    objective: "Test",
+    agents: testAgents,
+    fetchImpl: async () => geminiResponse({
+      summary: "Bad plan",
+      tasks: [
+        { local_id: "a", title: "A", description: "", assigned_agent_id: "J1", priority: 2, max_attempts: 2, depends_on: ["b"] },
+        { local_id: "b", title: "B", description: "", assigned_agent_id: "J2", priority: 2, max_attempts: 2, depends_on: ["a"] }
+      ]
+    })
+  }), /dependency cycle/);
+});
