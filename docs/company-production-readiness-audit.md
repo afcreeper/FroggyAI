@@ -280,3 +280,12 @@ The in-memory `Map` in `company-runtime/src/patch-review.js` has been replaced w
 ## Scope and limitations
 
 This is a source/configuration audit of the audited branch commit and GitHub branch metadata. It is not a penetration test, production D1 inspection, live Render verification, live Gemini validation, or validation of an actual sandbox or GitHub App. No secrets were requested or exposed. No production systems were changed.
+
+
+## Remediation update — Execution composition root (in progress)
+
+A workday-scoped composition factory has been added in `company-runtime/src/execution-composition.js`. It composes the existing durable patch-review store, isolated workspace provider, repository tool adapter, Gemini agent executor, and lease-aware task runner into one execution service. The worker can now receive an `executionServiceFactory` and construct a fresh service for the active workday instead of requiring a manually injected static service.
+
+The factory fails closed unless all 15 agent workspace roots are provisioned as distinct, non-overlapping real directories, a sandbox runner explicitly attests `isolationVerified: true`, and an audit callback explicitly attests `failClosed: true`. These flags are configuration assertions supplied by trusted host adapters; they are **not** independent proof of container isolation or audit-store atomicity. The filesystem provider's path and symlink checks remain defense in depth, not an OS security boundary.
+
+**Current status: partial implementation only.** The Render worker executable does not yet provision these dependencies, no verified sandbox runner or protected audit backend is supplied by this repository, and no agents have been activated. The composition factory is tested with injected adapters; production infrastructure and adversarial isolation verification remain required. Do not mark the real-agent-execution P1 closed.
