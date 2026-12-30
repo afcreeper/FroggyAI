@@ -102,3 +102,26 @@ test("does not report a durable failure when failure persistence itself fails", 
   assert.deepEqual(result, { status: "failure_persistence_pending" });
   assert.equal(logs.some((message) => message.includes("lease will expire for recovery")), true);
 });
+
+test("reports a retryable task when the state API requeues a failed attempt", async () => {
+  const state = makeState({
+    async finishTask(taskId, input) {
+      this.calls.push(["finish", taskId, input]);
+      return {
+        finished: true, status: "queued", retryable: true,
+        next_attempt_at: "2026-12-30T08:00:30.000Z",
+        attempt_count: 1, max_attempts: 3
+      };
+    }
+  });
+  const result = await processAgentTask({
+    state, taskId: "task-retry", agentId: "J3", workerId: "worker-3",
+    executeTask: async () => { throw new Error("temporary provider issue"); }
+  });
+  assert.deepEqual(result, {
+    status: "retry_queued",
+    nextAttemptAt: "2026-12-30T08:00:30.000Z",
+    attemptCount: 1,
+    maxAttempts: 3
+  });
+});
