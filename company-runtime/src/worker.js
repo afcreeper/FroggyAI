@@ -81,6 +81,9 @@ export async function runCompanyWorker({
   if (executionServiceFactory !== null && typeof executionServiceFactory !== "function") {
     throw new TypeError("executionServiceFactory must be a trusted function.");
   }
+  if (executionServiceFactory && !/^[0-9a-f]{40}$/i.test(env.COMPANY_SOURCE_COMMIT_SHA || "")) {
+    throw new TypeError("COMPANY_SOURCE_COMMIT_SHA must identify the exact approved integration snapshot before agent execution can be composed.");
+  }
 
   log("The Pond background worker started.");
   if (!executionService && !executionServiceFactory) {
@@ -98,7 +101,10 @@ export async function runCompanyWorker({
         });
         if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at) {
           if (executionServiceFactory && activeExecutionWorkdayId !== workdayId) {
-            activeExecutionService = await executionServiceFactory({ env, state, workdayId });
+            activeExecutionService = await executionServiceFactory({
+              env, state, workdayId,
+              expectedSourceCommitSha: env.COMPANY_SOURCE_COMMIT_SHA.toLowerCase()
+            });
             if (!activeExecutionService || typeof activeExecutionService.processTask !== "function") {
               throw new TypeError("Execution factory did not return a trusted task execution service.");
             }
