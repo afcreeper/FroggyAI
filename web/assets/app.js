@@ -445,7 +445,7 @@
 
           function renderSvgPreview() {
             const source = editor.value.trim();
-            if (!/^<svg(?:\\s|>)/i.test(source) || !/<\\/svg>\\s*$/i.test(source)) {
+            if (!/^<svg(?:\s|>)/i.test(source) || !/<\/svg>\s*$/i.test(source)) {
               preview.replaceChildren();
               preview.dataset.error = "Enter a complete SVG document to see its preview.";
               return;
@@ -470,13 +470,13 @@
                   } else if ((name === "href" || name.endsWith(":href")) && value && !value.startsWith("#")) {
                     node.removeAttribute(attribute.name);
                   } else if ((name === "style" || name === "filter" || name === "fill" || name === "stroke" || name === "clip-path" || name === "mask") &&
-                    /url\\(\\s*(['"]?)(?!#)[^)]/i.test(value)) {
+                    /url\(\s*(['"]?)(?!#)[^)]/i.test(value)) {
                     node.removeAttribute(attribute.name);
                   }
                 });
               });
               svg.querySelectorAll("style").forEach((styleNode) => {
-                if (/@import|url\\(\\s*(['"]?)(?!#)/i.test(styleNode.textContent || "")) styleNode.remove();
+                if (/@import|url\(\s*(['"]?)(?!#)/i.test(styleNode.textContent || "")) styleNode.remove();
               });
 
               const rendered = document.importNode(svg, true);
