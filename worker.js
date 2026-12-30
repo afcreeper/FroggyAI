@@ -56,7 +56,17 @@ function extractMessageText(content){
  }
  return "";
 }
-function shouldAutoSearchWeb(message){\n const text=String(message||"").trim();\n if(text.length<4)return false;\n if(/\\b(?:open|read|fetch|summari[sz]e)\\b.{0,80}https?:\\/\\//i.test(text))return false;\n if(/^search:\\s*/i.test(text))return true;\n const explicit=/\\b(search the web|search the internet|search for|look up|browse for)\\b/i;\n const reddit=/\\b(reddit|reddit post|reddit thread|forum post|discussion thread)\\b/i;\n const fresh=/\\b(latest|newest|recent|current|right now|today|this week|breaking news|updates|trending|what are people saying)\\b/i;\n return explicit.test(text)||(reddit.test(text)&&/\\b(find|show|give|get|look|search|post|thread|comments?)\\b/i.test(text))||fresh.test(text);\n}\nfunction normalizeChatMessages(rawMessages){
+function shouldAutoSearchWeb(message){
+ const text=String(message||"").trim();
+ if(text.length<4)return false;
+ if(/\b(?:open|read|fetch|summari[sz]e)\b.{0,80}https?:\/\//i.test(text))return false;
+ if(/^search:\s*/i.test(text))return true;
+ const explicit=/\b(search the web|search the internet|search for|look up|browse for)\b/i;
+ const reddit=/\b(reddit|reddit post|reddit thread|forum post|discussion thread)\b/i;
+ const fresh=/\b(latest|newest|recent|current|right now|today|this week|breaking news|updates|trending|what are people saying)\b/i;
+ return explicit.test(text)||(reddit.test(text)&&/\b(find|show|give|get|look|search|post|thread|comments?)\b/i.test(text))||fresh.test(text);
+}
+function normalizeChatMessages(rawMessages){
  if(!Array.isArray(rawMessages)||!rawMessages.length){
   return {ok:false,error:"Please send a message."};
  }
