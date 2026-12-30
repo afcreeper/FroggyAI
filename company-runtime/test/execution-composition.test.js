@@ -116,7 +116,8 @@ test("composition root provisions the 15 integration-only workspaces through the
   });
   const service = await createCompanyExecutionService({
     ...dependencies(new Map()),
-    workspaceProvisioner
+    workspaceRootForAgent: undefined,
+    workspaceProvisioner: provisioner
   });
   assert.equal(typeof service.processTask, "function");
   assert.equal(typeof service.dispose, "function");
