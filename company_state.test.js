@@ -293,6 +293,7 @@ test("workday activation and five-hour review scheduling use one atomic D1 batch
         },
         async all() {
           if (sql.includes("SELECT agent_id")) return { results: [] };
+          if (sql.includes("FROM company_workday_breaks")) return { results: [] };
           throw new Error("Unexpected all query: " + sql);
         }
       };

@@ -22,6 +22,7 @@ on:
       - "migrations/0010_company_audit_events.sql"
       - "migrations/0011_company_logs_archive.sql"
       - "migrations/0012_company_console_roles.sql"
+      - "migrations/0013_company_breaks.sql"
       - ".github/workflows/company-runtime-tests.yml"
   pull_request:
     paths:

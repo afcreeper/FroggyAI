@@ -24,7 +24,8 @@ function createSqliteHarness() {
     "0006_company_shutdown_recovery.sql",
     "0007_company_tasks.sql",
     "0008_company_task_retries.sql",
-    "0009_company_patch_reviews.sql"
+    "0009_company_patch_reviews.sql",
+    "0013_company_breaks.sql"
   ]) {
     sqlite.exec(readFileSync(new URL(`../../migrations/${file}`, import.meta.url), "utf8"));
   }

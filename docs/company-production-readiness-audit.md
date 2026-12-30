@@ -483,3 +483,44 @@ Engineering integration in the repository is complete and verified against dispo
 5. **Duration policy conflict unresolved:** requested 1-hour controlled test conflicts with `MINIMUM_WORK_DURATION_MS = 2h` in `company-runtime/src/workday-policy.js`. Preserved at 2 hours pending explicit policy authorization.
 
 No deployment, production D1 migration, production Render env var change, GitHub branch protection edit, `main` branch access, or real agent activation was performed.
+
+## Complete First Activation Update — Durable Break Lifecycle & Final Gate Check (2026-12-30)
+
+### Final Verdict: **NOT READY FOR FIRST ACTIVATION**
+
+The requested break lifecycle and active-working-time accounting are now implemented and verified against real disposable SQLite (`0002`, `0004`–`0013`). External infrastructure, GitHub permissions, live Gemini verification, and the 1h-vs-2h policy conflict remain open blockers. **Virtual mobile system remains POSTPONED** (zero files touched).
+
+### 1. Break lifecycle & active-time accounting implemented
+- **Migration `0013_company_breaks.sql`:**
+  - `company_workday_breaks` (`scheduled | entering | active | resuming | completed | cancelled`) with partial unique index `idx_company_workday_breaks_one_open` enforcing at most one open (`entering | active | resuming`) break per workday atomically in SQL.
+  - `company_agent_break_states` (`active | checkpointed | on_break | resumed`, `checkpoint_json`, `checkpointed_at`, `entered_break_at`, `resumed_at`).
+  - Leaves `company_agents.status` untouched (`'idle' | 'active'`) — zero table rebuilds.
+- **State API (`company_state.js`, `company-runtime/src/state-client.js`):**
+  - `getWorkday` now hydrates `breaks`, `active_break`, and `total_break_ms`.
+  - `claimCompanyTask` enforces `NOT EXISTS` open break (`entering | active | resuming`) atomically in D1 SQL so zero new tasks can start during breaks even under concurrent workers.
+  - Added routes: `POST /workdays/:id/breaks`, `POST .../begin`, `PUT .../agents/:agentId` (`action: checkpoint | pause | resume`, redacting secrets and stripping private reasoning in checkpoints), `POST .../activate`, `POST .../start-resume`, `POST .../complete`, `POST .../cancel`.
+  - Enforces **checkpoint-before-pause**, **sequential order `1..15`** on both pause and resume, and all-15 preconditions before `activate` or `complete`.
+- **Policy & orchestrators (`company-runtime/src/workday-policy.js`, `company-runtime/src/break-orchestrator.js`, `company-runtime/src/shutdown-orchestrator.js`):**
+  - `getWorkdayTiming` and `evaluateShutdownRequest` now subtract completed and ongoing break durations from `elapsedMs` (exposing `wallElapsedMs` and `totalBreakMs`), preserving the **2-hour minimum active working time** and **5-hour checkpoint**.
+  - `runShutdownSequence` refuses new shutdown requests during an open break (`break_in_progress`).
+  - Added restart-safe `scheduleBreakSequence`, `runBreakEntrySequence`, and `runBreakResumeSequence`.
+- **Worker, server, Console, & logs exporter (`company-runtime/src/worker.js`, `company-runtime/src/server.js`, `web/assets/company.js`, `company-runtime/src/logs-branch-writer.js`):**
+  - `worker.js` pauses task polling during breaks, recovers incomplete `entering` / `resuming` breaks after restart, and auto-resumes `active` breaks once `scheduled_end_at` passes.
+  - `server.js` exposes `breaks`, `active_break`, `total_break_ms`, and `recovery.break_in_progress` in `GET /api/company/console`, guards `POST /api/company/shutdown` precheck, and adds operator-RBAC routes `POST /api/company/breaks/{schedule,start,resume}` with durable audit events.
+  - `web/assets/company.js` shows excluded break duration and break-paused recovery status using pure DOM.
+  - `logs-branch-writer.js` `ALLOWED_EVENTS` now accepts `break_*` and `console_*` events so canonical D1 audit exports succeed cleanly into `logs/YYYY-MM-DD.jsonl`.
+
+### 2. Tests executed and actual results
+- **`npm --prefix company-runtime test`:** **159/159 passed** (0 failed, 0 skipped).
+- **`node --experimental-sqlite --experimental-default-type=module --test company_state.test.js company_state.sqlite.test.js`:** **40/40 passed** (0 failed, 0 skipped).
+- **New end-to-end break test (`company-runtime/test/breaks-lifecycle.test.js`):** verifies wake + 15 sequential activations, break scheduling, checkpoint-before-pause enforcement (`409`), sequential pause/resume enforcement (`409`), checkpoint secret/private-reasoning redaction, D1 task-claim blocking during breaks (`409`), worker task-polling halt during breaks, shutdown refusal during breaks (`break_in_progress`), simulated crash recovery mid-entry and mid-resume, **45-minute break excluded from 2-hour minimum** (2h 15m wall / 1h 30m active → `minimum_not_reached`; 2h 45m wall / 2h 00m active → allowed), and `logs-branch-writer` acceptance of `break_*` & `console_*` events.
+
+### 3. External blockers still open (unchanged — verified live)
+1. **Disposable Cloudflare D1 (`wrangler`) unavailable** in this VM (`NO_WRANGLER`); migrations `0004`–`0013` verified on Node 22 `node:sqlite`, **not** Miniflare/Cloudflare D1, and **not** applied to production `froggyai-memory`.
+2. **GitHub `logs` branch unprotected** (re-checked live: `{"name":"logs","protected":false,"sha":"37062a4677deef4c591e748be6a2846109a03b39"}`) and no least-privilege GitHub App exists to mirror finalized daily D1 archives to GitHub.
+3. **Target production hardened sandbox host** not provisioned (dev VM Docker `29.10.0` lacks AppArmor/SELinux; standard Render services do not run a hardened Docker daemon; no FroggyAI-approved sandbox image digest published).
+4. **Live Gemini execution key (`GEMINI_API_KEY`) and controlled staging environment** not configured (`COMPANY_EXECUTION_ENABLED` remains OFF).
+5. **Duration policy conflict preserved:** requested 1-hour test session conflicts with `MINIMUM_WORK_DURATION_MS = 2h`. Kept at 2 hours active working time pending explicit authorization.
+
+No deployment, production D1 migration, Render env var change, GitHub branch protection edit, `main` access, virtual mobile work, or real agent activation was performed.
+

@@ -22,7 +22,8 @@ function createDisposableD1() {
     "0007_company_tasks.sql",
     "0008_company_task_retries.sql",
     "0009_company_patch_reviews.sql",
-    "0010_company_audit_events.sql"
+    "0010_company_audit_events.sql",
+    "0013_company_breaks.sql"
   ]) {
     sqlite.exec(readFileSync(new URL(`../../migrations/${migration}`, import.meta.url), "utf8"));
   }

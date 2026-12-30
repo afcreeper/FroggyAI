@@ -28,6 +28,7 @@ function createD1() {
   sqlite.exec(readFileSync(new URL("./migrations/0010_company_audit_events.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0011_company_logs_archive.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("./migrations/0012_company_console_roles.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("./migrations/0013_company_breaks.sql", import.meta.url), "utf8"));
   const db = {
     prepare(sql) {
       let values = [];
