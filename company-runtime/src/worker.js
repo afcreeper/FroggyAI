@@ -9,23 +9,34 @@ const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
 
 export async function withLeaseHeartbeat({ state, jobId, workerId, work, intervalMs = 30_000, log = () => {} }) {
   let renewalInFlight = false;
+  let leaseLostError = null;
+  const assertLease = () => {
+    if (leaseLostError) throw leaseLostError;
+  };
   const timer = setInterval(async () => {
-    if (renewalInFlight) return;
+    if (renewalInFlight || leaseLostError) return;
     renewalInFlight = true;
     try {
-      await state.renewJobLease(jobId, { workerId, leaseSeconds: 120 });
+      const renewed = await state.renewJobLease(jobId, { workerId, leaseSeconds: 120 });
+      if (renewed?.renewed === false) throw new Error("Lease renewal was rejected.");
     } catch (error) {
-      log(`Could not renew Company job lease ${jobId}: ${error?.message || "unknown error"}`);
+      leaseLostError = new Error(`Company job lease lost for ${jobId}; refusing further side effects.`);
+      log(`Could not renew Company job lease ${jobId}; stopping leased work.`);
+      clearInterval(timer);
     } finally {
       renewalInFlight = false;
     }
   }, intervalMs);
   timer.unref?.();
   try {
-    return await work();
+    assertLease();
+    const result = await work({ assertLease });
+    assertLease();
+    return result;
   } finally {
     clearInterval(timer);
     while (renewalInFlight) await new Promise((resolve) => setTimeout(resolve, 10));
+    assertLease();
   }
 }
 
@@ -37,12 +48,13 @@ export async function processReviewJob({ state, job, workerId, decide, now = new
     state,
     jobId: job.job_id,
     workerId,
-    work: () => runShutdownSequence({
+    work: ({ assertLease }) => runShutdownSequence({
       state,
       workdayId: job.workday_id,
       decide,
       now,
-      reviewRequested: true
+      reviewRequested: true,
+      assertLease
     })
   });
 
@@ -52,7 +64,7 @@ export async function processReviewJob({ state, job, workerId, decide, now = new
   } else if (result.status === "minimum_not_reached" || result.status === "review_not_due") {
     rescheduleAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
   }
-  await state.completeJob(job.job_id, { workerId, rescheduleAt });
+  await state.completeJob(job.job_id, { workerId, rescheduleAt, now: new Date().toISOString() });
   return result;
 }
 
