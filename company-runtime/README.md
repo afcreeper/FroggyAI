@@ -196,3 +196,10 @@ The adapter and composed writer have mocked contract tests, including fixed-bran
 `src/agent-task-poller.js` adds a host-side poller for queued tasks in a specified workday. It lists durable task records, selects queued or running records (the state API decides whether a running lease is reclaimable), and delegates each attempt to the composed execution service using the task's assigned agent identity. It processes one task at a time and records an error result when execution or audit persistence fails; it does not mark a task complete itself.
 
 This poller is not yet connected to the Render worker loop. It requires an explicitly provisioned execution service, isolated workspaces, proposal storage, sandbox runner, and protected audit writer. The worker must not instantiate it with placeholder dependencies or treat an audit failure as a successful task. No coding agents are running as a result of this module.
+
+
+## Tod dependency-aware task planning (planning module implemented)
+
+`src/tod-task-planner.js` composes Tod's structured Gemini task-plan request with the durable Company state client. It supplies the complete 15-agent role roster and a bounded summary of existing work, validates task IDs, assignments, priorities, attempt limits, dependency references, and cycles, then persists tasks in topological dependency order. Each planned task uses a stable per-workday idempotency key, so a repeated plan submission does not intentionally create duplicate queue entries.
+
+This module only creates durable queued task records. It does not wake agents, run repository tools, approve code, or claim tasks were completed. It is not yet connected to a public API route or the Render worker loop; a trusted orchestration entry point and explicit workday objective are still required. Existing state API authorization and approved-active-workday checks remain authoritative.
