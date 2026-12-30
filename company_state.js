@@ -267,20 +267,22 @@ async function completeRuntimeJob(db, jobId, data) {
   if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
     return json({ error: "A valid worker_id is required." }, 400);
   }
+  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now))
+    ? new Date(data.now).toISOString() : new Date().toISOString();
   let result;
   if (data.reschedule_at !== undefined) {
     if (typeof data.reschedule_at !== "string" || !Number.isFinite(Date.parse(data.reschedule_at))) {
       return json({ error: "reschedule_at must be a valid timestamp." }, 400);
     }
     result = await db.prepare(
-      "UPDATE company_runtime_jobs SET status = 'pending', run_at = ?, lease_until = NULL, worker_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ?"
-    ).bind(new Date(data.reschedule_at).toISOString(), jobId, data.worker_id).run();
+      "UPDATE company_runtime_jobs SET status = 'pending', run_at = ?, lease_until = NULL, worker_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?"
+    ).bind(new Date(data.reschedule_at).toISOString(), jobId, data.worker_id, now).run();
   } else {
     result = await db.prepare(
-      "UPDATE company_runtime_jobs SET status = 'completed', lease_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ?"
-    ).bind(jobId, data.worker_id).run();
+      "UPDATE company_runtime_jobs SET status = 'completed', lease_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE job_id = ? AND status = 'running' AND worker_id = ? AND lease_until > ?"
+    ).bind(jobId, data.worker_id, now).run();
   }
-  if (!result.meta?.changes) return json({ error: "Job lease was lost or job was not claimed by this worker." }, 409);
+  if (!result.meta?.changes) return json({ error: "Job lease was lost or expired, or job was not claimed by this worker." }, 409);
   return json({ completed: data.reschedule_at === undefined, rescheduled: data.reschedule_at !== undefined });
 }
 
