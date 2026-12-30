@@ -278,17 +278,23 @@ async function createCompanyTask(db, workdayId, data) {
   const workday = await db.prepare("SELECT status, decision FROM company_workdays WHERE workday_id = ?").bind(workdayId).first();
   if (!workday) return json({ error: "Workday not found." }, 404);
   if (workday.status !== "active" || workday.decision !== "approved") return json({ error: "Tasks can only be created during an approved active workday." }, 409);
-  const taskId = `task:${workdayId}:${crypto.randomUUID()}`;
-  const existing = await db.prepare("SELECT * FROM company_tasks WHERE workday_id = ? AND idempotency_key = ?").bind(workdayId, key).first();
-  if (existing) return json({ task: existing, created: false });
-  for (const dependencyId of dependencies || []) {
+  const uniqueDependencies = [...new Set(dependencies || [])];
+  for (const dependencyId of uniqueDependencies) {
     const dependency = await db.prepare("SELECT task_id FROM company_tasks WHERE task_id = ? AND workday_id = ?").bind(dependencyId, workdayId).first();
     if (!dependency) return json({ error: "Every dependency must be an existing task in this workday." }, 400);
   }
-  await db.prepare("INSERT INTO company_tasks (task_id, workday_id, title, description, priority, assigned_agent_id, idempotency_key, max_attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+  const taskId = `task:${workdayId}:${crypto.randomUUID()}`;
+  const inserted = await db.prepare("INSERT OR IGNORE INTO company_tasks (task_id, workday_id, title, description, priority, assigned_agent_id, idempotency_key, max_attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(taskId, workdayId, title, description, priority, assigned, key, maxAttempts).run();
-  for (const dependencyId of dependencies || []) {
-    await db.prepare("INSERT INTO company_task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)").bind(taskId, dependencyId).run();
+  if (!inserted.meta?.changes) {
+    const existing = await db.prepare("SELECT * FROM company_tasks WHERE workday_id = ? AND idempotency_key = ?").bind(workdayId, key).first();
+    if (!existing) return json({ error: "Task creation could not be confirmed." }, 500);
+    return json({ task: existing, created: false });
+  }
+  if (uniqueDependencies.length) {
+    await db.batch(uniqueDependencies.map((dependencyId) => db.prepare(
+      "INSERT OR IGNORE INTO company_task_dependencies (task_id, depends_on_task_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM company_tasks WHERE task_id = ?)"
+    ).bind(taskId, dependencyId, taskId)));
   }
   return json({ task: await db.prepare("SELECT * FROM company_tasks WHERE task_id = ?").bind(taskId).first(), created: true }, 201);
 }
@@ -324,6 +330,22 @@ async function claimCompanyTask(db, data) {
   const existing = await db.prepare("SELECT status, assigned_agent_id, attempt_count, max_attempts FROM company_tasks WHERE task_id = ?").bind(taskId).first();
   if (!existing) return json({ error: "Task not found." }, 404);
   return json({ error: "Task is not claimable: it may be assigned elsewhere, blocked by dependencies, inactive, leased, or out of attempts." }, 409);
+}
+
+async function renewCompanyTaskLease(db, taskId, data) {
+  if (typeof data.worker_id !== "string" || !/^[a-zA-Z0-9:_-]{1,100}$/.test(data.worker_id)) {
+    return json({ error: "A valid worker_id is required." }, 400);
+  }
+  const now = typeof data.now === "string" && Number.isFinite(Date.parse(data.now))
+    ? new Date(data.now).toISOString() : new Date().toISOString();
+  const leaseSeconds = Number.isInteger(data.lease_seconds)
+    ? Math.max(30, Math.min(900, data.lease_seconds)) : 120;
+  const leaseUntil = new Date(Date.parse(now) + leaseSeconds * 1000).toISOString();
+  const result = await db.prepare(
+    "UPDATE company_tasks SET lease_until = ?, updated_at = CURRENT_TIMESTAMP WHERE task_id = ? AND status = 'running' AND lease_owner = ? AND lease_until > ?"
+  ).bind(leaseUntil, taskId, data.worker_id, now).run();
+  if (!result.meta?.changes) return json({ error: "Task lease was lost or expired." }, 409);
+  return json({ renewed: true, lease_until: leaseUntil });
 }
 
 async function finishCompanyTask(db, taskId, data) {
@@ -368,6 +390,12 @@ export async function handleCompanyStateRequest(request, env, url) {
       if (!validWorkdayId(taskWorkdayId)) return json({ error: "Invalid workday date." }, 400);
       if (request.method === "POST") return await createCompanyTask(env.DB, taskWorkdayId, await readJson(request));
       if (request.method === "GET") return await listCompanyTasks(env.DB, taskWorkdayId);
+    }
+    const renewTaskPrefix = "/api/company/state/tasks/";
+    if (url.pathname.startsWith(renewTaskPrefix) && url.pathname.endsWith("/renew") && request.method === "POST") {
+      const taskId = url.pathname.slice(renewTaskPrefix.length, -"/renew".length);
+      if (!/^[a-zA-Z0-9:_-]{1,160}$/.test(taskId)) return json({ error: "Invalid task ID." }, 400);
+      return await renewCompanyTaskLease(env.DB, taskId, await readJson(request));
     }
     const finishPrefix = "/api/company/state/tasks/";
     if (url.pathname.startsWith(finishPrefix) && url.pathname.endsWith("/finish") && request.method === "POST") {
