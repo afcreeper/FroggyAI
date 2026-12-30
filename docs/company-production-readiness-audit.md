@@ -328,3 +328,11 @@ The sandbox runner and filesystem provider now inspect the configured workspace 
 The Docker runner now assigns each invocation a cryptographically random container name. On timeout or task abort it terminates the Docker CLI and requests `docker rm --force <exact-generated-name>`, retrying briefly to handle a race with container creation. The runner only reports confirmed cancellation when the Docker daemon's removal command exits successfully; otherwise it fails closed with an explicit unconfirmed-removal error. A mocked-process test verifies the exact named-container removal request.
 
 This is still not proof of real-host containment: CI uses a mocked launcher, and the Docker daemon, host policy, image digest, and adversarial cancellation behavior have not been validated on the eventual execution host. The adapter's `isolationVerified` remains a policy attestation only. Production remains **NO-GO**; do not activate agents or deploy this adapter.
+
+## Remediation update — cancellation listener race and CI verification
+
+The Docker runner now re-checks the abort signal immediately after registering its listener. This closes the window where cancellation could occur during asynchronous workspace validation, before the listener was attached, and otherwise remain unobserved.
+
+**Verification:** Company Runtime Tests passed on commit `01909b75e32edd7059e5d29252fb52fadbfe2833` ([CI run 52675759232](https://github.com/afcreeper/FroggyAI/actions/runs/52675759232)). The earlier cancellation-test failure on commit `45cd820c4b45a153a5143848e394498897944d4d` remains historical and is superseded by this passing run.
+
+This verifies the repository's mocked-process test suite only. It does not prove daemon behavior, host isolation, or Render compatibility. Production remains **NO-GO**; no agent activation, deployment, D1 migration, or production configuration change was performed.
