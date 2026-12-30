@@ -121,3 +121,39 @@ test("requires an injected sandbox runner and proposal store", () => {
     proposalStore: { create: async () => ({}), getLatest: async () => null }
   }), /sandboxed test runner/);
 });
+
+test("rejects a symlink supplied as the workspace root", async (t) => {
+  const actual = await fixture(t);
+  const parent = await mkdtemp(path.join(os.tmpdir(), "pond-agent-link-"));
+  const linked = path.join(parent, "workspace");
+  await symlink(actual, linked, "dir");
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const provider = createIsolatedWorkspaceProvider({
+    workspaceRootForAgent: async () => linked,
+    proposalStore: { create: async () => ({}), getLatest: async () => null },
+    sandboxRunner: { runTests: async () => "ok" }
+  });
+  const workspace = await provider.forAgent("J1");
+  await assert.rejects(workspace.list({ path: "src" }), /real directory/);
+});
+
+test("forwards task cancellation to the sandbox runner", async (t) => {
+  const root = await fixture(t);
+  const controller = new AbortController();
+  let receivedSignal;
+  const provider = createIsolatedWorkspaceProvider({
+    workspaceRootForAgent: async () => root,
+    proposalStore: { create: async () => ({}), getLatest: async () => null },
+    sandboxRunner: {
+      runTests: async ({ signal }) => {
+        receivedSignal = signal;
+        return { exitCode: 0 };
+      }
+    }
+  });
+  const workspace = await provider.forAgent("S5");
+  await workspace.runTests({
+    workspace: "company-runtime", command: "npm test", signal: controller.signal
+  });
+  assert.equal(receivedSignal, controller.signal);
+});
