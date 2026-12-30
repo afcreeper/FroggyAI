@@ -10,26 +10,21 @@ const CONTINUE_REVIEW_DELAY_MS = 60 * 60 * 1000;
 export async function withLeaseHeartbeat({ state, jobId, workerId, leaseAttempt, work, intervalMs = 30_000, log = () => {} }) {
   let renewalInFlight = false;
   let leaseLostError = null;
-  const assertLease = () => {
-    if (leaseLostError) throw leaseLostError;
-  };
+  const assertLease = () => { if (leaseLostError) throw leaseLostError; };
   const timer = setInterval(async () => {
     if (renewalInFlight || leaseLostError) return;
     renewalInFlight = true;
     try {
       const renewed = await state.renewJobLease(jobId, {
-        workerId,
-        leaseSeconds: 120,
+        workerId, leaseSeconds: 120,
         ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
       });
       if (renewed?.renewed === false) throw new Error("Lease renewal was rejected.");
-    } catch (error) {
+    } catch {
       leaseLostError = new Error(`Company job lease lost for ${jobId}; refusing further side effects.`);
       log(`Could not renew Company job lease ${jobId}; stopping leased work.`);
       clearInterval(timer);
-    } finally {
-      renewalInFlight = false;
-    }
+    } finally { renewalInFlight = false; }
   }, intervalMs);
   timer.unref?.();
   try {
@@ -44,42 +39,16 @@ export async function withLeaseHeartbeat({ state, jobId, workerId, leaseAttempt,
   }
 }
 
-export async function processReviewJob({
-  state,
-  job,
-  workerId,
-  decide,
-  now = new Date(),
-  leaseNow,
-  heartbeatIntervalMs = 30_000
-}) {
-  if (!job || job.job_type !== "shutdown_review") {
-    throw new TypeError("A claimed shutdown review job is required.");
-  }
+export async function processReviewJob({ state, job, workerId, decide, now = new Date(), leaseNow, heartbeatIntervalMs = 30_000 }) {
+  if (!job || job.job_type !== "shutdown_review") throw new TypeError("A claimed shutdown review job is required.");
   const leaseAttempt = Number.isInteger(job.attempts) && job.attempts >= 1 ? job.attempts : undefined;
-  const lease = {
-    jobId: job.job_id,
-    workerId,
-    ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
-  };
+  const lease = { jobId: job.job_id, workerId, ...(leaseAttempt !== undefined ? { leaseAttempt } : {}) };
   const result = await withLeaseHeartbeat({
-    state,
-    jobId: job.job_id,
-    workerId,
-    leaseAttempt,
-    intervalMs: heartbeatIntervalMs,
+    state, jobId: job.job_id, workerId, leaseAttempt, intervalMs: heartbeatIntervalMs,
     work: ({ assertLease }) => runShutdownSequence({
-      state,
-      workdayId: job.workday_id,
-      decide,
-      now,
-      reviewRequested: true,
-      assertLease,
-      lease,
-      leaseNow
+      state, workdayId: job.workday_id, decide, now, reviewRequested: true, assertLease, lease, leaseNow
     })
   });
-
   let rescheduleAt;
   if (result.status === "continue_after_target" || result.status === "continue_until_target") {
     rescheduleAt = new Date(now.getTime() + CONTINUE_REVIEW_DELAY_MS).toISOString();
@@ -87,8 +56,7 @@ export async function processReviewJob({
     rescheduleAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
   }
   await state.completeJob(job.job_id, {
-    workerId,
-    rescheduleAt,
+    workerId, rescheduleAt,
     now: typeof leaseNow === "function" ? leaseNow() : new Date().toISOString(),
     ...(leaseAttempt !== undefined ? { leaseAttempt } : {})
   });
@@ -97,34 +65,49 @@ export async function processReviewJob({
 
 export async function runCompanyWorker({
   env = process.env,
-  state = createCompanyStateClient({
-    baseUrl: env.COMPANY_STATE_API_URL,
-    token: env.COMPANY_STATE_API_TOKEN
-  }),
+  state = createCompanyStateClient({ baseUrl: env.COMPANY_STATE_API_URL, token: env.COMPANY_STATE_API_TOKEN }),
   decide = requestShutdownDecision,
   executionService = null,
+  executionServiceFactory = null,
   workerId = `pond-worker:${randomUUID()}`,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   shouldStop = () => false,
   log = (message) => console.log(message)
 } = {}) {
   if (!env.GEMINI_API_KEY?.trim()) throw new TypeError("GEMINI_API_KEY is required.");
-  if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) {
-    throw new TypeError("Durable Company state API configuration is required.");
+  if (!env.COMPANY_STATE_API_URL || !env.COMPANY_STATE_API_TOKEN) throw new TypeError("Durable Company state API configuration is required.");
+  if (executionService && executionServiceFactory) throw new TypeError("Provide executionService or executionServiceFactory, not both.");
+  if (executionServiceFactory !== null && typeof executionServiceFactory !== "function") {
+    throw new TypeError("executionServiceFactory must be a trusted function.");
   }
 
   log("The Pond background worker started.");
-  if (!executionService) {
+  if (!executionService && !executionServiceFactory) {
     log("Agent task execution is disabled: trusted execution dependencies are not provisioned.");
   }
+  let activeExecutionService = executionService;
+  let activeExecutionWorkdayId = null;
   while (!shouldStop()) {
     try {
-      if (executionService) {
-        const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-        const workday = await state.getWorkday(workdayId);
-        if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at) {
-          const taskResults = await processPendingAgentTasks({ state, executionService, workdayId, workerId, log });
-          if (taskResults.some((item) => item.status === "completed" || item.status === "failed" || item.status === "error" || item.status === "retry_queued")) {
+      const workdayId = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const workday = await state.getWorkday(workdayId).catch((error) => {
+        if (error?.status === 404) return null;
+        throw error;
+      });
+      if (workday?.status === "active" && workday?.decision === "approved" && !workday?.shutdown_started_at) {
+        if (executionServiceFactory && activeExecutionWorkdayId !== workdayId) {
+          activeExecutionService = await executionServiceFactory({ env, state, workdayId });
+          if (!activeExecutionService || typeof activeExecutionService.processTask !== "function") {
+            throw new TypeError("Execution factory did not return a trusted task execution service.");
+          }
+          activeExecutionWorkdayId = workdayId;
+          log(`Trusted agent execution dependencies are ready for workday ${workdayId}.`);
+        }
+        if (activeExecutionService) {
+          const taskResults = await processPendingAgentTasks({
+            state, executionService: activeExecutionService, workdayId, workerId, log
+          });
+          if (taskResults.some((item) => ["completed", "failed", "error", "retry_queued"].includes(item.status))) {
             log(`Processed ${taskResults.length} eligible Company task(s).`);
           }
         }
@@ -133,16 +116,9 @@ export async function runCompanyWorker({
       if (claimed.job) {
         log(`Claimed Company job ${claimed.job.job_id}.`);
         const result = await processReviewJob({
-          state,
-          job: claimed.job,
-          workerId,
-          now: new Date(),
+          state, job: claimed.job, workerId, now: new Date(),
           decide: ({ now, ...context }) => decide({
-            apiKey: env.GEMINI_API_KEY,
-            model: env.GEMINI_MODEL,
-            date: now,
-            timezone: "Asia/Kolkata",
-            ...context
+            apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, date: now, timezone: "Asia/Kolkata", ...context
           })
         });
         log(`Company job ${claimed.job.job_id} finished with status ${result.status}.`);
