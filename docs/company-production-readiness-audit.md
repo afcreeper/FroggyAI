@@ -203,15 +203,63 @@ SQLite and Cloudflare D1 serialize write transactions against a single writer pe
 
 No production deployment, D1 migration, Render configuration change, or agent activation was performed.
 
+## Remediation update — P1 Persistent Patch Review System (closed on branch)
+
+The in-memory `Map` in `company-runtime/src/patch-review.js` has been replaced with durable D1-backed storage on `company-runtime-integration`.
+
+### Database schema (`migrations/0009_company_patch_reviews.sql`)
+- **`company_patch_proposals`**: stores `proposal_id`, `workday_id`, optional `task_id`, `agent_id`, `title`, `description`, `primary_path`, `affected_paths_json`, `changes_json`, `combined_sha256`, `byte_length`, `security_sensitive`, `status`, `security_review_status`, `qa_review_status`, `promotion_status`, `promotion_authorized_by`, `promotion_authorized_at`, `promotion_result_json`, `promoted_at`, `assigned_reviewers_json`, `audit_refs_json`, `idempotency_key`, `version`, `created_at`, `updated_at`, with `CHECK` constraints, foreign keys (`company_workdays`, `company_tasks`), and `UNIQUE (workday_id, idempotency_key)`.
+- **`company_patch_reviews`**: append-only review records (`review_id`, `proposal_id`, `reviewer_id`, `reviewer_role`, `decision`, `note`, `proposal_version`, `idempotency_key`, `audit_event_id`, `created_at`) with `UNIQUE (proposal_id, idempotency_key)` and `UNIQUE (proposal_id, reviewer_id, decision)`.
+- **`company_patch_test_runs`**: append-only verification records (`test_run_id`, `proposal_id`, `runner_id`, `runner_role`, `passed`, `summary`, `workspace`, `command`, `proposal_sha256`, `proposal_version`, `idempotency_key`, `audit_event_id`, `created_at`) with `UNIQUE (proposal_id, idempotency_key)`.
+- Indexes cover `(workday_id, status, created_at)`, `(agent_id, primary_path, created_at)`, `(task_id)`, and `(proposal_id, created_at)`.
+
+### Review lifecycle
+- Forward flow: `proposed → pending_review → approved → verified → promoted`.
+- Additional states: `rejected`, `changes_requested`, `cancelled`, `failed`.
+- `promoted`, `rejected`, `cancelled`, and `failed` are terminal.
+- All status fields (`status`, `security_review_status`, `qa_review_status`, `promotion_status`) are computed server-side; caller-supplied status fields are rejected with HTTP `400`.
+- Multi-file proposals (`changes[]`) and single-file proposals (`{ path, content }`) are validated for path safety, UTF-8 text, no NUL bytes, duplicate paths, size limits (256 KiB/file, 512 KiB total), and secret patterns.
+
+### Permission enforcement (backend-enforced)
+- Proposers: only agents with `repository.propose_patch` (`S1`, `S3`, `S4`, `J1`–`J8`). `M1`, `M2`, `S2`, `S5` are rejected `403`.
+- No self-approval, self-review assignment, self-test verification, or self-promotion authorization.
+- Security-sensitive paths require Kael (`S2`, `security_lead`) approval (`security_review_status = 'approved'`).
+- QA review requires Lyra (`S5`, `qa_lead`) approval (`qa_review_status = 'approved'`).
+- Independent QA verification requires the **latest** Lyra (`S5`) test run matching `combined_sha256` to pass (`passed = 1`). A newer failing Lyra run downgrades `verified → approved` and blocks promotion.
+- Management (`Tod`, `M1`, `M2`) cannot bypass security or QA gates.
+- Junior agents (`J1`–`J8`) cannot assign reviewers, submit review decisions, or authorize/complete promotions (`403`).
+
+### Concurrency & idempotency guarantees
+- Every mutation uses `expected_version` optimistic concurrency control inside `db.batch([...])`.
+- Child inserts (`company_patch_reviews`, `company_patch_test_runs`, `company_events`) are gated on `WHERE proposal_id = ? AND version = expected + 1 AND audit_refs_json = nextAuditRefsJson`, so a losing concurrent writer cannot insert phantom review, test, or audit rows.
+- Duplicate approvals from the same reviewer with a new idempotency key are rejected `409` (and blocked at the schema level by `UNIQUE (proposal_id, reviewer_id, decision)`).
+- Promotion uses a two-step durable CAS: `not_promoted → authorized` then `authorized → promoted | failed`.
+
+### Audit coverage
+- D1 atomic audit writes into `company_events` commit or roll back in the same `db.batch` for every lifecycle event: `patch_proposed`, `patch_review_assigned`, `patch_reviewed`, `patch_security_reviewed`, `patch_test_recorded`, `patch_qa_verified`, `patch_promotion_authorized`, `patch_promoted`, `patch_promotion_failed`, and `patch_cancelled`.
+- `createPatchReviewStore` requires an explicit fail-closed external `audit` writer (no silent no-op default) and calls it before committing D1 mutations or invoking the promotion handler.
+- `company-runtime/src/logs-branch-writer.js` accepts all new patch audit event types.
+- `repository-workspace-adapter.js` and `isolated-workspace-provider.js` forward `taskId` when proposing patches and expose durable review feedback (`status`, `securityReviewStatus`, `qaReviewStatus`, `reviews`, `promotionMissing`) in `diff()` responses. No D1 credentials are exposed to agents.
+
+### Verification tests
+- Local tests executed and passing: `company-runtime` (**112/112**), `company_state` (**36/36**, including migration `0009` in real SQLite).
+- Coverage includes creation/idempotency, caller status rejection, multi-file security sensitivity, store reconstruction across restarts, invalid transitions, self-approval/self-test rejection, junior role restrictions, Kael security gate, Lyra approval + latest passing test SHA-256 gate, failing Lyra test downgrade, concurrent review/promotion `409` races, rejection/cancellation finality, external audit fail-closed behavior, D1 `db.batch` rollback on audit failure, promotion failure persistence, and `taskId` + review feedback propagation through `isolated-workspace-provider`.
+
+### Remaining limitations
+- Migration `0009_company_patch_reviews.sql` has **not** been applied to production D1.
+- The external `logs` branch remains unprotected and lacks a proven cross-process atomic CAS (separate P1).
+- Production agent execution composition root, isolated OS/container workspaces, sandbox runner, and user-aware Console authentication remain separate open P1 blockers.
+- **P1 persistent patch review status:** **Closed on `company-runtime-integration`** (pending production D1 migration verification and separate deployment authorization).
+
 ## Readiness matrix
 
 | Area | Audit result | Notes |
 |---|---|---|
-| Unit/integration CI | PASS | `company-runtime` (111/111) and `company_state` (33/33) pass locally; CI verified after push. |
-| Workday state and migrations | PARTIAL | Local migration-backed tests pass; production D1 is unverified. |
+| Unit/integration CI | PASS | `company-runtime` (112/112) and `company_state` (36/36) pass locally; CI verified after push. |
+| Workday state and migrations | PARTIAL | Local migration-backed tests (`0004`–`0009`) pass; production D1 is unverified. |
 | Wake/shutdown orchestration | PASS (branch) | Atomic D1 transaction-level lease fencing & monotonic `lease_attempt` implemented and adversarially tested. |
 | Task planning and queue | PARTIAL | Durable task queue exists; production agent executor is not wired. |
-| Patch review | BLOCKED | In-memory state and incomplete audit coverage. |
+| Patch review | PASS (branch) | Durable D1 schema (`0009`), server-side role/state gates, optimistic concurrency, atomic audit writes; production D1 migration unapplied. |
 | Workspace isolation | NOT PROVISIONED | Provider is an adapter; OS/container isolation is external. |
 | Sandboxed tests | NOT PROVISIONED | Trusted sandbox runner is injected, not supplied by runtime. |
 | Logs archive | BLOCKED | Logs branch unprotected; storage concurrency guarantee not established. |
@@ -221,11 +269,11 @@ No production deployment, D1 migration, Render configuration change, or agent ac
 ## Required order before activation
 
 1. ~~Fix shutdown job lease fencing (P0).~~ (Closed on `company-runtime-integration`.)
-2. Implement durable patch/review storage and complete fail-closed audit coverage.
+2. ~~Implement durable patch/review storage and complete fail-closed audit coverage.~~ (Closed on `company-runtime-integration`; migration `0009` pending production approval.)
 3. Establish protected logs-branch access and a verified concurrent append protocol.
 4. Build and test the production execution composition root, isolated workspaces, and sandbox runner.
 5. Integrate user-aware Company Console authentication.
-6. Verify production D1 schema/migration history using an approved read-only procedure.
+6. Verify production D1 schema/migration history (`0001`–`0009`) using an approved read-only procedure.
 7. Update the README status matrix and run the complete CI suite.
 8. Conduct a final deployment review. Deployment, migrations, environment changes, and agent activation each require separate explicit authorization.
 

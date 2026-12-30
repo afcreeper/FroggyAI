@@ -18,6 +18,7 @@ on:
       - "migrations/0006_company_shutdown_recovery.sql"
       - "migrations/0007_company_tasks.sql"
       - "migrations/0008_company_task_retries.sql"
+      - "migrations/0009_company_patch_reviews.sql"
       - ".github/workflows/company-runtime-tests.yml"
   pull_request:
     paths:

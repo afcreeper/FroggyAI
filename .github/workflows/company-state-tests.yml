@@ -9,12 +9,14 @@ on:
       - "company_state.js"
       - "company_state.test.js"
       - "company_state.sqlite.test.js"
+      - "migrations/0009_company_patch_reviews.sql"
       - ".github/workflows/company-state-tests.yml"
   pull_request:
     paths:
       - "company_state.js"
       - "company_state.test.js"
       - "company_state.sqlite.test.js"
+      - "migrations/0009_company_patch_reviews.sql"
       - ".github/workflows/company-state-tests.yml"
 
 permissions:
