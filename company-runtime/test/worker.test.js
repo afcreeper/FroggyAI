@@ -53,11 +53,10 @@ test("completes a review job when the workday is already shut down", async () =>
     decide: async () => { throw new Error("Tod must not be called for an already shut down workday."); }
   });
   assert.equal(result.status, "shutdown");
-  assert.deepEqual(completion, {
-    jobId: "shutdown-review:2026-12-29",
-    workerId: "test-worker",
-    rescheduleAt: undefined
-  });
+  assert.equal(completion.jobId, "shutdown-review:2026-12-29");
+  assert.equal(completion.workerId, "test-worker");
+  assert.equal(completion.rescheduleAt, undefined);
+  assert.ok(Number.isFinite(Date.parse(completion.now)));
 });
 
 
