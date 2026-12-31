@@ -170,7 +170,7 @@ def save_checkpoint(path, model, optimizer, step, timesteps, base, seed,
         "seed": seed,
         "torch_rng_state": torch.get_rng_state(),
         "cuda_rng_states": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
-        "loader_generator_state": loader_generator.get_state() if loader_generator else None,
+        "loader_generator_state": loader_generator.get_state() if loader_generator is not None else None,
     }, temporary_path)
     temporary_path.replace(path)
 
