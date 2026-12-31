@@ -39,7 +39,7 @@ def create_identity_fixture():
         "base_channels": 8,
         "input_names": ["image", "timestep", "tokens"],
         "output_name": "predicted_noise"
-    }, indent=2) + "\\n", encoding="utf-8")
+    }, indent=2) + "\n", encoding="utf-8")
     print(f"Created {MODEL} and {CONFIG}")
 
 
