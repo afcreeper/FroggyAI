@@ -15,9 +15,26 @@ const server = spawn("python", ["-m", "http.server", "8765", "--bind", "127.0.0.
 });
 let browser;
 
+async function waitForServer() {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      throw new Error(`Test HTTP server exited with code ${server.exitCode}`);
+    }
+    try {
+      const response = await fetch("http://127.0.0.1:8765/image_model/web/");
+      if (response.ok) return;
+    } catch {
+      // The server may still be starting.
+    }
+    await delay(100);
+  }
+  throw new Error("Test HTTP server did not become ready within 10 seconds");
+}
+
 test("ONNX Runtime Web loads and runs a paired int64-input model in a real browser", async () => {
   try {
-    await delay(700);
+    await waitForServer();
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage();
     const pageErrors = [];
@@ -45,5 +62,6 @@ test("ONNX Runtime Web loads and runs a paired int64-input model in a real brows
     assert.deepEqual(pageErrors, []);
   } finally {
     if (browser) await browser.close();
+    if (server.exitCode === null) server.kill("SIGTERM");
   }
 });
