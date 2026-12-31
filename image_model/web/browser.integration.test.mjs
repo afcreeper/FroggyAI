@@ -77,20 +77,32 @@ test("Exported FroggyImage ONNX model runs in a real browser", async () => {
 
     await page.locator("#prompt").fill("a small green frog");
     await page.locator("#steps").fill("2");
-    await page.locator("#generate").click();
-    await page.waitForFunction(
-      () => document.querySelector("#status").textContent.startsWith("Finished."),
-      null, { timeout: 60000 }
-    );
-    assert.equal(await page.locator("#save").isVisible(), true);
-    const status = await page.locator("#status").textContent();
-    const timingMatch = status.match(
-      /Inference: ([\d.]+)s total \(([\d.]+)ms\/step\); sampling overhead: ([\d.]+)ms\./
-    );
-    assert.ok(timingMatch, `Timing metrics missing or malformed: ${status}`);
-    const timingValues = timingMatch.slice(1).map(Number);
-    assert.ok(timingValues.every(value => Number.isFinite(value) && value >= 0),
-      `Timing metrics must be finite and non-negative: ${timingValues}`);
+
+    // Repeated runs expose warm-up and run-to-run timing variation in CI logs.
+    const benchmark = [];
+    for (let run = 0; run < 3; run++) {
+      await page.locator("#generate").click();
+      await page.waitForFunction(
+        () => document.querySelector("#status").textContent.startsWith("Finished."),
+        null, { timeout: 60000 }
+      );
+      assert.equal(await page.locator("#save").isVisible(), true);
+      const status = await page.locator("#status").textContent();
+      const timingMatch = status.match(
+        /Inference: ([\d.]+)s total \(([\d.]+)ms\/step\); sampling overhead: ([\d.]+)ms\./
+      );
+      assert.ok(timingMatch, `Timing metrics missing or malformed: ${status}`);
+      const timingValues = timingMatch.slice(1).map(Number);
+      assert.ok(timingValues.every(value => Number.isFinite(value) && value >= 0),
+        `Timing metrics must be finite and non-negative: ${timingValues}`);
+      benchmark.push({
+        run: run + 1,
+        inferenceTotalSeconds: timingValues[0],
+        averageInferenceMsPerStep: timingValues[1],
+        samplingOverheadMs: timingValues[2]
+      });
+    }
+    console.log("FroggyImage repeated-run smoke benchmark:", JSON.stringify(benchmark));
     assert.deepEqual(pageErrors, []);
   } finally {
     if (browser) await browser.close();
