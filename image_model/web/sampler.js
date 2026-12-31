@@ -36,6 +36,21 @@ export function buildSchedule(timesteps, requestedSteps) {
   );
 }
 
+
+export function buildAlphaBars(timesteps) {
+  if (!Number.isInteger(timesteps) || timesteps < 1) {
+    throw new RangeError("Timesteps must be a positive integer.");
+  }
+  const alphaBars = new Float32Array(timesteps);
+  let cumulative = 1;
+  for (let i = 0; i < timesteps; i++) {
+    const beta = 1e-4 + (0.02 - 1e-4) * i / Math.max(1, timesteps - 1);
+    cumulative *= 1 - beta;
+    alphaBars[i] = cumulative;
+  }
+  return alphaBars;
+}
+
 export function applyGuidance(unconditional, conditional, scale) {
   if (unconditional.length !== conditional.length) {
     throw new RangeError("Guidance predictions must have matching lengths.");
