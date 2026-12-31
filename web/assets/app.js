@@ -1112,13 +1112,27 @@
     if (options.pending) {
       const wrap = document.createElement("div");
       wrap.className = "thinking-row";
+      const visual = document.createElement("span");
+      visual.className = "thinking-visual";
+      visual.setAttribute("aria-hidden", "true");
+      const orbit = document.createElement("span");
+      orbit.className = "thinking-orbit";
+      const core = document.createElement("span");
+      core.className = "thinking-core";
       const dots = document.createElement("span");
       dots.className = "thinking-dots";
       dots.append(document.createElement("span"), document.createElement("span"), document.createElement("span"));
+      visual.append(orbit, core, dots);
+      const details = document.createElement("span");
+      details.className = "thinking-details";
       const lbl = document.createElement("span");
       lbl.className = "thinking-label";
       lbl.textContent = text;
-      wrap.append(dots, lbl);
+      const shimmer = document.createElement("span");
+      shimmer.className = "thinking-shimmer";
+      shimmer.setAttribute("aria-hidden", "true");
+      details.append(lbl, shimmer);
+      wrap.append(visual, details);
       content.appendChild(wrap);
     } else if (options.error) {
       content.classList.add("error");
