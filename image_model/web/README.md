@@ -80,8 +80,12 @@ it ready; mismatched interfaces are rejected with a specific error.
 The browser worker reuses its paired image, timestep, and prompt tensor inputs
 across sequential denoising steps to reduce repeated allocation. The UI reports
 measured ONNX inference time and average time per step separately from sampling
-overhead; compare these measurements on the same device and model when evaluating
-future optimizations.
+overhead. The Chromium integration test performs three sequential generations
+and writes a `froggyimage-browser-smoke-benchmark` JSON artifact in GitHub Actions
+when the timing checks succeed. It uses a tiny randomly initialized test checkpoint
+and a two-step run, so the artifact is useful for checking pipeline regressions,
+not for comparing real-device performance or trained-model speed. Artifacts are
+retained for 14 days.
 
 The browser UI exposes classifier-free guidance strength (0–20, default 1.5).
 The worker evaluates unconditional and prompt-conditioned predictions together
