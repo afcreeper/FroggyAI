@@ -1,0 +1,73 @@
+# FroggyImage browser prototype
+
+This folder adds a browser-only **inference** path for the existing FroggyImage
+PyTorch model. It does not replace the original training code.
+
+## Stack
+
+- Python + PyTorch: train the original model and export its checkpoint.
+- ONNX: portable model format exchanged between Python and JavaScript.
+- JavaScript: browser UI, prompt encoding, diffusion sampling loop.
+- ONNX Runtime Web + WebAssembly: run the neural network on the visitor's CPU.
+
+No GPU server, Python server, image API, or Cloudflare Worker is used for browser
+inference. The ONNX Runtime Web JavaScript package is loaded from jsDelivr.
+
+## 1. Train a checkpoint
+
+From the repository root, install the existing requirements and train with your
+captioned dataset:
+
+```bash
+python -m pip install -r image_model/requirements.txt
+python image_model/train.py --data image_model/data --steps 5000 --device cpu
+```
+
+CPU training can be very slow. A checkpoint trained from random initialization
+is required; the browser demo cannot generate meaningful images from random
+weights.
+
+## 2. Export to ONNX
+
+Install the ONNX exporter package if it is not already installed:
+
+```bash
+python -m pip install onnx
+python image_model/export_onnx.py
+```
+
+This creates:
+- `image_model/web/froggy-image.onnx`
+- `image_model/web/froggy-image.json`
+
+The generated model file is intentionally not committed to Git: it is a
+training artifact and may be large.
+
+## 3. Run the browser demo
+
+Serve the repository from a local HTTP server (ES modules and model loading
+should not be tested from a `file://` URL):
+
+```bash
+python -m http.server 8000
+```
+
+Open `http://localhost:8000/image_model/web/`, select the ONNX file and its
+matching JSON config, enter a prompt, and generate. The ONNX file is read into
+browser memory and executed with the WASM CPU backend.
+
+The demo can also be hosted as static files. Users need to select or otherwise
+receive the model artifact; the repository does not include trained weights.
+
+## Important limitations
+
+- The original network is 64×64 and randomly initialized until trained.
+- Browser inference speed depends on the visitor's CPU and available memory.
+- This first demo uses a basic deterministic DDIM-style reduced-step sampler;
+  quality and numerical parity with the original PyTorch sampler must be tested.
+- It is a prototype, not a claim of production image quality.
+- The model is local after selection, but the ONNX Runtime JavaScript package
+  is fetched from jsDelivr. Self-host the runtime assets if fully offline use
+  is required.
+- The Python exporter uses the existing checkpoint format. Training still
+  happens in Python; this version does not train inside the browser.
