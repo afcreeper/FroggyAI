@@ -68,7 +68,7 @@ export function applyGuidance(unconditional, conditional, scale, out = null) {
   return result;
 }
 
-export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar, out = null) {
+export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar, out = null, clipX0 = false) {
   if (image.length !== predictedNoise.length) {
     throw new RangeError("Image and predicted noise must have matching lengths.");
   }
@@ -93,7 +93,11 @@ export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar, out 
     if (!Number.isFinite(imgVal) || !Number.isFinite(noiseVal)) {
       throw new RangeError("Image and predicted noise values must be finite.");
     }
-    const predictedClean = imgVal * x0Scale - noiseScale * noiseVal;
+    let predictedClean = imgVal * x0Scale - noiseScale * noiseVal;
+    if (clipX0) {
+      if (predictedClean < -1) predictedClean = -1;
+      else if (predictedClean > 1) predictedClean = 1;
+    }
     const nextValue = signalScale * predictedClean + directionScale * noiseVal;
     result[i] = nextValue;
     if (!Number.isFinite(result[i])) {

@@ -121,7 +121,7 @@ with existing reference-vector tests).
 
 - `train.py` supports configurable `--base` (verified on `--resume`), `--ema-decay` (default `0.999`), linear warmup + cosine LR decay (`--warmup-steps`, `--min-lr`), CUDA mixed precision (`--amp`), `--best-checkpoint` tracking, and `--split-file` (from `prepare_dataset.py`) while keeping `weights_only=True` safe RNG checkpoint recovery and `--require-provenance`.
 - `fetch_cc0_dataset.py` (at `image_model/fetch_cc0_dataset.py`) fetches `isPublicDomain is True` CC0-1.0 records from The Met Open Access API v1.1 with whole-word `title`/`objectName` filtering, atomic writes, backoff, and `--resume`.
-- `prepare_dataset.py` cleans images, enforces `--require-license`, deduplicates by SHA-256, center-crops to `64×64`, and emits disjoint `splits.json` + `dataset-manifest.json`.
+- `prepare_dataset.py` cleans images, enforces `--require-license`, deduplicates by SHA-256, center-crops to `64×64`, groups perceptual dHash near-duplicates (`--near-duplicate-hamming 4`) so visually similar items stay in the same split, and emits disjoint `splits.json` + `dataset-manifest.json`.
 - `audit_dataset.py` audits corruption/truncation, dimensions, aspect ratios, caption UTF-8/byte lengths, exact SHA-256 duplicates, perceptual 64-bit dHash near-duplicates, provenance completeness, and cross-split leakage (exact + near-duplicate).
 - `configs/` stores reproducible profiles (`cpu-real-starter.json`, `gpu-full-base64.json`) and the 10-prompt structured evaluation suite (`eval_prompts.json`).
 - `make_synthetic_dataset.py` generates tiny CC0 geometric shape images strictly for end-to-end pipeline sanity checks (not general-purpose training).
@@ -166,7 +166,7 @@ fully offline use would also require self-hosting those runtime assets.
 
 1. **Blocked on GPU hardware and larger data:** Full `base=64` training (`configs/gpu-full-base64.json`, `timesteps=500`, `50,000` steps) requires CUDA GPU compute and thousands+ of diverse licensed images beyond this 165-image museum artwork sample.
 2. **Schedule caveat at `timesteps=200`:** Linear beta `1e-4..0.02` leaves `alpha_bar[-1] = 0.1322` (36.4% remaining signal). Use `timesteps=500` (`alpha_bar[-1] ≈ 0.0067`) for full training.
-3. **Near-duplicate grouping:** `audit_dataset.py` detects perceptual dHash near-duplicates across splits; grouping near-duplicates before splitting is a useful next improvement.
+3. **Near-duplicate grouping (completed):** `prepare_dataset.py` groups perceptual dHash near-duplicates (`--near-duplicate-hamming 4`) prior to train/val splitting (verified `0` cross-split leaks on `met_cc0_v2_grouped`: `161` groups, `4` multi-item).
 4. **Browser/device benchmarking:** Measure genuinely trained `base=64` checkpoints across real desktop and mobile browsers before publishing a release.
 
 The model still needs large-scale GPU training and visual evaluation. The CPU

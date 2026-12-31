@@ -12,7 +12,7 @@ let config = null;
 let cachedAlphaBars = null;
 let cancelRequested = false;
 
-async function generate({ prompt, seed, steps, guidanceScale }) {
+async function generate({ prompt, seed, steps, guidanceScale, clipX0 }) {
   cancelRequested = false;
   const guidance = Number(guidanceScale ?? 1.5);
   if (!Number.isFinite(guidance) || guidance < 0 || guidance > 20) {
@@ -78,7 +78,7 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
         applyGuidance(unconditional, conditional, guidance, guidedBuffer);
         const previousTimestep = index + 1 < schedule.length ? schedule[index + 1] : -1;
         const previousAlphaBar = previousTimestep >= 0 ? alphaBars[previousTimestep] : 1;
-        ddimStep(image, guidedBuffer, alphaBars[timestep], previousAlphaBar, image);
+        ddimStep(image, guidedBuffer, alphaBars[timestep], previousAlphaBar, image, Boolean(clipX0));
       } finally {
         if (typeof predictedTensor?.dispose === "function") {
           predictedTensor.dispose();

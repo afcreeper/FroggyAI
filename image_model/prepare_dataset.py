@@ -25,7 +25,74 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from audit_dataset import compute_dhash, hamming_distance
+
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def group_near_duplicates(items, max_hamming=4):
+    """Group items into connected components of perceptual dHash near-duplicates."""
+    count = len(items)
+    if count == 0:
+        return []
+    parent = list(range(count))
+
+    def find(node):
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    if max_hamming >= 0 and count <= 2000:
+        for i in range(count):
+            hi = items[i]["dhash"]
+            for j in range(i + 1, count):
+                if hamming_distance(hi, items[j]["dhash"]) <= max_hamming:
+                    union(i, j)
+
+    groups_map = {}
+    for idx, item in enumerate(items):
+        groups_map.setdefault(find(idx), []).append(item["image"])
+    return [sorted(group) for group in groups_map.values()]
+
+
+def split_grouped_items(groups, validation_split, seed):
+    """Assign entire near-duplicate groups to either train or val to prevent leakage."""
+    all_paths = sorted(p for group in groups for p in group)
+    if validation_split == 0 or len(groups) < 2:
+        return all_paths, []
+
+    rng = random.Random(seed)
+    shuffled = list(groups)
+    rng.shuffle(shuffled)
+
+    target_val = max(1, min(len(all_paths) - 1, round(len(all_paths) * validation_split)))
+    val_paths = []
+    train_paths = []
+    for index, group in enumerate(shuffled):
+        remaining_groups = len(shuffled) - index - 1
+        if (
+            len(val_paths) < target_val
+            and (len(train_paths) + remaining_groups) >= 1
+            and len(val_paths) + len(group) <= target_val
+        ):
+            val_paths.extend(group)
+        else:
+            train_paths.extend(group)
+
+    if not val_paths:
+        # Pick the smallest group so validation stays as close as possible to target_val.
+        smallest = min(shuffled, key=len)
+        val_set = set(smallest)
+        val_paths = sorted(val_set)
+        train_paths = sorted(p for p in all_paths if p not in val_set)
+
+    return sorted(train_paths), sorted(val_paths)
 
 
 def sha256_file(path):
@@ -101,7 +168,8 @@ def center_crop_resize(image, size):
 
 
 def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
-                    seed=42, require_license=False, require_caption=True):
+                    seed=42, require_license=False, require_caption=True,
+                    near_duplicate_hamming=4):
     if not 0.0 <= validation_split < 1.0:
         raise ValueError("validation_split must be in [0, 1)")
     out_root = Path(output_dir).resolve()
@@ -150,6 +218,7 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
                 dest_caption = dest_image.with_suffix(".txt")
                 processed = center_crop_resize(img, output_size) if output_size else img.convert("RGB")
                 processed.save(dest_image, format="PNG")
+                dhash = compute_dhash(processed)
                 final_caption = caption or src.stem.replace("_", " ")
                 dest_caption.write_text(final_caption, encoding="utf-8")
 
@@ -167,6 +236,7 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
                     "caption_bytes": len(final_caption.encode("utf-8")),
                     "truncated_caption": len(final_caption.encode("utf-8")) > 128,
                     "sha256": digest,
+                    "dhash": dhash,
                     "license": lic_key,
                     "source": source or str(src),
                 })
@@ -176,20 +246,16 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
     if not kept:
         raise RuntimeError("No valid images remained after dataset cleaning.")
 
-    rng = random.Random(seed)
-    paths = [item["image"] for item in kept]
-    rng.shuffle(paths)
-    if validation_split == 0 or len(paths) < 2:
-        val_paths = []
-        train_paths = sorted(paths)
-    else:
-        val_count = max(1, min(len(paths) - 1, round(len(paths) * validation_split)))
-        val_paths = sorted(paths[:val_count])
-        train_paths = sorted(paths[val_count:])
+    groups = group_near_duplicates(kept, max_hamming=near_duplicate_hamming)
+    multi_groups = sum(1 for group in groups if len(group) > 1)
+    train_paths, val_paths = split_grouped_items(groups, validation_split, seed)
 
     splits = {
         "seed": seed,
         "validation_split": validation_split,
+        "near_duplicate_hamming": near_duplicate_hamming,
+        "group_count": len(groups),
+        "near_duplicate_groups_multi": multi_groups,
         "train_count": len(train_paths),
         "val_count": len(val_paths),
         "train": train_paths,
@@ -210,6 +276,9 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
         "kept": len(kept),
         "skipped": len(skipped),
         "output_size": output_size,
+        "near_duplicate_hamming": near_duplicate_hamming,
+        "group_count": len(groups),
+        "near_duplicate_groups_multi": multi_groups,
         "train_count": len(train_paths),
         "val_count": len(val_paths),
         "truncated_captions": sum(1 for item in kept if item["truncated_caption"]),
@@ -234,6 +303,8 @@ def main():
     parser.add_argument("--output-size", type=int, default=64)
     parser.add_argument("--validation-split", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--near-duplicate-hamming", type=int, default=4,
+                        help="Group perceptual dHash near-duplicates within this Hamming distance before splitting (-1 disables).")
     parser.add_argument("--default-license", default="",
                         help="License label applied when scanning --source-dir.")
     parser.add_argument("--default-license-url", default="",
@@ -261,8 +332,14 @@ def main():
         seed=args.seed,
         require_license=args.require_license,
         require_caption=not args.allow_missing_caption,
+        near_duplicate_hamming=args.near_duplicate_hamming,
     )
-    print(f"Prepared {summary['kept']} images ({summary['train_count']} train, {summary['val_count']} val, {summary['skipped']} skipped).")
+    print(
+        f"Prepared {summary['kept']} images "
+        f"({summary['train_count']} train, {summary['val_count']} val, "
+        f"{summary['group_count']} groups, {summary['near_duplicate_groups_multi']} multi-item, "
+        f"{summary['skipped']} skipped)."
+    )
     print(f"Splits: {splits_path}")
     print(f"Provenance manifest: {manifest_out}")
 

@@ -152,6 +152,41 @@ class DatasetPipelineTests(unittest.TestCase):
             self.assertEqual(report["split_leakage"]["exact_overlap"], [])
             self.assertEqual(report["provenance"]["licenses"], {"CC0-1.0": 8})
 
+    def test_prepare_dataset_groups_near_duplicates_without_split_leakage(self):
+        from PIL import Image
+        from audit_dataset import audit_dataset
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw_dir = root / "raw"
+            manifest_path, _ = generate_synthetic_dataset(raw_dir, size=64, limit=8)
+            entries = load_manifest_entries(manifest_path)
+
+            # Create two distinct-SHA256 near-duplicate copies of the first image.
+            base_img = Path(entries[0]["image"])
+            for idx in range(2):
+                dup_path = raw_dir / f"near_copy_{idx}.png"
+                with Image.open(base_img) as img:
+                    tweaked = img.copy()
+                    tweaked.putpixel((idx, idx), (10 + idx, 20, 30))
+                    tweaked.save(dup_path)
+                entries.append({
+                    **entries[0],
+                    "image": dup_path,
+                    "source": f"https://example.org/near-copy-{idx}",
+                })
+
+            for seed in (1, 7, 42, 99):
+                prep_dir = root / f"prepared_{seed}"
+                splits_path, _, summary = prepare_dataset(
+                    entries, prep_dir, output_size=64, validation_split=0.25,
+                    seed=seed, require_license=True, near_duplicate_hamming=4,
+                )
+                self.assertGreaterEqual(summary["near_duplicate_groups_multi"], 1)
+                self.assertTrue(splits_path.is_file())
+                report = audit_dataset(prep_dir)
+                self.assertEqual(report["split_leakage"]["exact_overlap"], [])
+                self.assertEqual(report["split_leakage"]["near_duplicate_overlap"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

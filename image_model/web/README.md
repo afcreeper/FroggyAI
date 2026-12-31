@@ -94,7 +94,9 @@ performs three sequential generations, and writes a browser-specific
 `SHA256SUMS.txt`. Artifacts are retained for 14 days and verify pipeline
 regressions rather than trained-model quality or real-device speed.
 
-The browser UI exposes classifier-free guidance strength (0–20, default 1.5).
+The browser UI exposes classifier-free guidance strength (0–20, default 1.5)
+and an optional **Clamp predicted clean sample (`x0`) to `[-1, 1]`** toggle
+(unchecked by default to preserve exact reference-vector behavior).
 The worker evaluates unconditional and prompt-conditioned predictions together
 in a two-item batch. This requires a checkpoint trained with condition dropout
 (e.g. `--condition-dropout 0.1`); older checkpoints have no reliable learned

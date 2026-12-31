@@ -125,3 +125,12 @@ test("applyGuidance and ddimStep reuse caller buffers and support in-place updat
   assert.deepEqual([...inPlace], [...expected]);
   assert.throws(() => ddimStep(image, noise, 0.81, 0.93, new Float32Array(2)), /match image length/);
 });
+
+test("ddimStep optionally clamps predicted clean sample to [-1, 1]", () => {
+  const image = new Float32Array([2.5, -3.0, 0.25]);
+  const noise = new Float32Array([0.0, 0.0, 0.0]);
+  const unclamped = ddimStep(image, noise, 1, 1, null, false);
+  const clamped = ddimStep(image, noise, 1, 1, null, true);
+  assert.deepEqual([...unclamped], [2.5, -3.0, 0.25]);
+  assert.deepEqual([...clamped], [1.0, -1.0, 0.25]);
+});

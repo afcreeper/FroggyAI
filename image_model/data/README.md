@@ -102,8 +102,10 @@ scale up `--per-query` before serious full-model training.
 
 In the verified `met_cc0_v2` local fetch (12 default queries, `--per-query 15`,
 `--delay 0.35`), 165 images were collected (`140 train / 25 val`; `house`
-returned `0/15` after strict whole-word filtering rejected non-house records),
-passed `validate_data.py --require-provenance` with 0 errors/warnings, had 0
-exact SHA-256 duplicates, and showed 4 dHash near-duplicate pairs (including 1
-cross-split pair between visually similar cupreous-metal cat figurines).
+returned `0/15` after strict whole-word filtering rejected non-house records)
+and passed `validate_data.py --require-provenance` with 0 errors/warnings and 0
+exact SHA-256 duplicates. Re-preparing with `prepare_dataset.py`'s default
+`--near-duplicate-hamming 4` grouping produced `161` groups (`4` multi-item
+near-duplicate groups) and verified **0** exact and **0** near-duplicate
+cross-split leaks in `audit-report.json` (`140 train / 25 val`).
 

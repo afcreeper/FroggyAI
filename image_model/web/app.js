@@ -134,7 +134,8 @@ function generate() {
     prompt,
     seed: $("seed").value,
     steps: $("steps").value,
-    guidanceScale: $("guidance").value
+    guidanceScale: $("guidance").value,
+    clipX0: Boolean($("clip-x0")?.checked)
   });
   setStatus("Starting browser CPU inference…");
 }

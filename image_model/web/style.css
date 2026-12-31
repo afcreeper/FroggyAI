@@ -18,6 +18,8 @@ textarea { resize: vertical; }
 .hint { font-size: .85rem; }
 code { color: #b4efc4; }
 .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.checkbox-row { display: flex; align-items: center; gap: 10px; font-weight: 500; color: #d5e8da; cursor: pointer; }
+.checkbox-row input[type="checkbox"] { width: auto; margin: 0; accent-color: #91e4aa; }
 .actions { display: flex; gap: 12px; margin-top: 20px; }
 .actions button { margin-top: 0; }
 button { width: 100%; margin-top: 20px; padding: 14px 18px; border: 0; border-radius: 12px; color: #092012; background: #91e4aa; font: inherit; font-weight: 800; cursor: pointer; }
