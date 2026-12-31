@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10251c">
+  <title>FroggyImage — Browser Lab</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <p class="eyebrow">FROGGYAI · EXPERIMENTAL IMAGE LAB</p>
+      <h1>FroggyImage <span>🐸</span></h1>
+      <p class="intro">Text-to-image inference in your browser, using ONNX Runtime Web and WebAssembly CPU.</p>
+    </header>
+
+    <section class="panel">
+      <label for="model-file">ONNX model file</label>
+      <input id="model-file" type="file" accept=".onnx,application/octet-stream">
+      <label for="config-file">Model config JSON</label>
+      <input id="config-file" type="file" accept=".json,application/json">
+      <p class="hint">Export both files with <code>python image_model/export_onnx.py</code>. The model stays on your device.</p>
+
+      <label for="prompt">Image prompt</label>
+      <textarea id="prompt" rows="3" maxlength="500" placeholder="A little green frog sitting beside a pond, storybook illustration"></textarea>
+
+      <div class="controls">
+        <label>Seed <input id="seed" type="number" value="42" step="1"></label>
+        <label>Sampling steps <input id="steps" type="number" value="40" min="1" max="500"></label>
+      </div>
+
+      <button id="generate" disabled>Load a model first</button>
+      <p id="status" role="status" aria-live="polite">Choose an exported ONNX model and its JSON config.</p>
+    </section>
+
+    <section class="result panel">
+      <h2>Generated image</h2>
+      <canvas id="preview" width="64" height="64" aria-label="Generated image preview"></canvas>
+      <a id="save" hidden download="froggy-image.png">Save PNG</a>
+    </section>
+
+    <footer>Experimental prototype. A trained checkpoint is required; random weights do not produce meaningful images.</footer>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
