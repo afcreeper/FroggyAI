@@ -1050,6 +1050,12 @@ async function api(request,env,url){
  if(url.pathname==="/api/plugins/github/callback"&&request.method==="GET")return handleGithubCallback(request,env,url);
  const auth=await authorized(request,env);if(!auth.ok)return auth.response;
  if(url.pathname.startsWith("/api/voice/"))return handleVoiceRequest(request,env,url);
+ if(url.pathname==="/api/mcp/tools"&&request.method==="GET"){
+  const githubTools=GITHUB_TOOLS.map(tool=>({name:tool.name,description:String(tool.description||"GitHub MCP tool")}));
+  const customTools=await getCustomMcpTools(env);
+  const tools=[...githubTools,...customTools.map(tool=>({name:tool.alias,displayName:tool.remoteName,serverName:tool.serverName,description:String(tool.description||"Custom MCP tool")}))];
+  return json({tools},200,request,env);
+ }
  if(url.pathname.startsWith("/api/mcp/servers"))return handleCustomMcpRequest(request,env,url,auth);
   if(url.pathname==="/api/plugins"||url.pathname.startsWith("/api/plugins/"))return handlePluginsRequest(request,env,url,auth);
  if(url.pathname==="/api/search"&&request.method==="GET"){const q=url.searchParams.get("q")||"";if(!q.trim())return json({error:"Provide a search query parameter `q`."},400,request,env);if(isRestrictedSearchRequest([{role:"user",content:q}]))return json({error:"Query matched safety restrictions.",sources:[]},400,request,env);try{const found=await runWebSearch(env,q);return json({query:q.trim(),sources:found},200,request,env)}catch(_e){return json({error:"Web search is temporarily unavailable."},502,request,env)}}
