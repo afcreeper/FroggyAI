@@ -53,6 +53,8 @@ For CPU-only training:
 
 Training now reserves 10% of the dataset for held-out validation by default and reports validation noise-prediction MSE every 500 steps. Change the fraction with `--validation-split 0.2`, disable it with `--validation-split 0`, or disable periodic evaluation with `--eval-every 0`. Validation loss is a diagnostic metric, not a direct measure of image quality.
 
+Training also saves a 2x2 sample preview grid every 1,000 steps under `image_model/samples/` by default. The previews use four simple prompts and a 50-step deterministic DDIM sampler. Change the interval with `--sample-every 250`, disable previews with `--sample-every 0`, or supply four prompts with `--sample-prompts "prompt one" "prompt two" "prompt three" "prompt four"`. Preview generation adds computation, so it can slow training.
+
 Training saves recovery checkpoints every 500 steps by default. Resume an interrupted run from the same checkpoint with:
 
     python image_model/train.py --data image_model/data --steps 5000 --device cpu --resume
@@ -100,12 +102,11 @@ assets.
 
 ## Current limitations and next milestones
 
-1. Verify the training and sampling loop on a small dataset.
-2. Add sample grids and more meaningful image-quality evaluation.
-3. Improve text conditioning and evaluate sampling quality.
-4. Test ONNX export and browser inference against the PyTorch model.
-5. Profile browser memory and CPU speed on different devices.
-6. Improve model quality before considering larger resolutions.
+1. Verify the training and sampling loop and compare preview outputs with the standalone sampler.
+2. Improve text conditioning and add more meaningful image-quality evaluation.
+3. Test ONNX export and browser inference against the PyTorch model.
+4. Profile browser memory and CPU speed on different devices.
+5. Improve model quality before considering larger resolutions.
 
 The model still needs to be trained and evaluated. The browser path is an
 inference prototype, not evidence that the model is already capable.
