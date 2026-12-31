@@ -73,14 +73,24 @@ export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar) {
       !(previousAlphaBar > 0 && previousAlphaBar <= 1)) {
     throw new RangeError("Alpha-bar values must be in (0, 1].");
   }
+  if (previousAlphaBar < alphaBar) {
+    throw new RangeError("Previous alpha-bar must be greater than or equal to current alpha-bar.");
+  }
   const result = new Float32Array(image.length);
   const x0Scale = 1 / Math.sqrt(alphaBar);
   const noiseScale = Math.sqrt(1 - alphaBar) * x0Scale;
-  const directionScale = Math.sqrt(Math.max(0, 1 - previousAlphaBar));
+  const directionScale = Math.sqrt(1 - previousAlphaBar);
   const signalScale = Math.sqrt(previousAlphaBar);
   for (let i = 0; i < image.length; i++) {
+    if (!Number.isFinite(image[i]) || !Number.isFinite(predictedNoise[i])) {
+      throw new RangeError("Image and predicted noise values must be finite.");
+    }
     const predictedClean = image[i] * x0Scale - noiseScale * predictedNoise[i];
-    result[i] = signalScale * predictedClean + directionScale * predictedNoise[i];
+    const nextValue = signalScale * predictedClean + directionScale * predictedNoise[i];
+    if (!Number.isFinite(nextValue)) {
+      throw new RangeError("DDIM update produced a non-finite value.");
+    }
+    result[i] = nextValue;
   }
   return result;
 }
