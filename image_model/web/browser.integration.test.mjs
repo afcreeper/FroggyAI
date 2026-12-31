@@ -56,7 +56,7 @@ async function waitForServer() {
   );
 }
 
-test("ONNX Runtime Web loads and runs a paired int64-input model in a real browser", async () => {
+test("Exported FroggyImage ONNX model runs in a real browser", async () => {
   try {
     await waitForServer();
     browser = await chromium.launch({ headless: true });
