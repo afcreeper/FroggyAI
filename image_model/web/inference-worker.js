@@ -28,14 +28,23 @@ function normalRandom(rng) {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
-async function generate({ prompt, seed, steps }) {
+async function generate({ prompt, seed, steps, guidanceScale }) {
   const total = Math.max(1, Math.min(config.timesteps, Number(steps) || 40));
+  const guidance = Number(guidanceScale ?? 1.5);
+  if (!Number.isFinite(guidance) || guidance < 0 || guidance > 20) {
+    throw new Error("Guidance strength must be between 0 and 20.");
+  }
   const rng = makeRng(seed);
   const count = 3 * 64 * 64;
   const imageData = new Float32Array(count);
   for (let i = 0; i < count; i++) imageData[i] = normalRandom(rng);
 
   const tokens = encodePrompt(prompt, config.max_prompt_bytes || 128);
+  const unconditionalTokens = new BigInt64Array(tokens.length);
+  unconditionalTokens.fill(256n);
+  const pairedTokens = new BigInt64Array(tokens.length * 2);
+  pairedTokens.set(unconditionalTokens, 0);
+  pairedTokens.set(tokens, tokens.length);
   const alphaBars = new Float32Array(config.timesteps);
   const alphas = new Float32Array(config.timesteps);
   let cumulative = 1;
@@ -54,12 +63,20 @@ async function generate({ prompt, seed, steps }) {
   let image = imageData;
   for (let index = 0; index < schedule.length; index++) {
     const timestep = schedule[index];
+    const pairedImage = new Float32Array(count * 2);
+    pairedImage.set(image, 0);
+    pairedImage.set(image, count);
+    const pairedTimestep = BigInt64Array.of(BigInt(timestep), BigInt(timestep));
     const output = await session.run({
-      image: new ort.Tensor("float32", image, [1, 3, 64, 64]),
-      timestep: new ort.Tensor("int64", BigInt64Array.of(BigInt(timestep)), [1]),
-      tokens: new ort.Tensor("int64", tokens, [1, tokens.length])
+      image: new ort.Tensor("float32", pairedImage, [2, 3, 64, 64]),
+      timestep: new ort.Tensor("int64", pairedTimestep, [2]),
+      tokens: new ort.Tensor("int64", pairedTokens, [2, tokens.length])
     });
-    const predicted = output.predicted_noise.data;
+    const predictions = output.predicted_noise.data;
+    const predicted = new Float32Array(count);
+    for (let j = 0; j < count; j++) {
+      predicted[j] = predictions[j] + guidance * (predictions[count + j] - predictions[j]);
+    }
     const alphaBar = alphaBars[timestep];
     const previousTimestep = index + 1 < schedule.length ? schedule[index + 1] : -1;
     const previousAlphaBar = previousTimestep >= 0 ? alphaBars[previousTimestep] : 1;
