@@ -40,6 +40,16 @@ For CPU-only training:
 
     python image_model/train.py --data image_model/data --steps 5000 --device cpu
 
+Training now saves recovery checkpoints every 500 steps by default. Resume an interrupted run from the same checkpoint with:
+
+    python image_model/train.py --data image_model/data --steps 5000 --device cpu --resume
+
+`--steps` is the target total step, not the number of additional steps. Use `--save-every 0` to disable periodic recovery saves.
+
+Run the quick model smoke tests from the repository root with:
+
+    python -m unittest discover -s image_model -p 'test_*.py'
+
 The model parameters start randomly. A checkpoint is written to
 `image_model/checkpoints/froggy-image.pt`. CPU training may be very slow.
 
