@@ -1,6 +1,6 @@
 import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs";
 import {
-  encodePrompt, makeRng, normalRandom, buildSchedule,
+  encodePrompt, makeRng, normalRandom, buildSchedule, buildAlphaBars,
   applyGuidance, ddimStep, validateModelConfig
 } from "./sampler.js";
 
@@ -27,13 +27,7 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
   const pairedTokens = new BigInt64Array(tokens.length * 2);
   pairedTokens.set(unconditionalTokens, 0);
   pairedTokens.set(tokens, tokens.length);
-  const alphaBars = new Float32Array(config.timesteps);
-  let cumulative = 1;
-  for (let i = 0; i < config.timesteps; i++) {
-    const beta = 1e-4 + (0.02 - 1e-4) * i / Math.max(1, config.timesteps - 1);
-    cumulative *= 1 - beta;
-    alphaBars[i] = cumulative;
-  }
+  const alphaBars = buildAlphaBars(config.timesteps);
 
   let image = imageData;
   for (let index = 0; index < schedule.length; index++) {
