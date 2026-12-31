@@ -81,7 +81,8 @@ function generate() {
     type: "generate",
     prompt,
     seed: $("seed").value,
-    steps: $("steps").value
+    steps: $("steps").value,
+    guidanceScale: $("guidance").value
   });
   setStatus("Starting browser CPU inference…");
 }
