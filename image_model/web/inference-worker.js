@@ -67,10 +67,28 @@ self.onmessage = async (event) => {
   try {
     if (message.type === "load") {
       config = validateModelConfig(message.config);
-      session = await ort.InferenceSession.create(message.model, {
+      const nextSession = await ort.InferenceSession.create(message.model, {
         executionProviders: ["wasm"],
         graphOptimizationLevel: "all"
       });
+      const expectedInputs = ["image", "timestep", "tokens"];
+      const expectedOutputs = ["predicted_noise"];
+      const actualInputs = [...nextSession.inputNames].sort();
+      const actualOutputs = [...nextSession.outputNames].sort();
+      if (JSON.stringify(actualInputs) !== JSON.stringify(expectedInputs)) {
+        await nextSession.release();
+        throw new Error(
+          `ONNX input mismatch. Expected ${expectedInputs.join(", ")}; received ${actualInputs.join(", ") || "(none)"}.`
+        );
+      }
+      if (JSON.stringify(actualOutputs) !== JSON.stringify(expectedOutputs)) {
+        await nextSession.release();
+        throw new Error(
+          `ONNX output mismatch. Expected ${expectedOutputs.join(", ")}; received ${actualOutputs.join(", ") || "(none)"}.`
+        );
+      }
+      if (session) await session.release();
+      session = nextSession;
       self.postMessage({ type: "loaded" });
     } else if (message.type === "generate") {
       if (!session || !config) throw new Error("Model is not loaded.");
