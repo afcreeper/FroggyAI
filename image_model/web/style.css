@@ -18,7 +18,10 @@ textarea { resize: vertical; }
 .hint { font-size: .85rem; }
 code { color: #b4efc4; }
 .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.actions { display: flex; gap: 12px; margin-top: 20px; }
+.actions button { margin-top: 0; }
 button { width: 100%; margin-top: 20px; padding: 14px 18px; border: 0; border-radius: 12px; color: #092012; background: #91e4aa; font: inherit; font-weight: 800; cursor: pointer; }
+button.secondary { width: auto; min-width: 112px; color: #d5e8da; background: #1e3828; border: 1px solid #41634c; }
 button:disabled { opacity: .55; cursor: not-allowed; }
 #status { min-height: 1.5em; }
 .result { text-align: center; }

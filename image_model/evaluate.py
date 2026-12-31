@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--steps", type=int, default=50)
     parser.add_argument("--guidance-scale", type=float, default=1.5)
+    parser.add_argument("--no-ema", action="store_true",
+                        help="Evaluate raw model weights even if EMA weights are saved.")
     parser.add_argument("--prompts", nargs=4, default=[
         "a green frog", "a red apple", "a small house", "a blue bird"
     ])
@@ -47,8 +49,9 @@ def main():
         raise SystemExit(f"Checkpoint not found: {checkpoint_path}")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
+    used_ema = (not args.no_ema) and ("ema_model" in checkpoint)
     model = FroggyImage(base=int(checkpoint.get("base", 64))).to(device)
-    model.load_state_dict(checkpoint["model"])
+    model.load_state_dict(checkpoint["ema_model"] if used_ema else checkpoint["model"])
     model.eval()
 
     timesteps = int(checkpoint["timesteps"])
@@ -66,6 +69,7 @@ def main():
         "kind": "prompt-gallery-diagnostic",
         "checkpoint": str(checkpoint_path),
         "checkpoint_step": int(checkpoint.get("step", 0)),
+        "used_ema": used_ema,
         "image_size": 64,
         "sampler": "deterministic-ddim-preview",
         "seed": args.seed,

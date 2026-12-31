@@ -21,6 +21,7 @@
       <label for="config-file">Model config JSON</label>
       <input id="config-file" type="file" accept=".json,application/json">
       <p class="hint">Export both files with <code>python image_model/export_onnx.py</code>. The model stays on your device.</p>
+      <p id="model-info" class="hint" hidden></p>
 
       <label for="prompt">Image prompt</label>
       <textarea id="prompt" rows="3" maxlength="500" placeholder="A little green frog sitting beside a pond, storybook illustration"></textarea>
@@ -31,7 +32,10 @@
         <label>Guidance strength <input id="guidance" type="number" value="1.5" min="0" max="20" step="0.1"></label>
       </div>
 
-      <button id="generate" disabled>Load a model first</button>
+      <div class="actions">
+        <button id="generate" disabled>Load a model first</button>
+        <button id="cancel" type="button" class="secondary" hidden>Cancel</button>
+      </div>
       <p id="status" role="status" aria-live="polite">Choose an exported ONNX model and its JSON config.</p>
     </section>
 

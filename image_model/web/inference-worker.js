@@ -10,8 +10,10 @@ ort.env.wasm.proxy = false;
 let session = null;
 let config = null;
 let cachedAlphaBars = null;
+let cancelRequested = false;
 
 async function generate({ prompt, seed, steps, guidanceScale }) {
+  cancelRequested = false;
   const guidance = Number(guidanceScale ?? 1.5);
   if (!Number.isFinite(guidance) || guidance < 0 || guidance > 20) {
     throw new Error("Guidance strength must be between 0 and 20.");
@@ -43,6 +45,9 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
 
   try {
     for (let index = 0; index < schedule.length; index++) {
+      if (cancelRequested) {
+        return { cancelled: true };
+      }
       const samplingStarted = performance.now();
       const timestep = schedule[index];
       pairedImage.set(image, 0);
@@ -83,6 +88,7 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
     if (typeof tokensTensor.dispose === "function") tokensTensor.dispose();
   }
   return {
+    cancelled: false,
     pixels: image,
     timings: {
       totalMs: performance.now() - totalStarted,
@@ -97,6 +103,10 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
 self.onmessage = async (event) => {
   const message = event.data;
   try {
+    if (message.type === "cancel") {
+      cancelRequested = true;
+      return;
+    }
     if (message.type === "load") {
       const nextConfig = validateModelConfig(message.config);
       const nextSession = await ort.InferenceSession.create(message.model, {
@@ -123,10 +133,24 @@ self.onmessage = async (event) => {
       config = nextConfig;
       cachedAlphaBars = buildAlphaBars(nextConfig.timesteps);
       session = nextSession;
-      self.postMessage({ type: "loaded" });
+      self.postMessage({
+        type: "loaded",
+        meta: {
+          timesteps: nextConfig.timesteps,
+          base_channels: nextConfig.base_channels ?? null,
+          training_step: nextConfig.training_step ?? null,
+          used_ema: Boolean(nextConfig.used_ema),
+          best_val_loss: nextConfig.best_val_loss ?? null,
+          license: nextConfig.license ?? null,
+        }
+      });
     } else if (message.type === "generate") {
       if (!session || !config) throw new Error("Model is not loaded.");
       const result = await generate(message);
+      if (result.cancelled) {
+        self.postMessage({ type: "cancelled" });
+        return;
+      }
       self.postMessage(
         { type: "complete", pixels: result.pixels, timings: result.timings },
         [result.pixels.buffer]

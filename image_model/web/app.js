@@ -5,6 +5,8 @@ const modelInput = $("model-file");
 const configInput = $("config-file");
 const promptInput = $("prompt");
 const generateButton = $("generate");
+const cancelButton = $("cancel");
+const modelInfo = $("model-info");
 const status = $("status");
 const canvas = $("preview");
 const context = canvas.getContext("2d");
@@ -15,15 +17,43 @@ let busy = false;
 
 function setStatus(message) { status.textContent = message; }
 
+function formatModelMeta(meta) {
+  if (!meta) return "";
+  const parts = [];
+  if (meta.base_channels) parts.push(`base ${meta.base_channels}`);
+  if (meta.timesteps) parts.push(`${meta.timesteps} timesteps`);
+  if (meta.training_step !== null && meta.training_step !== undefined) {
+    parts.push(`step ${meta.training_step}${meta.training_step < 1000 ? " (experimental/under-trained)" : ""}`);
+  }
+  if (meta.used_ema) parts.push("EMA weights");
+  if (typeof meta.best_val_loss === "number") parts.push(`best val MSE ${meta.best_val_loss.toFixed(4)}`);
+  if (meta.license) parts.push(`license: ${meta.license}`);
+  parts.push("backend: WebAssembly CPU");
+  return parts.join(" · ");
+}
+
 worker.addEventListener("message", (event) => {
   const message = event.data;
   if (message.type === "loaded") {
     loaded = true;
+    busy = false;
     generateButton.disabled = false;
     generateButton.textContent = "Generate image";
+    cancelButton.hidden = true;
+    const summary = formatModelMeta(message.meta);
+    if (modelInfo) {
+      modelInfo.textContent = summary;
+      modelInfo.hidden = !summary;
+    }
     setStatus("Model loaded. Inference runs on this device's CPU in a background worker.");
   } else if (message.type === "progress") {
     setStatus("Generating on CPU… step " + message.current + " / " + message.total);
+  } else if (message.type === "cancelled") {
+    busy = false;
+    cancelButton.hidden = true;
+    cancelButton.disabled = false;
+    generateButton.disabled = !loaded;
+    setStatus("Generation cancelled.");
   } else if (message.type === "complete") {
     const image = message.pixels;
     const pixels = context.createImageData(64, 64);
@@ -43,13 +73,18 @@ worker.addEventListener("message", (event) => {
       : "";
     setStatus("Finished. This is a 64×64 experimental output." + timingText);
     busy = false;
+    cancelButton.hidden = true;
+    cancelButton.disabled = false;
     generateButton.disabled = !loaded;
   } else if (message.type === "error") {
     setStatus("Error: " + message.message);
     loaded = false;
     busy = false;
+    cancelButton.hidden = true;
+    cancelButton.disabled = false;
     generateButton.disabled = true;
     generateButton.textContent = "Load a model first";
+    if (modelInfo) modelInfo.hidden = true;
   }
 });
 
@@ -60,11 +95,14 @@ async function loadModel() {
     loaded = false;
     generateButton.disabled = true;
     generateButton.textContent = "Choose both model files";
+    if (modelInfo) modelInfo.hidden = true;
     return;
   }
   try {
     loaded = false;
+    busy = false;
     generateButton.disabled = true;
+    cancelButton.hidden = true;
     setStatus("Loading model into browser memory…");
     const config = validateModelConfig(JSON.parse(await configFile.text()));
     const model = await modelFile.arrayBuffer();
@@ -73,6 +111,7 @@ async function loadModel() {
     loaded = false;
     generateButton.disabled = true;
     generateButton.textContent = "Load a model first";
+    if (modelInfo) modelInfo.hidden = true;
     setStatus(error.message || String(error));
   }
 }
@@ -83,6 +122,8 @@ function generate() {
   if (!prompt) { setStatus("Enter a prompt first."); return; }
   busy = true;
   generateButton.disabled = true;
+  cancelButton.hidden = false;
+  cancelButton.disabled = false;
   $("save").hidden = true;
   worker.postMessage({
     type: "generate",
@@ -94,6 +135,14 @@ function generate() {
   setStatus("Starting browser CPU inference…");
 }
 
+function cancelGeneration() {
+  if (!busy) return;
+  cancelButton.disabled = true;
+  worker.postMessage({ type: "cancel" });
+  setStatus("Cancelling after the current step…");
+}
+
 modelInput.addEventListener("change", loadModel);
 configInput.addEventListener("change", loadModel);
 generateButton.addEventListener("click", generate);
+cancelButton.addEventListener("click", cancelGeneration);
