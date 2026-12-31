@@ -85,6 +85,54 @@ class CaptionedImages(Dataset):
             return self.transform(image), encode_prompt(caption)
 
 
+
+@torch.no_grad()
+def save_sample_grid(model, alpha_bars, timesteps, device, output_path,
+                     prompts, seed, sample_steps=50):
+    """Save a small deterministic DDIM preview grid for fixed text prompts."""
+    was_training = model.training
+    model.eval()
+    count = len(prompts)
+    generator = torch.Generator(device=device).manual_seed(seed)
+    x = torch.randn((count, 3, 64, 64), device=device, generator=generator)
+    tokens = torch.stack([encode_prompt(prompt) for prompt in prompts]).to(device)
+    schedule = torch.linspace(
+        timesteps - 1, 0, min(sample_steps, timesteps), device=device
+    ).long().unique_consecutive()
+
+    for index, current in enumerate(schedule):
+        t = torch.full((count,), int(current.item()), device=device, dtype=torch.long)
+        predicted_noise = model(x, t, tokens)
+        alpha_bar = alpha_bars[current]
+        previous = schedule[index + 1] if index + 1 < len(schedule) else None
+        previous_alpha = alpha_bars[previous] if previous is not None else torch.ones(
+            (), device=device
+        )
+        predicted_clean = (
+            x - (1 - alpha_bar).sqrt() * predicted_noise
+        ) / alpha_bar.sqrt()
+        x = previous_alpha.sqrt() * predicted_clean + (
+            1 - previous_alpha
+        ).sqrt() * predicted_noise
+
+    pixels = ((x.clamp(-1, 1) + 1) * 127.5).byte().cpu()
+    images = [
+        Image.fromarray(pixels[i].permute(1, 2, 0).numpy(), mode="RGB")
+        for i in range(count)
+    ]
+    columns = min(2, count)
+    rows = (count + columns - 1) // columns
+    grid = Image.new("RGB", (columns * 64, rows * 64), "white")
+    for index, image in enumerate(images):
+        grid.paste(image, ((index % columns) * 64, (index // columns) * 64))
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    grid.save(output_path)
+    if was_training:
+        model.train()
+    return output_path
+
+
 def save_checkpoint(path, model, optimizer, step, timesteps, base, seed):
     """Write checkpoints atomically so an interrupted save doesn't corrupt the last one."""
     path = Path(path)
@@ -121,12 +169,22 @@ def main():
                         help="Fraction held out for evaluation; set to 0 to disable.")
     parser.add_argument("--eval-every", type=int, default=500,
                         help="Evaluate held-out data every N steps; 0 disables evaluation.")
+    parser.add_argument("--sample-every", type=int, default=1000,
+                        help="Save a 2x2 preview grid every N steps; 0 disables previews.")
+    parser.add_argument("--sample-dir", default="image_model/samples")
+    parser.add_argument("--sample-steps", type=int, default=50,
+                        help="Number of DDIM steps used for preview grids.")
+    parser.add_argument("--sample-prompts", nargs=4, default=[
+        "a green frog", "a red apple", "a small house", "a blue bird"
+    ], metavar=("PROMPT1", "PROMPT2", "PROMPT3", "PROMPT4"))
     args = parser.parse_args()
 
     if args.steps < 1 or args.batch_size < 1 or args.timesteps < 1:
         parser.error("--steps, --batch-size, and --timesteps must be positive")
-    if args.save_every < 0 or args.log_every < 1 or args.eval_every < 0:
-        parser.error("--save-every and --eval-every must be non-negative; --log-every must be positive")
+    if args.save_every < 0 or args.log_every < 1 or args.eval_every < 0 or args.sample_every < 0:
+        parser.error("save/evaluation/sample intervals must be non-negative; --log-every must be positive")
+    if args.sample_steps < 1:
+        parser.error("--sample-steps must be positive")
     if not 0.0 <= args.validation_split < 1.0:
         parser.error("--validation-split must be in [0, 1)")
 
@@ -215,6 +273,14 @@ def main():
                     device, args.seed + step
                 )
                 print(f"step {step}/{args.steps} validation_loss={validation_loss:.4f}")
+
+            if args.sample_every and step % args.sample_every == 0:
+                sample_path = Path(args.sample_dir) / f"step-{step:08d}.png"
+                save_sample_grid(
+                    model, alpha_bars, args.timesteps, device, sample_path,
+                    args.sample_prompts, args.seed + step, args.sample_steps
+                )
+                print(f"Saved sample grid: {sample_path}")
 
             if args.save_every and step % args.save_every == 0:
                 save_checkpoint(
