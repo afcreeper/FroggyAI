@@ -105,16 +105,24 @@ feature metric is claimed or silently downloaded.
 
 After a checkpoint exists:
 
-    python image_model/generate.py --prompt "A green frog beside a pond, storybook illustration" --guidance-scale 1.5
+    python image_model/generate.py --prompt "A green frog beside a pond, storybook illustration" --sampler ddim --steps 40 --guidance-scale 1.5
 
-The starter sampler outputs a 64x64 PNG.
+`generate.py`, `evaluate.py`, and `export_onnx.py` automatically load EMA weights
+(`ema_model`) when present unless `--no-ema` is passed.
+
+## Training upgrades & release packaging
+
+- `train.py` now supports configurable `--base` (verified on `--resume`), `--ema-decay` (default `0.999`), linear warmup + cosine LR decay (`--warmup-steps`, `--min-lr`), CUDA mixed precision (`--amp`), `--best-checkpoint` tracking, and `--split-file` (from `prepare_dataset.py`) while keeping `weights_only=True` safe RNG checkpoint recovery and `--require-provenance`.
+- `prepare_dataset.py` cleans images, enforces `--require-license`, deduplicates by SHA-256, center-crops to `64×64`, and emits disjoint `splits.json` + `dataset_manifest.json`.
+- `make_synthetic_dataset.py` generates tiny CC0 geometric shape images strictly for end-to-end pipeline sanity checks (not general-purpose training).
+- `package_release.py` exports a checksummed browser bundle (`froggy-image.onnx`, `froggy-image.json` with SHA-256 and training metadata, `RELEASE_CARD.md`, and `SHA256SUMS.txt`). Checkpoints under 1,000 steps are labeled `EXPERIMENTAL / UNDER-TRAINED`.
 
 ## Run in a browser without a GPU server
 
 The browser prototype is documented in [web/README.md](web/README.md).
 
 1. Train a checkpoint using the Python instructions above.
-2. Export it with `python image_model/export_onnx.py`.
+2. Export it with `python image_model/export_onnx.py` or bundle it with `python image_model/package_release.py`.
 3. Serve the repository over HTTP and open `/image_model/web/`.
 4. Select the generated ONNX model and JSON config, then enter a prompt.
 
@@ -133,12 +141,10 @@ assets.
 
 ## Current limitations and next milestones
 
-1. Verify the training and sampling loop and compare preview outputs with the standalone sampler.
-2. Validate classifier-free guidance against checkpoints trained with condition dropout.
-3. Evaluate positional text conditioning and add more meaningful image-quality metrics.
-4. Test ONNX export and browser inference against the PyTorch model.
-5. Profile browser memory and CPU speed on different devices.
-6. Improve model quality before considering larger resolutions.
+1. Obtain a sufficiently large, properly licensed real-world captioned dataset and run full GPU training.
+2. Monitor `training.jsonl`, validation MSE, and fixed prompt galleries across checkpoints to tune CFG and sampling steps.
+3. Evaluate positional text conditioning and model capacity before considering larger resolutions.
+4. Benchmark genuinely trained checkpoints across desktop and mobile browsers before publishing a release.
 
-The model still needs to be trained and evaluated. The browser path is an
-inference prototype, not evidence that the model is already capable.
+The model still needs real-world training and visual evaluation. The browser path
+and CI sanity-check pipeline verify infrastructure, not general image quality.

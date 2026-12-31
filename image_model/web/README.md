@@ -80,15 +80,19 @@ it ready; mismatched interfaces are rejected with a specific error.
 
 The browser worker caches the alpha-bar schedule at load time, reuses its paired
 image/timestep/prompt tensor inputs plus its guidance and in-place DDIM buffers
-across sequential denoising steps, and disposes ONNX tensors after use to avoid
-unnecessary allocations. The UI reports
-measured ONNX inference time and average time per step separately from sampling
-overhead. Each browser-engine integration test performs three sequential generations
-and writes a browser-specific `froggyimage-browser-smoke-benchmark` JSON artifact
-in GitHub Actions when the timing checks succeed. It uses a tiny randomly initialized test checkpoint
-and a two-step run, so the artifact is useful for checking pipeline regressions,
-not for comparing real-device performance or trained-model speed. Artifacts are
-retained for 14 days.
+across sequential denoising steps, disposes ONNX tensors after use, and supports
+cooperative cancellation via the **Cancel** button. After loading, the UI
+displays model metadata (`base_channels`, `timesteps`, `training_step`, EMA
+status, `best_val_loss`, and `license`) and labels checkpoints under 1,000 steps
+as experimental/under-trained. The UI reports measured ONNX inference time and
+average time per step separately from sampling overhead. Each browser-engine
+integration test runs against a CI-trained `base=8` sanity checkpoint (6 steps
+on a CC0 synthetic geometric dataset, packaged via `package_release.py`),
+performs three sequential generations, and writes a browser-specific
+`froggyimage-browser-smoke-benchmark` artifact containing the timing JSON,
+`metrics.jsonl`, `gallery.png`, `gallery.json`, `RELEASE_CARD.md`, and
+`SHA256SUMS.txt`. Artifacts are retained for 14 days and verify pipeline
+regressions rather than trained-model quality or real-device speed.
 
 The browser UI exposes classifier-free guidance strength (0–20, default 1.5).
 The worker evaluates unconditional and prompt-conditioned predictions together

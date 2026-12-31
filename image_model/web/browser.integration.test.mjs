@@ -81,6 +81,11 @@ test("Exported FroggyImage ONNX model runs in a real browser", async () => {
       () => document.querySelector("#status").textContent.includes("Model loaded"),
       null, { timeout: 60000 }
     );
+    const modelInfoText = await page.locator("#model-info").textContent();
+    assert.ok(modelInfoText.includes("WebAssembly CPU"), `Missing backend info: ${modelInfoText}`);
+    assert.ok(modelInfoText.includes("base 8"), `Missing base channels: ${modelInfoText}`);
+    assert.ok(modelInfoText.includes("EMA weights"), `Missing EMA flag: ${modelInfoText}`);
+    assert.ok(modelInfoText.includes("CC0-1.0"), `Missing license info: ${modelInfoText}`);
 
     await page.locator("#prompt").fill("a small green frog");
     await page.locator("#steps").fill("2");
@@ -111,7 +116,7 @@ test("Exported FroggyImage ONNX model runs in a real browser", async () => {
     }
     const benchmarkReport = {
       kind: "integration-smoke",
-      model: "exported-randomly-initialized-test-checkpoint",
+      model: "ci-synthetic-sanity-trained-checkpoint",
       prompt: "a small green frog",
       steps: 2,
       runs: benchmark.length,

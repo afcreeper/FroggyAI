@@ -85,8 +85,43 @@ jobs:
       - name: Install browser engine
         run: npx playwright install --with-deps ${{ matrix.browser }}
 
-      - name: Create browser test model
-        run: python image_model/web/create_browser_fixture.py --export-model
+      - name: Run end-to-end sanity training, evaluation, and release packaging
+        run: |
+          WORK="${RUNNER_TEMP}/froggyimage-sanity"
+          python image_model/make_synthetic_dataset.py --output-dir "${WORK}/raw" --limit 12
+          python image_model/validate_data.py --data "${WORK}/raw"
+          python image_model/prepare_dataset.py --manifest "${WORK}/raw/manifest.jsonl" --output-dir "${WORK}/prepared" --require-license --validation-split 0.25
+          python image_model/train.py \
+            --data "${WORK}/prepared/images" \
+            --split-file "${WORK}/prepared/splits.json" \
+            --base 8 --steps 4 --batch-size 2 --timesteps 100 --device cpu \
+            --warmup-steps 2 --ema-decay 0.9 \
+            --eval-every 2 --save-every 2 --sample-every 4 --sample-steps 2 --log-every 1 \
+            --checkpoint "${WORK}/ckpt.pt" \
+            --best-checkpoint "${WORK}/ckpt-best.pt" \
+            --sample-dir "${WORK}/samples" \
+            --metrics-file "${WORK}/metrics.jsonl"
+          python image_model/train.py \
+            --data "${WORK}/prepared/images" \
+            --split-file "${WORK}/prepared/splits.json" \
+            --base 8 --steps 6 --batch-size 2 --timesteps 100 --device cpu \
+            --warmup-steps 2 --ema-decay 0.9 \
+            --eval-every 2 --save-every 2 --sample-every 0 --log-every 1 \
+            --checkpoint "${WORK}/ckpt.pt" \
+            --best-checkpoint "${WORK}/ckpt-best.pt" \
+            --metrics-file "${WORK}/metrics.jsonl" \
+            --resume
+          python image_model/evaluate.py \
+            --checkpoint "${WORK}/ckpt-best.pt" \
+            --output "${WORK}/eval/gallery.png" \
+            --steps 2 --guidance-scale 1.5
+          python image_model/package_release.py \
+            --checkpoint "${WORK}/ckpt-best.pt" \
+            --output-dir "${WORK}/release" \
+            --license "CC0-1.0" \
+            --dataset-summary "CI synthetic geometric sanity-check dataset (12 images, 6 steps)"
+          cp "${WORK}/release/froggy-image.onnx" image_model/web/browser-test-model.onnx
+          cp "${WORK}/release/froggy-image.json" image_model/web/browser-test-model.json
 
       - name: Run real-browser ONNX Runtime Web integration
         env:
@@ -94,11 +129,18 @@ jobs:
           FROGGY_BENCHMARK_OUTPUT: ${{ runner.temp }}/froggyimage-browser-smoke-benchmark.json
         run: node --test image_model/web/browser.integration.test.mjs
 
-      - name: Upload browser smoke benchmark
+      - name: Upload browser smoke benchmark and sanity training artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: froggyimage-browser-smoke-benchmark-${{ matrix.browser }}
-          path: ${{ runner.temp }}/froggyimage-browser-smoke-benchmark.json
+          path: |
+            ${{ runner.temp }}/froggyimage-browser-smoke-benchmark.json
+            ${{ runner.temp }}/froggyimage-sanity/metrics.jsonl
+            ${{ runner.temp }}/froggyimage-sanity/eval/gallery.png
+            ${{ runner.temp }}/froggyimage-sanity/eval/gallery.json
+            ${{ runner.temp }}/froggyimage-sanity/samples/*.png
+            ${{ runner.temp }}/froggyimage-sanity/release/RELEASE_CARD.md
+            ${{ runner.temp }}/froggyimage-sanity/release/SHA256SUMS.txt
           if-no-files-found: ignore
           retention-days: 14
