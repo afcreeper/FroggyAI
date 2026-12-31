@@ -57,9 +57,11 @@ Training now saves recovery checkpoints every 500 steps by default. Resume an in
 
 `--steps` is the target total step, not the number of additional steps. Use `--save-every 0` to disable periodic recovery saves.
 
-Run the quick model smoke tests from the repository root with:
+Run the quick model and dataset-validator tests from the repository root with:
 
-    python -m unittest discover -s image_model -p 'test_*.py'
+    python -m unittest discover -s image_model -p 'test_*.py' -v
+
+GitHub Actions also runs these tests and Python syntax checks whenever files under `image_model/` change.
 
 The model parameters start randomly. A checkpoint is written to
 `image_model/checkpoints/froggy-image.pt`. CPU training may be very slow.
@@ -97,7 +99,7 @@ assets.
 ## Current limitations and next milestones
 
 1. Verify the training and sampling loop on a small dataset.
-2. Add train/validation splits, checkpoint resume, and sample grids.
+2. Add train/validation splits and sample grids.
 3. Improve text conditioning and evaluate sampling quality.
 4. Test ONNX export and browser inference against the PyTorch model.
 5. Profile browser memory and CPU speed on different devices.
