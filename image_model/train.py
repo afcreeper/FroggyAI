@@ -194,7 +194,7 @@ def append_metrics(path, record):
     metrics_path = Path(path)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
     with metrics_path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\\n")
+        handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
 
 
 def main():
