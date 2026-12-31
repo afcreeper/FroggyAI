@@ -74,7 +74,12 @@ export function validateModelConfig(config) {
   if (!config || config.image_size !== 64 || config.channels !== 3 ||
       !Number.isInteger(config.timesteps) || config.timesteps < 1 ||
       (config.max_prompt_bytes !== undefined &&
-       (!Number.isInteger(config.max_prompt_bytes) || config.max_prompt_bytes < 1))) {
+       (!Number.isInteger(config.max_prompt_bytes) || config.max_prompt_bytes < 1)) ||
+      (config.input_names !== undefined &&
+       (!Array.isArray(config.input_names) ||
+        config.input_names.length !== 3 ||
+        !["image", "timestep", "tokens"].every(name => config.input_names.includes(name)))) ||
+      (config.output_name !== undefined && config.output_name !== "predicted_noise")) {
     throw new Error("Unsupported model config. Expected a 64×64 RGB FroggyImage export.");
   }
   return config;
