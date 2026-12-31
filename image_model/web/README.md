@@ -68,9 +68,10 @@ node --test image_model/web/sampler.test.mjs
 
 The GitHub Actions browser integration job also creates a small, randomly
 initialized base-8 FroggyImage checkpoint, exports it through the production
-`export_onnx.py` path, and exercises that ONNX artifact in Chromium. This checks
-the actual model graph and browser runtime wiring; it does not test image quality
-or replace training on a licensed captioned dataset.
+`export_onnx.py` path, and exercises that ONNX artifact in Chromium, Firefox,
+and WebKit. This checks the actual model graph and browser runtime wiring across
+three browser engines; it does not test image quality or replace training on a
+licensed captioned dataset.
 
 The UI and inference worker share the same model-config validator, so malformed
 metadata is rejected before ONNX Runtime attempts to load the model. The worker
@@ -82,9 +83,9 @@ image/timestep/prompt tensor inputs plus its guidance and in-place DDIM buffers
 across sequential denoising steps, and disposes ONNX tensors after use to avoid
 unnecessary allocations. The UI reports
 measured ONNX inference time and average time per step separately from sampling
-overhead. The Chromium integration test performs three sequential generations
-and writes a `froggyimage-browser-smoke-benchmark` JSON artifact in GitHub Actions
-when the timing checks succeed. It uses a tiny randomly initialized test checkpoint
+overhead. Each browser-engine integration test performs three sequential generations
+and writes a browser-specific `froggyimage-browser-smoke-benchmark` JSON artifact
+in GitHub Actions when the timing checks succeed. It uses a tiny randomly initialized test checkpoint
 and a two-step run, so the artifact is useful for checking pipeline regressions,
 not for comparing real-device performance or trained-model speed. Artifacts are
 retained for 14 days.
@@ -108,3 +109,9 @@ unconditional condition, so guidance may not improve their outputs.
   is required.
 - The Python exporter uses the existing checkpoint format. Training still
   happens in Python; this version does not train inside the browser.
+
+
+The browser integration workflow runs the same exported-model smoke test in
+Chromium, Firefox, and WebKit. This is a compatibility smoke test, not a
+comprehensive device matrix: actual CPU speed and memory should still be
+measured on representative desktop and mobile hardware before release.
