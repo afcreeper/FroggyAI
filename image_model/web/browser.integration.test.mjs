@@ -83,6 +83,7 @@ test("Exported FroggyImage ONNX model runs in a real browser", async () => {
       null, { timeout: 60000 }
     );
     assert.equal(await page.locator("#save").isVisible(), true);
+    assert.match(await page.locator("#status").textContent(), /Inference: .*ms\/step/);
     assert.deepEqual(pageErrors, []);
   } finally {
     if (browser) await browser.close();
