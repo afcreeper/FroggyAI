@@ -59,12 +59,19 @@ browser memory and executed with the WASM CPU backend.
 The demo can also be hosted as static files. Users need to select or otherwise
 receive the model artifact; the repository does not include trained weights.
 
+The browser UI exposes classifier-free guidance strength (0–20, default 1.5).
+The worker evaluates unconditional and prompt-conditioned predictions together
+in a two-item batch. This requires a checkpoint trained with condition dropout
+(e.g. `--condition-dropout 0.1`); older checkpoints have no reliable learned
+unconditional condition, so guidance may not improve their outputs.
+
 ## Important limitations
 
 - The original network is 64×64 and randomly initialized until trained.
 - Browser inference speed depends on the visitor's CPU and available memory.
-- This first demo uses a basic deterministic DDIM-style reduced-step sampler;
-  quality and numerical parity with the original PyTorch sampler must be tested.
+- This demo uses a basic deterministic DDIM-style reduced-step sampler with
+  classifier-free guidance; quality and numerical parity with the original
+  PyTorch sampler must be tested.
 - It is a prototype, not a claim of production image quality.
 - The model is local after selection, but the ONNX Runtime JavaScript package
   is fetched from jsDelivr. Self-host the runtime assets if fully offline use
