@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, "../../..");
+const root = path.resolve(here, "../..");
 const modelPath = path.join(here, "browser-test-model.onnx");
 const configPath = path.join(here, "browser-test-model.json");
 const server = spawn("python", ["-u", "-c", [
