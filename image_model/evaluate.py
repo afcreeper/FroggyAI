@@ -82,7 +82,7 @@ def main():
     }
     report_path = output_path.with_suffix(".json")
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Saved prompt gallery: {output_path}")
     print(f"Saved evaluation report: {report_path}")
 
