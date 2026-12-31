@@ -3,7 +3,8 @@ import unittest
 
 import torch
 
-from froggy_image import FroggyImage, encode_prompt, sinusoidal_position_encoding
+from froggy_image import (FroggyImage, apply_classifier_free_guidance, encode_prompt,
+                          sinusoidal_position_encoding)
 
 
 class FroggyImageSmokeTests(unittest.TestCase):
@@ -23,6 +24,22 @@ class FroggyImageSmokeTests(unittest.TestCase):
         first = sinusoidal_position_encoding(8, 16, torch.device("cpu"), torch.float32)
         second = sinusoidal_position_encoding(8, 16, torch.device("cpu"), torch.float32)
         self.assertTrue(torch.equal(first, second))
+
+    def test_classifier_free_guidance_endpoints(self):
+        unconditional = torch.tensor([1.0, 2.0])
+        conditional = torch.tensor([3.0, 6.0])
+        self.assertTrue(torch.equal(
+            apply_classifier_free_guidance(unconditional, conditional, 0), unconditional
+        ))
+        self.assertTrue(torch.equal(
+            apply_classifier_free_guidance(unconditional, conditional, 1), conditional
+        ))
+        guided = apply_classifier_free_guidance(unconditional, conditional, 2)
+        self.assertTrue(torch.equal(guided, torch.tensor([5.0, 10.0])))
+
+    def test_classifier_free_guidance_rejects_negative_scale(self):
+        with self.assertRaises(ValueError):
+            apply_classifier_free_guidance(torch.zeros(1), torch.ones(1), -0.1)
 
     def test_model_predicts_noise_with_input_shape(self):
         model = FroggyImage(base=8)
