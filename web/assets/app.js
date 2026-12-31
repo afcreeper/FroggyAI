@@ -262,8 +262,8 @@
         sqlComments ? "(--[^\\n]*)" : "",
         "(\/\\*[\s\\S]*?\\*\/)",
         '("(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`)',
-        "(\\b\\d+(?:\\.\\d+)?\\b)",
-        "(\\b[A-Za-z_][A-Za-z0-9_]*\\b)",
+        "(\b\\d+(?:\\.\\d+)?\b)",
+        "(\b[A-Za-z_][A-Za-z0-9_]*\b)",
       ].filter(Boolean).join("|"),
       "g"
     );
@@ -2251,7 +2251,7 @@
     const caret = prompt.selectionStart;
     if (caret !== prompt.selectionEnd) { closeMentionMenu(); return; }
     const before = prompt.value.slice(0, caret);
-    const match = before.match(/(^|\\s)@([a-z]*)$/i);
+    const match = before.match(/(^|\s)@([a-z]*)$/i);
     if (!match) { closeMentionMenu(); return; }
     const start = caret - match[0].length + match[1].length;
     const query = match[2].toLowerCase();
@@ -2289,7 +2289,7 @@
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     let value = $("#prompt").value;
-    const mention = value.match(/(^|\\s)@(search|github)\\b/i);
+    const mention = value.match(/(^|\s)@(search|github)\b/i);
     if (mention) {
       const route = mention[2].toLowerCase() === "search" ? "/search" : "/github";
       value = `${route} ${value.replace(mention[0], " ").trim()}`.trim();
