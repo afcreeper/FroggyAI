@@ -1438,6 +1438,29 @@
     }
   }
 
+  async function revealAssistantText(container, text) {
+    const value = String(text || "");
+    if (!value) {
+      renderMarkdown(container, value);
+      return;
+    }
+    const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion || value.length > 12000) {
+      renderMarkdown(container, value);
+      return;
+    }
+    const step = value.length > 5000 ? 4 : value.length > 2200 ? 3 : value.length > 900 ? 2 : 1;
+    const delay = value.length > 2200 ? 5 : 9;
+    let visible = 0;
+    while (visible < value.length) {
+      visible = Math.min(value.length, visible + step);
+      renderMarkdown(container, value.slice(0, visible));
+      if (visible < value.length) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+      }
+    }
+  }
+
   async function sendMessage(text, options = {}) {
     if (state.isGenerating) return;
     const trimmed = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim();
@@ -1594,7 +1617,7 @@
       );
       if (Number.isFinite(data.gemmaNeurons)) recordGemmaUsage(data.gemmaNeurons);
       pending.content.replaceChildren();
-      renderMarkdown(pending.content, replyText);
+      await revealAssistantText(pending.content, replyText);
       if (finalActivities.length) {
         renderActionPanel(pending.content, finalActivities);
       }
