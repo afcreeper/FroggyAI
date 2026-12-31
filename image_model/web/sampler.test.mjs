@@ -99,3 +99,11 @@ test("DDIM update matches an independently calculated reference vector", () => {
       `DDIM output ${i}: expected ${expected[i]}, received ${actual[i]}`);
   }
 });
+
+test("DDIM step rejects invalid alpha ordering and non-finite values", () => {
+  assert.throws(() => ddimStep([1], [0], 0.9, 0.8), /greater than or equal/);
+  assert.throws(() => ddimStep([1], [0], Number.NaN, 1), /in \(0, 1\]/);
+  assert.throws(() => ddimStep([Number.POSITIVE_INFINITY], [0], 0.8, 0.9), /finite/);
+  assert.throws(() => ddimStep([1], [Number.NaN], 0.8, 0.9), /finite/);
+  assert.throws(() => ddimStep([3.4e38], [-3.4e38], 0.01, 1), /non-finite/);
+});
