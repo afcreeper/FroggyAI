@@ -39,6 +39,15 @@ overlong captions before spending time training:
 
     python image_model/validate_data.py --data image_model/data
 
+For a real training run, record source and license details for every image in
+`image_model/data/dataset-manifest.json` and enforce the records:
+
+    python image_model/validate_data.py --data image_model/data --require-provenance
+
+The manifest format and important licensing caveats are documented in
+[data/README.md](data/README.md). The manifest records claims supplied by the
+dataset maintainer; it does not independently verify or grant image rights.
+
 The checker decodes full image payloads (catching truncated or corrupt files),
 checks sidecar captions for invalid UTF-8, reports source image dimensions,
 warns on missing/empty/overlong (>128-byte) captions, flags extreme aspect ratios
@@ -60,11 +69,13 @@ Training uses classifier-free condition dropout (10% by default): some captions 
 
 Training also saves a 2x2 sample preview grid every 1,000 steps under `image_model/samples/` by default. The previews use four simple prompts and a 50-step deterministic DDIM sampler. Change the interval with `--sample-every 250`, disable previews with `--sample-every 0`, or supply four prompts with `--sample-prompts "prompt one" "prompt two" "prompt three" "prompt four"`. Preview generation adds computation, so it can slow training.
 
-Training saves recovery checkpoints every 500 steps by default. Resume an interrupted run from the same checkpoint with:
+Training saves recovery checkpoints every 500 steps by default. Checkpoints include model and optimizer state plus PyTorch, CUDA, and data-loader RNG state, so resuming restores the saved random streams when the runtime supports them. Resume an interrupted run from the same checkpoint with:
 
     python image_model/train.py --data image_model/data --steps 5000 --device cpu --resume
 
-`--steps` is the target total step, not the number of additional steps. Use `--save-every 0` to disable periodic recovery saves.
+For a dataset with completed source/license records, add `--require-provenance` to the training command. Training also excludes exact byte-identical image files before splitting to reduce duplicate leakage. This does not detect visually similar or re-encoded near-duplicates.
+
+`--steps` is the target total step, not the number of additional steps. Use `--save-every 0` to disable periodic recovery saves. Training and validation events are appended to `image_model/metrics/training.jsonl`; change the path with `--metrics-file` or disable it with `--metrics-file ""`. The JSONL file is a local run artifact and should not be committed.
 
 Run the quick model and dataset-validator tests from the repository root with:
 
@@ -74,6 +85,21 @@ GitHub Actions also runs these tests and Python syntax checks whenever files und
 
 The model parameters start randomly. A checkpoint is written to
 `image_model/checkpoints/froggy-image.pt`. CPU training may be very slow.
+
+## Repeatable prompt-gallery evaluation
+
+After training a checkpoint, generate a fixed four-prompt gallery and a JSON
+diagnostic report:
+
+    python image_model/evaluate.py --checkpoint image_model/checkpoints/froggy-image.pt --seed 1234 --steps 50
+
+The default outputs are written under `image_model/evaluations/`. Keep the seed,
+prompts, sampler steps, and guidance scale fixed when comparing checkpoints.
+The report includes checkpoint step and basic pixel-distribution diagnostics
+that can flag nearly constant or collapsed outputs. These statistics do not
+measure semantic prompt alignment, composition, realism, or overall image
+quality; inspect the gallery manually. No FID, CLIP score, or other pretrained
+feature metric is claimed or silently downloaded.
 
 ## Generate with Python
 
