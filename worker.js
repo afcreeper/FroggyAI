@@ -1052,9 +1052,7 @@ async function api(request,env,url){
  if(url.pathname.startsWith("/api/voice/"))return handleVoiceRequest(request,env,url);
  if(url.pathname==="/api/mcp/tools"&&request.method==="GET"){
   const githubTools=GITHUB_TOOLS.map(tool=>({name:tool.name,description:String(tool.description||"GitHub MCP tool")}));
-  const customTools=await getCustomMcpTools(env);
-  const tools=[...githubTools,...customTools.map(tool=>({name:tool.alias,displayName:tool.remoteName,serverName:tool.serverName,description:String(tool.description||"Custom MCP tool")}))];
-  return json({tools},200,request,env);
+  return json({tools:githubTools},200,request,env);
  }
  if(url.pathname.startsWith("/api/mcp/servers"))return handleCustomMcpRequest(request,env,url,auth);
   if(url.pathname==="/api/plugins"||url.pathname.startsWith("/api/plugins/"))return handlePluginsRequest(request,env,url,auth);
