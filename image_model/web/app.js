@@ -39,9 +39,7 @@ worker.addEventListener("message", (event) => {
     save.hidden = false;
     const timing = message.timings;
     const timingText = timing
-      ? ` Inference: ${(timing.inferenceMs / 1000).toFixed(2)}s total
-        (${timing.averageInferenceMs.toFixed(1)}ms/step); sampling overhead:
-        ${timing.samplingMs.toFixed(1)}ms.`
+      ? ` Inference: ${(timing.inferenceMs / 1000).toFixed(2)}s total (${timing.averageInferenceMs.toFixed(1)}ms/step); sampling overhead: ${timing.samplingMs.toFixed(1)}ms.`
       : "";
     setStatus("Finished. This is a 64×64 experimental output." + timingText);
     busy = false;
