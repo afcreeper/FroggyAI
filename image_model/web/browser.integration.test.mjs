@@ -22,7 +22,7 @@ let serverPort;
 server.stdout.setEncoding("utf8");
 server.stdout.on("data", chunk => {
   serverOutput += chunk;
-  const match = serverOutput.match(/(?:^|\\n)(\\d+)(?:\\n|$)/);
+  const match = serverOutput.match(/(?:^|\n)(\d+)(?:\n|$)/);
   if (match) serverPort = Number(match[1]);
 });
 server.stderr.setEncoding("utf8");
