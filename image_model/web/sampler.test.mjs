@@ -81,3 +81,21 @@ test("alpha-bar schedule matches the training linear-beta definition", () => {
   assert.equal(buildAlphaBars(1)[0], Math.fround(1 - 1e-4));
   assert.throws(() => buildAlphaBars(0), /positive integer/);
 });
+
+test("DDIM update matches an independently calculated reference vector", () => {
+  const actual = ddimStep(
+    new Float32Array([0.25, -1.5, 2.0]),
+    new Float32Array([-0.4, 0.75, 1.2]),
+    0.81,
+    0.93
+  );
+  const expected = [
+    0.348874464758187,
+    -1.7591412711187102,
+    1.9000476715843981
+  ];
+  for (let i = 0; i < expected.length; i++) {
+    assert.ok(Math.abs(actual[i] - expected[i]) < 1e-6,
+      `DDIM output ${i}: expected ${expected[i]}, received ${actual[i]}`);
+  }
+});
