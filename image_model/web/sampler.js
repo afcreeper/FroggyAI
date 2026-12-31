@@ -1,0 +1,81 @@
+/** Pure browser-side helpers shared by inference and Node tests. */
+export function encodePrompt(prompt, length = 128) {
+  if (typeof prompt !== "string") throw new TypeError("Prompt must be a string.");
+  if (!Number.isInteger(length) || length < 1) {
+    throw new RangeError("Prompt token length must be a positive integer.");
+  }
+  const bytes = new TextEncoder().encode(prompt).slice(0, length);
+  const tokens = new BigInt64Array(length);
+  tokens.fill(256n);
+  for (let i = 0; i < bytes.length; i++) tokens[i] = BigInt(bytes[i]);
+  return tokens;
+}
+
+export function makeRng(seed) {
+  let state = (Number(seed) >>> 0) || 1;
+  return () => {
+    state = (1664525 * state + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+export function normalRandom(rng) {
+  const u = Math.max(rng(), 1e-12);
+  const v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+export function buildSchedule(timesteps, requestedSteps) {
+  if (!Number.isInteger(timesteps) || timesteps < 1) {
+    throw new RangeError("Timesteps must be a positive integer.");
+  }
+  const steps = Math.max(1, Math.min(timesteps, Math.trunc(Number(requestedSteps) || 40)));
+  return Array.from({ length: steps }, (_, i) =>
+    steps === 1 ? timesteps - 1 :
+      Math.round((steps - 1 - i) * (timesteps - 1) / (steps - 1))
+  );
+}
+
+export function applyGuidance(unconditional, conditional, scale) {
+  if (unconditional.length !== conditional.length) {
+    throw new RangeError("Guidance predictions must have matching lengths.");
+  }
+  if (!Number.isFinite(scale) || scale < 0 || scale > 20) {
+    throw new RangeError("Guidance strength must be between 0 and 20.");
+  }
+  const result = new Float32Array(unconditional.length);
+  for (let i = 0; i < result.length; i++) {
+    result[i] = unconditional[i] + scale * (conditional[i] - unconditional[i]);
+  }
+  return result;
+}
+
+export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar) {
+  if (image.length !== predictedNoise.length) {
+    throw new RangeError("Image and predicted noise must have matching lengths.");
+  }
+  if (!(alphaBar > 0 && alphaBar <= 1) ||
+      !(previousAlphaBar > 0 && previousAlphaBar <= 1)) {
+    throw new RangeError("Alpha-bar values must be in (0, 1].");
+  }
+  const result = new Float32Array(image.length);
+  const x0Scale = 1 / Math.sqrt(alphaBar);
+  const noiseScale = Math.sqrt(1 - alphaBar) * x0Scale;
+  const directionScale = Math.sqrt(Math.max(0, 1 - previousAlphaBar));
+  const signalScale = Math.sqrt(previousAlphaBar);
+  for (let i = 0; i < image.length; i++) {
+    const predictedClean = image[i] * x0Scale - noiseScale * predictedNoise[i];
+    result[i] = signalScale * predictedClean + directionScale * predictedNoise[i];
+  }
+  return result;
+}
+
+export function validateModelConfig(config) {
+  if (!config || config.image_size !== 64 || config.channels !== 3 ||
+      !Number.isInteger(config.timesteps) || config.timesteps < 1 ||
+      (config.max_prompt_bytes !== undefined &&
+       (!Number.isInteger(config.max_prompt_bytes) || config.max_prompt_bytes < 1))) {
+    throw new Error("Unsupported model config. Expected a 64×64 RGB FroggyImage export.");
+  }
+  return config;
+}
