@@ -39,9 +39,12 @@ overlong captions before spending time training:
 
     python image_model/validate_data.py --data image_model/data
 
-The checker reports source image dimensions, missing/empty caption sidecars,
-captions that exceed the model's 128-byte prompt limit, and unreadable images.
-Images are still resized to 64x64 by the training loader.
+The checker decodes full image payloads (catching truncated or corrupt files),
+checks sidecar captions for invalid UTF-8, reports source image dimensions,
+warns on missing/empty/overlong (>128-byte) captions, flags extreme aspect ratios
+(>3:1), and detects exact duplicate images by SHA-256 hash so they do not leak
+between training and validation splits. Images are still resized to 64x64 by the
+training loader.
 
 ## Train from scratch
 
