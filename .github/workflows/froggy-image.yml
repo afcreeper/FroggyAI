@@ -54,3 +54,35 @@ jobs:
 
       - name: Run browser sampler helper tests
         run: node --test image_model/web/sampler.test.mjs
+
+  browser-runtime-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ONNX fixture dependency
+        run: python -m pip install onnx
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright
+        run: npm install --no-save playwright
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Create browser test model
+        run: python image_model/web/create_browser_fixture.py
+
+      - name: Run real-browser ONNX Runtime Web integration
+        run: node --test image_model/web/browser.integration.test.mjs
