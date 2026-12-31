@@ -2,21 +2,22 @@
 
 FroggyImage is an experimental text-conditioned image model built from a new,
 random initialization. It does not load pretrained image-model weights or call
-an image-generation API.
+a hosted image-generation API.
 
 ## Current prototype
 
 - Small conditional diffusion model (DDPM-style noise prediction).
-- Original compact U-Net implementation in froggy_image.py.
+- Original compact U-Net implementation in `froggy_image.py`.
 - Byte-level UTF-8 prompt encoding.
 - 64x64 RGB training images with optional sidecar captions.
-- Training and sampling scripts in PyTorch.
+- PyTorch training and sampling scripts.
+- Experimental browser inference path in `web/`: Python exports a trained
+  checkpoint to ONNX; JavaScript runs it with ONNX Runtime Web and WebAssembly
+  on the visitor's CPU.
 
 This is a research/learning prototype, not a capable general-purpose image
-generator yet. Photorealism and artistic styles are goals, not achieved
-capabilities. The initial model will need a large, well-captioned, properly
-licensed dataset, substantial GPU training, evaluation and architecture
-improvements before it can produce useful results.
+generator yet. Image quality depends on training data, training duration,
+evaluation, and further model improvements.
 
 ## Install
 
@@ -27,49 +28,59 @@ From the repository root:
 
 ## Prepare a dataset
 
-Add images and optional same-name caption files under image_model/data/.
-See data/README.md. Start with a small permitted dataset to verify the pipeline.
+Add images and optional same-name caption files under `image_model/data/`.
+See `data/README.md`. Use images you have permission to train on and avoid
+including private images without permission.
 
 ## Train from scratch
 
     python image_model/train.py --data image_model/data --steps 5000
 
-The model parameters start randomly. A checkpoint is written to
-image_model/checkpoints/froggy-image.pt.
+For CPU-only training:
 
-## Generate
+    python image_model/train.py --data image_model/data --steps 5000 --device cpu
+
+The model parameters start randomly. A checkpoint is written to
+`image_model/checkpoints/froggy-image.pt`. CPU training may be very slow.
+
+## Generate with Python
 
 After a checkpoint exists:
 
     python image_model/generate.py --prompt "A green frog beside a pond, storybook illustration"
 
-The starter sampler outputs a 64x64 PNG. It is intentionally small and slow;
-this is not a production image pipeline.
+The starter sampler outputs a 64x64 PNG.
 
-## Model limitations and next milestones
+## Run in a browser without a GPU server
+
+The browser prototype is documented in [web/README.md](web/README.md).
+
+1. Train a checkpoint using the Python instructions above.
+2. Export it with `python image_model/export_onnx.py`.
+3. Serve the repository over HTTP and open `/image_model/web/`.
+4. Select the generated ONNX model and JSON config, then enter a prompt.
+
+The Python model remains the source model. ONNX is the interchange format, and
+JavaScript plus ONNX Runtime Web executes inference using WebAssembly on the
+visitor's CPU. No Python inference server, dedicated GPU server, Cloudflare
+Worker, Workers AI, or hosted image-generation API is required for this
+browser inference path.
+
+The browser demo is experimental. It uses the existing 64x64 model and a
+reduced-step deterministic sampler; output quality and numerical parity need
+testing. The ONNX model is a generated training artifact and is not committed
+to the repository. The ONNX Runtime Web package is currently loaded from
+jsDelivr, so fully offline use would also require self-hosting those runtime
+assets.
+
+## Current limitations and next milestones
 
 1. Verify the training and sampling loop on a small dataset.
-2. Add proper train/validation splits, checkpoint resume, and sample grids.
-3. Improve text conditioning and add classifier-free guidance.
-4. Scale resolution and model capacity only when suitable GPU compute is available.
-5. Evaluate photorealistic and artistic prompts separately.
-6. Profile inference and choose a supported deployment target.
+2. Add train/validation splits, checkpoint resume, and sample grids.
+3. Improve text conditioning and evaluate sampling quality.
+4. Test ONNX export and browser inference against the PyTorch model.
+5. Profile browser memory and CPU speed on different devices.
+6. Improve model quality before considering larger resolutions.
 
-## Standalone operation — no Cloudflare Worker required
-
-FroggyImage is independent of Cloudflare Workers. Its training and image
-generation scripts run as ordinary Python programs on a computer with the
-required PyTorch dependencies and suitable compute. They do not call the
-FroggyAI Worker, Workers AI, or any hosted image-generation API.
-
-Train and generate locally using the commands above. The model checkpoint and
-output PNG stay on the machine where the scripts run unless you choose to copy
-them elsewhere.
-
-The FroggyAI website is a separate deployment concern: a static Cloudflare
-Pages frontend cannot execute this Python model by itself. If you later want
-website visitors to generate images, we can connect the page directly to a
-separately hosted inference service or run the model locally for personal use.
-Neither option requires putting image inference in a Cloudflare Worker.
-
-The model has not yet been trained or deployed.
+The model still needs to be trained and evaluated. The browser path is an
+inference prototype, not evidence that the model is already capable.
