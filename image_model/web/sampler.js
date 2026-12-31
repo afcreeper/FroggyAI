@@ -87,10 +87,10 @@ export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar) {
     }
     const predictedClean = image[i] * x0Scale - noiseScale * predictedNoise[i];
     const nextValue = signalScale * predictedClean + directionScale * predictedNoise[i];
-    if (!Number.isFinite(nextValue)) {
+    result[i] = nextValue;
+    if (!Number.isFinite(result[i])) {
       throw new RangeError("DDIM update produced a non-finite value.");
     }
-    result[i] = nextValue;
   }
   return result;
 }
