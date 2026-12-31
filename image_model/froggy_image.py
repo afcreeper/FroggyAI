@@ -6,6 +6,13 @@ import torch.nn.functional as F
 
 VOCAB_SIZE = 257
 
+
+def apply_classifier_free_guidance(unconditional_noise, conditional_noise, scale):
+    """Blend unconditional and conditional noise predictions using CFG."""
+    if scale < 0:
+        raise ValueError("guidance scale must be non-negative")
+    return unconditional_noise + scale * (conditional_noise - unconditional_noise)
+
 def encode_prompt(text, max_length=128):
     """Encode UTF-8 bytes; 256 is reserved for padding."""
     data = list(text.encode("utf-8")[:max_length])
