@@ -1,10 +1,13 @@
 """Tests for deterministic FroggyImage training-data splitting."""
+import tempfile
 import unittest
+from pathlib import Path
 
+from PIL import Image
 import torch
 from torch.utils.data import TensorDataset
 
-from train import split_dataset
+from train import (CaptionedImages, restore_checkpoint_rng, save_checkpoint, split_dataset)
 
 
 class TrainingSplitTests(unittest.TestCase):
@@ -34,6 +37,37 @@ class TrainingSplitTests(unittest.TestCase):
     def test_invalid_fraction_is_rejected(self):
         with self.assertRaises(ValueError):
             split_dataset(self.dataset, 1.0, 123)
+
+    def test_checkpoint_restores_torch_and_loader_rng_states(self):
+        model = torch.nn.Linear(2, 2)
+        optimizer = torch.optim.AdamW(model.parameters())
+        loader_generator = torch.Generator().manual_seed(55)
+        torch.manual_seed(99)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "checkpoint.pt"
+            save_checkpoint(path, model, optimizer, 7, 500, 64, 42, loader_generator)
+            checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+            expected_torch = torch.rand(4)
+            expected_loader = torch.rand(4, generator=loader_generator)
+
+            torch.manual_seed(1)
+            loader_generator.manual_seed(2)
+            restore_checkpoint_rng(checkpoint, loader_generator)
+
+            self.assertTrue(torch.equal(torch.rand(4), expected_torch))
+            self.assertTrue(torch.equal(
+                torch.rand(4, generator=loader_generator), expected_loader
+            ))
+
+    def test_captioned_dataset_excludes_exact_duplicate_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image_path = root / "frog.png"
+            Image.new("RGB", (32, 32), "green").save(image_path)
+            (root / "frog-copy.png").write_bytes(image_path.read_bytes())
+            dataset = CaptionedImages(root)
+            self.assertEqual(len(dataset), 1)
+            self.assertEqual(dataset.duplicates_removed, 1)
 
 
 if __name__ == "__main__":
