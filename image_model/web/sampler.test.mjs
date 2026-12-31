@@ -57,4 +57,7 @@ test("model config validates dimensions and optional prompt length", () => {
   assert.equal(validateModelConfig(config), config);
   assert.throws(() => validateModelConfig({ ...config, image_size: 32 }), /Unsupported/);
   assert.throws(() => validateModelConfig({ ...config, max_prompt_bytes: 0 }), /Unsupported/);
+  assert.throws(() => validateModelConfig({ ...config, timesteps: 0 }), /Unsupported/);
+  assert.throws(() => validateModelConfig({ ...config, max_prompt_bytes: 1.5 }), /Unsupported/);
+  assert.throws(() => validateModelConfig(null), /Unsupported/);
 });
