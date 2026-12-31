@@ -980,6 +980,9 @@
 
     const heading = document.createElement("div");
     heading.className = "github-activity-heading";
+    const headingLabel = document.createElement("span");
+    headingLabel.className = "github-activity-label";
+    headingLabel.textContent = "Activity";
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "github-activity-collapse";
@@ -994,7 +997,7 @@
       toggle.setAttribute("aria-label", collapsed ? "Expand activity details" : "Collapse activity details");
       toggle.setAttribute("aria-expanded", String(!collapsed));
     });
-    heading.appendChild(toggle);
+    heading.append(headingLabel, toggle);
     const list = document.createElement("div");
     list.className = "github-activity-list";
     list.hidden = wasCollapsed;
@@ -2275,7 +2278,12 @@
   // Composer events
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const value = $("#prompt").value.replace(/^\\s*@search\\b/i, "/search").replace(/^\\s*@github\\b/i, "/github");
+    let value = $("#prompt").value;
+    const mention = value.match(/(^|\\s)@(search|github)\\b/i);
+    if (mention) {
+      const route = mention[2].toLowerCase() === "search" ? "/search" : "/github";
+      value = `${route} ${value.replace(mention[0], " ").trim()}`.trim();
+    }
     if (runSlashCommand(value)) return;
     sendMessage(value);
   });
