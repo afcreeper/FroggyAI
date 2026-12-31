@@ -470,6 +470,48 @@
     updateHeaderTitle();
   }
 
+  async function backfillConversationTitles() {
+    const candidates = state.conversations.filter((chat) =>
+      !chat.customTitle &&
+      !chat.autoTitle &&
+      Array.isArray(chat.messages) &&
+      chat.messages.some((message) => message.role === "user" && typeof message.content === "string" && message.content.trim())
+    );
+    if (!candidates.length) return;
+
+    let changed = false;
+    for (const chat of candidates) {
+      const first = chat.messages.find((message) =>
+        message.role === "user" && typeof message.content === "string" && message.content.trim()
+      );
+      if (!first) continue;
+      try {
+        const response = await fetch("/api/chat/title", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify({ firstMessage: first.content.slice(0, 12000) }),
+        });
+        if (!response.ok) continue;
+        const result = await response.json();
+        if (typeof result.title !== "string") continue;
+        const title = result.title.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+        if (!title || /^(new chat|untitled)$/i.test(title)) continue;
+        chat.title = title;
+        chat.autoTitle = true;
+        chat.updatedAt = chat.updatedAt || Date.now();
+        changed = true;
+      } catch (_error) {
+        // Leave this chat eligible for a retry on the next app load.
+      }
+    }
+
+    if (changed) {
+      persistConversations();
+      renderChatList();
+      updateHeaderTitle();
+    }
+  }
+
   function saveActiveConversation() {
     if (!state.activeChatId || !state.history.length) return;
     let chat = state.conversations.find((c) => c.id === state.activeChatId);
@@ -1151,6 +1193,7 @@
   }
 
   state.conversations = loadConversations();
+  backfillConversationTitles();
   if (state.conversations.length) {
     const latest = state.conversations.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
     state.activeChatId = latest.id;
