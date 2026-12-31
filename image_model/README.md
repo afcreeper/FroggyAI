@@ -8,7 +8,7 @@ a hosted image-generation API.
 
 - Small conditional diffusion model (DDPM-style noise prediction).
 - Original compact U-Net implementation in `froggy_image.py`.
-- Byte-level UTF-8 prompt encoding.
+- Byte-level UTF-8 prompt encoding with sinusoidal positional features, so token order contributes to text conditioning.
 - 64x64 RGB training images with optional sidecar captions.
 - PyTorch training and sampling scripts.
 - Experimental browser inference path in `web/`: Python exports a trained
@@ -103,7 +103,7 @@ assets.
 ## Current limitations and next milestones
 
 1. Verify the training and sampling loop and compare preview outputs with the standalone sampler.
-2. Improve text conditioning and add more meaningful image-quality evaluation.
+2. Evaluate positional text conditioning and add more meaningful image-quality metrics.
 3. Test ONNX export and browser inference against the PyTorch model.
 4. Profile browser memory and CPU speed on different devices.
 5. Improve model quality before considering larger resolutions.
