@@ -458,7 +458,7 @@
 
   function applyGeneratedChatTitle(value) {
     if (typeof value !== "string") return;
-    const title = value.replace(/[\\r\\n]+/g, " ").replace(/\\s+/g, " ").trim().slice(0, 60);
+    const title = value.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
     if (!title || /^(new chat|untitled)$/i.test(title)) return;
     const chat = state.conversations.find((item) => item.id === state.activeChatId);
     if (!chat || chat.customTitle) return;
