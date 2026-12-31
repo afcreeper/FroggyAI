@@ -44,6 +44,7 @@ def create_identity_fixture():
 
 
 def create_exported_model():
+    sys.path.insert(0, str(MODEL_ROOT))
     import torch
     from froggy_image import FroggyImage
 
