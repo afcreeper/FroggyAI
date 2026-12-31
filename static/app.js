@@ -874,8 +874,6 @@
           extracted.push("[Attached file: " + file.name + "]\n" + content);
         }
         messageContent = (trimmed || "Please read and help me with the attached file(s).") + "\n\n--- Attached file contents ---\n" + extracted.join("\n\n");
-        selectedAttachments = [];
-        renderAttachments();
       } catch (error) { showToast(error.message || "Could not read the selected files."); return; }
     }
     if (!options.keepPrompt) { input.value = ""; resizePrompt(); }
@@ -966,6 +964,7 @@
       if (Array.isArray(data.githubActivities) && data.githubActivities.length) entry.activities = data.githubActivities;
       state.history.push(entry);
       saveActiveConversation();
+      if (selectedAttachments.length) { selectedAttachments = []; renderAttachments(); }
       renderAllMessages();
       $("#status").textContent = "FroggyAI can make mistakes. Check important information.";
     } catch (error) {
