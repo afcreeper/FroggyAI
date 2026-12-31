@@ -51,7 +51,9 @@ For CPU-only training:
 
     python image_model/train.py --data image_model/data --steps 5000 --device cpu
 
-Training now saves recovery checkpoints every 500 steps by default. Resume an interrupted run from the same checkpoint with:
+Training now reserves 10% of the dataset for held-out validation by default and reports validation noise-prediction MSE every 500 steps. Change the fraction with `--validation-split 0.2`, disable it with `--validation-split 0`, or disable periodic evaluation with `--eval-every 0`. Validation loss is a diagnostic metric, not a direct measure of image quality.
+
+Training saves recovery checkpoints every 500 steps by default. Resume an interrupted run from the same checkpoint with:
 
     python image_model/train.py --data image_model/data --steps 5000 --device cpu --resume
 
@@ -99,7 +101,7 @@ assets.
 ## Current limitations and next milestones
 
 1. Verify the training and sampling loop on a small dataset.
-2. Add train/validation splits and sample grids.
+2. Add sample grids and more meaningful image-quality evaluation.
 3. Improve text conditioning and evaluate sampling quality.
 4. Test ONNX export and browser inference against the PyTorch model.
 5. Profile browser memory and CPU speed on different devices.
