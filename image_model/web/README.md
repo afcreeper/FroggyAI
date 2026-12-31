@@ -67,7 +67,9 @@ node --test image_model/web/sampler.test.mjs
 ```
 
 The UI and inference worker share the same model-config validator, so malformed
-metadata is rejected before ONNX Runtime attempts to load the model.
+metadata is rejected before ONNX Runtime attempts to load the model. The worker
+also checks the loaded ONNX graph's actual input and output names before marking
+it ready; mismatched interfaces are rejected with a specific error.
 
 The browser UI exposes classifier-free guidance strength (0–20, default 1.5).
 The worker evaluates unconditional and prompt-conditioned predictions together
