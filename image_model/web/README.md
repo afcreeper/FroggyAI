@@ -59,7 +59,7 @@ browser memory and executed with the WASM CPU backend.
 The demo can also be hosted as static files. Users need to select or otherwise
 receive the model artifact; the repository does not include trained weights.
 
-The pure browser sampler helpers have dependency-free Node.js tests. Run them
+The browser sampler builds its cumulative alpha-bar schedule from the same linear beta endpoints (1e-4 to 0.02) as Python training; a Node test guards this schedule contract. The pure browser sampler helpers have dependency-free Node.js tests. Run them
 from the repository root with:
 
 ```bash
