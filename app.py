@@ -120,6 +120,48 @@ def remove_memory(memory_id):
     return jsonify({"deleted": True})
 
 
+@app.post("/api/chat/title")
+def generate_chat_title():
+    data = request.get_json(silent=True) or {}
+    first_message = data.get("firstMessage")
+    if not isinstance(first_message, str) or not first_message.strip():
+        return jsonify({"error": "A first message is required."}), 400
+
+    first_message = first_message.strip()[:12000]
+    api_key = os.getenv("AI_API_KEY", "").strip()
+    base_url = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+    model = os.getenv("AI_MODEL", "").strip()
+    if not api_key or not model:
+        return jsonify({"error": "AI provider is not configured."}), 503
+
+    prompt = (
+        "Create a concise, descriptive 3-5 word title for a chat based on its first user message. "
+        "Return only the title, without quotes or explanation.\n\n"
+        + first_message
+    )
+    try:
+        response = requests.post(
+            f"{base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 24},
+            timeout=20,
+        )
+        response.raise_for_status()
+        title = response.json()["choices"][0]["message"]["content"]
+        if not isinstance(title, str):
+            raise ValueError("Unexpected AI response")
+        title = " ".join(title.strip().strip("\"'“”‘’").split())[:60].strip()
+        if not title or title.lower() in {"new chat", "untitled"}:
+            return jsonify({"error": "The model did not return a usable title."}), 502
+        return jsonify({"title": title})
+    except requests.Timeout:
+        return jsonify({"error": "Title generation timed out."}), 504
+    except requests.RequestException:
+        return jsonify({"error": "Could not reach the AI provider."}), 502
+    except (KeyError, IndexError, ValueError, TypeError):
+        return jsonify({"error": "The AI provider returned an unexpected title response."}), 502
+
+
 @app.post("/api/chat")
 def chat():
     data = request.get_json(silent=True) or {}
