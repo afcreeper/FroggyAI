@@ -19,3 +19,38 @@ or personal information without permission.
 The starter trainer resizes images to 64x64. A tiny dataset is only useful for
 testing that the training loop runs; it will not produce a capable general
 image generator.
+
+
+## Record dataset provenance
+
+Before a real training run, keep a source and license record for every image.
+Copy the following structure to `dataset-manifest.json` in this directory and
+replace every example value with the actual details for each image:
+
+```json
+{
+  "images": [
+    {
+      "path": "green_frog.png",
+      "source": "Name of the creator or source dataset",
+      "license": "Exact license identifier or terms",
+      "license_url": "https://example.org/the-actual-license"
+    }
+  ]
+}
+```
+
+Do not copy the example license or URL as a substitute for checking the real
+terms. A source URL alone does not prove that an image is licensed for model
+training. Keep any required attribution and usage restrictions alongside your
+dataset records. The validator checks that every image has one matching record
+and that source, license, and license URL fields are present.
+
+Validate with provenance enforcement:
+
+```bash
+python image_model/validate_data.py --data image_model/data --require-provenance
+```
+
+The manifest is metadata, not a license grant. You are responsible for checking
+the actual terms and maintaining any required attribution.
