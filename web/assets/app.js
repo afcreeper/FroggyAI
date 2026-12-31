@@ -2137,17 +2137,27 @@
     }
   });
 
-  // Slash-command autocomplete
+  // Slash-command autocomplete, including live MCP tool discovery.
   const slashMenu = $("#slash-menu");
   const slashCommands = [
     { name: "/think", description: "Think harder about your next message", insertText: "/think " },
     { name: "/new", description: "Start a new conversation", run: () => startNewChat() },
     { name: "/export", description: "Export this conversation", run: () => exportCurrentChat() },
-    { name: "/github", description: "Ask FroggyAI to access the connected GitHub repository", insertText: "/github " },
-    { name: "/help", description: "Show available slash commands", run: () => showToast("/think — think harder · /new — new chat · /export — export chat · /github — access the connected GitHub repository · /help — show commands") }
+    { name: "/github", description: "Browse connected GitHub MCP tools", insertText: "/github " },
+    { name: "/help", description: "Show available slash commands", run: () => showToast("/think — think harder · /new — new chat · /export — export chat · /github — browse GitHub MCP tools · /help — show commands") }
   ];
   let slashMatches = [];
   let slashIndex = 0;
+  let mcpToolCache = null;
+  let mcpToolRequest = null;
+  async function loadMcpTools() {
+    if (mcpToolCache) return mcpToolCache;
+    if (!mcpToolRequest) mcpToolRequest = api("/api/mcp/tools").then((data) => {
+      mcpToolCache = Array.isArray(data.tools) ? data.tools : [];
+      return mcpToolCache;
+    }).catch(() => []);
+    return mcpToolRequest;
+  }
   function closeSlashMenu() {
     slashMenu.classList.add("hidden");
     slashMenu.replaceChildren();
@@ -2168,16 +2178,11 @@
     if (!command) return false;
     $("#prompt").value = "";
     resizePrompt();
-    command.run();
+    if (command.run) command.run();
     return true;
   }
-  function updateSlashMenu() {
-    const match = $("#prompt").value.match(/^\/([a-z]*)$/i);
-    slashMatches = match ? slashCommands.filter((command) => command.name.slice(1).startsWith(match[1].toLowerCase())) : [];
-    if (!slashMatches.length) {
-      closeSlashMenu();
-      return;
-    }
+  function renderSlashMatches(matches) {
+    slashMatches = matches;
     slashIndex = 0;
     slashMenu.replaceChildren();
     slashMatches.forEach((command, index) => {
@@ -2186,34 +2191,40 @@
       button.className = "slash-option" + (index === 0 ? " active" : "");
       button.setAttribute("role", "option");
       button.setAttribute("aria-selected", index === 0 ? "true" : "false");
-      if (command.name === "/github") {
-        const icon = createIcon("icon-github", "slash-app-icon");
-        icon.setAttribute("aria-hidden", "true");
-        const details = document.createElement("span");
-        details.className = "slash-app-details";
-        const name = document.createElement("span");
-        name.className = "slash-name";
-        name.textContent = "GitHub";
-        const description = document.createElement("span");
-        description.className = "slash-description";
-        description.textContent = "Use the connected GitHub app in this chat";
-        details.append(name, description);
-        button.append(icon, details);
-        button.classList.add("slash-option-app");
-      } else {
-        const name = document.createElement("span");
-        name.className = "slash-name";
-        name.textContent = command.name;
-        const description = document.createElement("span");
-        description.className = "slash-description";
-        description.textContent = command.description;
-        button.append(name, description);
-      }
+      const name = document.createElement("span");
+      name.className = "slash-name";
+      name.textContent = command.name;
+      const description = document.createElement("span");
+      description.className = "slash-description";
+      description.textContent = command.description || "MCP tool";
+      button.append(name, description);
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", () => chooseSlashCommand(command));
       slashMenu.append(button);
     });
-    slashMenu.classList.remove("hidden");
+    slashMenu.classList.toggle("hidden", !slashMatches.length);
+  }
+  async function updateSlashMenu() {
+    const value = $("#prompt").value;
+    const githubMatch = value.match(/^\/github(?:\s+([\w.-]*))?$/i);
+    if (githubMatch) {
+      const query = String(githubMatch[1] || "").toLowerCase();
+      renderSlashMatches([{ name: "/github", description: "Browse connected GitHub MCP tools", insertText: "/github " }]);
+      const request = await loadMcpTools();
+      if ($("#prompt").value !== value) return;
+      const tools = request.filter((tool) => String(tool.name || "").toLowerCase().includes(query) || String(tool.displayName || "").toLowerCase().includes(query));
+      const matches = tools.map((tool) => ({
+        name: "/github " + (tool.displayName || tool.name),
+        description: (tool.serverName ? tool.serverName + " · " : "") + (tool.description || "MCP tool"),
+        insertText: "/github " + tool.name + " "
+      }));
+      renderSlashMatches(matches.length ? matches : [{ name: "/github", description: "No matching connected MCP tools. Try /github to list tools.", insertText: "/github " }]);
+      return;
+    }
+    const match = value.match(/^\/([a-z]*)$/i);
+    const matches = match ? slashCommands.filter((command) => command.name.slice(1).startsWith(match[1].toLowerCase())) : [];
+    if (!matches.length) { closeSlashMenu(); return; }
+    renderSlashMatches(matches);
   }
 
   // @-mention autocomplete for supported chat tools.
