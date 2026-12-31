@@ -32,6 +32,17 @@ Add images and optional same-name caption files under `image_model/data/`.
 See `data/README.md`. Use images you have permission to train on and avoid
 including private images without permission.
 
+## Validate the dataset before training
+
+Run the dataset checker to catch unreadable images and review missing or
+overlong captions before spending time training:
+
+    python image_model/validate_data.py --data image_model/data
+
+The checker reports source image dimensions, missing/empty caption sidecars,
+captions that exceed the model's 128-byte prompt limit, and unreadable images.
+Images are still resized to 64x64 by the training loader.
+
 ## Train from scratch
 
     python image_model/train.py --data image_model/data --steps 5000
