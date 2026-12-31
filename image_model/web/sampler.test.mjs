@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  encodePrompt, makeRng, normalRandom, buildSchedule,
+  encodePrompt, makeRng, normalRandom, buildSchedule, buildAlphaBars,
   applyGuidance, ddimStep, validateModelConfig
 } from "./sampler.js";
 
@@ -66,4 +66,18 @@ test("model config validates dimensions and optional prompt length", () => {
     ...config, input_names: ["image", "timestep", "tokens"], output_name: "predicted_noise"
   }).output_name, "predicted_noise");
   assert.throws(() => validateModelConfig(null), /Unsupported/);
+});
+
+
+test("alpha-bar schedule matches the training linear-beta definition", () => {
+  const actual = buildAlphaBars(4);
+  const betas = [1e-4, 1e-4 + (0.02 - 1e-4) / 3, 1e-4 + 2 * (0.02 - 1e-4) / 3, 0.02];
+  let cumulative = 1;
+  const expected = betas.map(beta => {
+    cumulative *= 1 - beta;
+    return Math.fround(cumulative);
+  });
+  assert.deepEqual([...actual], expected);
+  assert.equal(buildAlphaBars(1)[0], Math.fround(1 - 1e-4));
+  assert.throws(() => buildAlphaBars(0), /positive integer/);
 });
