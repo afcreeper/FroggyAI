@@ -175,6 +175,14 @@
             <span class="slash-command-shortcut">↵</span>
           </button>
         </div>
+        <div class="attachment-toolbar" id="attachment-toolbar">
+          <input id="attachment-input" class="hidden" type="file" multiple accept=".txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.py,.js,.ts,.tsx,.jsx,.html,.css,.java,.kt,.c,.cpp,.h,.cs,.go,.rs,.sh,.sql,.toml,.ini,.docx,text/plain,text/markdown,text/csv,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+          <button type="button" class="btn btn-ghost btn-sm" id="attach-files-button" aria-label="Attach files">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"/></svg><span>Attach files</span>
+          </button>
+          <span class="attachment-help">TXT, code, CSV, JSON, Markdown, DOCX · 5 MB each · up to 5 files</span>
+          <div class="attachment-list hidden" id="attachment-list" aria-live="polite"></div>
+        </div>
         <form class="composer" id="chat-form">
           <div class="active-tool-row hidden" id="active-tool-row">
             <span class="active-tool-chip" id="active-tool-chip"><span class="github-command-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.54v-2.08c-3.1.67-3.75-1.32-3.75-1.32-.5-1.28-1.23-1.62-1.23-1.62-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1.75 1.7 3.3 1.22.1-.72.39-1.22.7-1.5-2.48-.28-5.08-1.24-5.08-5.52 0-1.22.44-2.21 1.15-2.99-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.12-1.44 3.05-1.14 3.05-1.14.61 1.54.23 2.68.11 2.96.72.78 1.15 1.77 1.15 2.99 0 4.29-2.6 5.23-5.09 5.51.4.35.75 1.02.75 2.06v3.05c0 .3.2.65.77.54A11.1 11.1 0 0 0 12 .9Z"/></svg></span><strong>@GitHub</strong><span class="active-tool-label">Connected</span></span>
@@ -292,6 +300,7 @@
   </dialog>
 
   <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="https://cdn.jsdelivr.net/npm/mammoth@1.9.0/mammoth.browser.min.js" defer></script>
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </body>
 </html>
