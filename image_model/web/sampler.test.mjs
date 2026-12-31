@@ -59,5 +59,11 @@ test("model config validates dimensions and optional prompt length", () => {
   assert.throws(() => validateModelConfig({ ...config, max_prompt_bytes: 0 }), /Unsupported/);
   assert.throws(() => validateModelConfig({ ...config, timesteps: 0 }), /Unsupported/);
   assert.throws(() => validateModelConfig({ ...config, max_prompt_bytes: 1.5 }), /Unsupported/);
+  assert.throws(() => validateModelConfig({ ...config, input_names: ["image", "tokens"] }), /Unsupported/);
+  assert.throws(() => validateModelConfig({ ...config, input_names: ["image", "timestep", "other"] }), /Unsupported/);
+  assert.throws(() => validateModelConfig({ ...config, output_name: "noise" }), /Unsupported/);
+  assert.equal(validateModelConfig({
+    ...config, input_names: ["image", "timestep", "tokens"], output_name: "predicted_noise"
+  }).output_name, "predicted_noise");
   assert.throws(() => validateModelConfig(null), /Unsupported/);
 });
