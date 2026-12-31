@@ -68,7 +68,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install ONNX fixture dependency
-        run: python -m pip install onnx
+        run: python -m pip install -r image_model/requirements.txt
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -82,7 +82,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Create browser test model
-        run: python image_model/web/create_browser_fixture.py
+        run: python image_model/web/create_browser_fixture.py --export-model
 
       - name: Run real-browser ONNX Runtime Web integration
         run: node --test image_model/web/browser.integration.test.mjs
