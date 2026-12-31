@@ -106,10 +106,10 @@ assets.
 
 1. Verify the training and sampling loop and compare preview outputs with the standalone sampler.
 2. Validate classifier-free guidance against checkpoints trained with condition dropout.
-2. Evaluate positional text conditioning and add more meaningful image-quality metrics.
-3. Test ONNX export and browser inference against the PyTorch model.
-4. Profile browser memory and CPU speed on different devices.
-5. Improve model quality before considering larger resolutions.
+3. Evaluate positional text conditioning and add more meaningful image-quality metrics.
+4. Test ONNX export and browser inference against the PyTorch model.
+5. Profile browser memory and CPU speed on different devices.
+6. Improve model quality before considering larger resolutions.
 
 The model still needs to be trained and evaluated. The browser path is an
 inference prototype, not evidence that the model is already capable.
