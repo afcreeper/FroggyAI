@@ -8,3 +8,13 @@ venv/
 
 # Local SQLite memory database
 instance/*.db
+
+# FroggyImage local training and evaluation artifacts
+image_model/checkpoints/
+image_model/metrics/
+image_model/evaluations/
+image_model/samples/
+image_model/web/froggy-image.onnx
+image_model/web/froggy-image.json
+image_model/web/browser-test-model.onnx
+image_model/web/browser-test-model.json
