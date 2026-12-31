@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 
 from froggy_image import FroggyImage, apply_classifier_free_guidance, encode_prompt
+from validate_data import inspect_dataset
 
 
 def split_dataset(dataset, validation_split, seed):
@@ -215,6 +216,8 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--metrics-file", default="image_model/metrics/training.jsonl",
                         help="Append JSONL loss/evaluation events; pass an empty string to disable.")
+    parser.add_argument("--require-provenance", action="store_true",
+                        help="Require source/license records for every image before training.")
     parser.add_argument("--validation-split", type=float, default=0.1,
                         help="Fraction held out for evaluation; set to 0 to disable.")
     parser.add_argument("--eval-every", type=int, default=500,
@@ -255,6 +258,9 @@ def main():
         device = "cuda" if torch.cuda.is_available() else "cpu"
     else:
         device = args.device
+
+    if args.require_provenance and inspect_dataset(args.data, require_provenance=True):
+        raise SystemExit("Dataset provenance validation failed; training was not started.")
 
     dataset = CaptionedImages(args.data)
     print(f"Exact duplicate files excluded from training: {dataset.duplicates_removed}")
