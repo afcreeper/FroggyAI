@@ -32,19 +32,26 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
   pairedTokens.set(tokens, tokens.length);
   const alphaBars = buildAlphaBars(config.timesteps);
 
+  // Reuse input storage and tensor wrappers across sequential inference steps.
+  const pairedImage = new Float32Array(count * 2);
+  const pairedTimestep = new BigInt64Array(2);
+  const imageTensor = new ort.Tensor("float32", pairedImage, [2, 3, 64, 64]);
+  const timestepTensor = new ort.Tensor("int64", pairedTimestep, [2]);
+  const tokensTensor = new ort.Tensor("int64", pairedTokens, [2, tokens.length]);
+
   let image = imageData;
   for (let index = 0; index < schedule.length; index++) {
     const samplingStarted = performance.now();
     const timestep = schedule[index];
-    const pairedImage = new Float32Array(count * 2);
     pairedImage.set(image, 0);
     pairedImage.set(image, count);
-    const pairedTimestep = BigInt64Array.of(BigInt(timestep), BigInt(timestep));
+    pairedTimestep[0] = BigInt(timestep);
+    pairedTimestep[1] = BigInt(timestep);
     const inferenceStarted = performance.now();
     const output = await session.run({
-      image: new ort.Tensor("float32", pairedImage, [2, 3, 64, 64]),
-      timestep: new ort.Tensor("int64", pairedTimestep, [2]),
-      tokens: new ort.Tensor("int64", pairedTokens, [2, tokens.length])
+      image: imageTensor,
+      timestep: timestepTensor,
+      tokens: tokensTensor
     });
     const inferenceElapsed = performance.now() - inferenceStarted;
     inferenceMs += inferenceElapsed;
