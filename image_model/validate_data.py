@@ -65,7 +65,7 @@ def inspect_provenance(root, images, manifest_path="dataset-manifest.json", requ
 
 
 def inspect_dataset(root, require_provenance=False):
-    root = Path(root)
+    root = Path(root).resolve()
     if not root.is_dir():
         raise SystemExit(f"Dataset directory does not exist: {root}")
 
