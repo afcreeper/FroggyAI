@@ -59,6 +59,16 @@ browser memory and executed with the WASM CPU backend.
 The demo can also be hosted as static files. Users need to select or otherwise
 receive the model artifact; the repository does not include trained weights.
 
+The pure browser sampler helpers have dependency-free Node.js tests. Run them
+from the repository root with:
+
+```bash
+node --test image_model/web/sampler.test.mjs
+```
+
+The UI and inference worker share the same model-config validator, so malformed
+metadata is rejected before ONNX Runtime attempts to load the model.
+
 The browser UI exposes classifier-free guidance strength (0–20, default 1.5).
 The worker evaluates unconditional and prompt-conditioned predictions together
 in a two-item batch. This requires a checkpoint trained with condition dropout
