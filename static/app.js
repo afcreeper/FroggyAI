@@ -794,7 +794,7 @@
   const attachFilesButton = $("#attach-files-button");
   const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
   const MAX_ATTACHMENT_COUNT = 5;
-  const MAX_ATTACHMENT_TEXT = 24000;
+  const MAX_ATTACHMENT_TEXT = 16000;
   let selectedAttachments = [];
 
   function formatAttachmentSize(bytes) {
