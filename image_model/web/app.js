@@ -37,7 +37,13 @@ worker.addEventListener("message", (event) => {
     const save = $("save");
     save.href = canvas.toDataURL("image/png");
     save.hidden = false;
-    setStatus("Finished. This is a 64×64 experimental output.");
+    const timing = message.timings;
+    const timingText = timing
+      ? ` Inference: ${(timing.inferenceMs / 1000).toFixed(2)}s total
+        (${timing.averageInferenceMs.toFixed(1)}ms/step); sampling overhead:
+        ${timing.samplingMs.toFixed(1)}ms.`
+      : "";
+    setStatus("Finished. This is a 64×64 experimental output." + timingText);
     busy = false;
     generateButton.disabled = !loaded;
   } else if (message.type === "error") {
