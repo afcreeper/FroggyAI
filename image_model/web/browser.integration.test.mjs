@@ -11,8 +11,11 @@ const root = path.resolve(here, "../../..");
 const modelPath = path.join(here, "browser-test-model.onnx");
 const configPath = path.join(here, "browser-test-model.json");
 const server = spawn("python", ["-m", "http.server", "8765", "--bind", "127.0.0.1"], {
-  cwd: root, stdio: "ignore"
+  cwd: root, stdio: ["ignore", "ignore", "pipe"]
 });
+let serverError = "";
+server.stderr.setEncoding("utf8");
+server.stderr.on("data", chunk => { serverError += chunk; });
 let browser;
 
 async function waitForServer() {
@@ -22,14 +25,19 @@ async function waitForServer() {
       throw new Error(`Test HTTP server exited with code ${server.exitCode}`);
     }
     try {
-      const response = await fetch("http://127.0.0.1:8765/image_model/web/");
+      const response = await fetch("http://127.0.0.1:8765/image_model/web/", {
+        signal: AbortSignal.timeout(1000)
+      });
       if (response.ok) return;
     } catch {
       // The server may still be starting.
     }
     await delay(100);
   }
-  throw new Error("Test HTTP server did not become ready within 10 seconds");
+  throw new Error(
+    "Test HTTP server did not become ready within 10 seconds." +
+    (serverError ? ` Server stderr: ${serverError.trim()}` : "")
+  );
 }
 
 test("ONNX Runtime Web loads and runs a paired int64-input model in a real browser", async () => {
