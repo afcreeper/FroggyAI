@@ -12,6 +12,49 @@ from torchvision import transforms
 from froggy_image import FroggyImage, encode_prompt
 
 
+def split_dataset(dataset, validation_split, seed):
+    """Return deterministic train/validation subsets without overlapping samples."""
+    if not 0.0 <= validation_split < 1.0:
+        raise ValueError("validation_split must be in [0, 1)")
+    count = len(dataset)
+    if validation_split == 0 or count < 2:
+        return dataset, None
+    validation_count = max(1, round(count * validation_split))
+    validation_count = min(validation_count, count - 1)
+    train_count = count - validation_count
+    generator = torch.Generator().manual_seed(seed)
+    return torch.utils.data.random_split(
+        dataset, [train_count, validation_count], generator=generator
+    )
+
+
+def evaluate(model, loader, alpha_bars, timesteps, device, seed, max_batches=8):
+    """Estimate held-out noise-prediction MSE over a bounded number of batches."""
+    if loader is None:
+        return None
+    was_training = model.training
+    model.eval()
+    generator = torch.Generator(device=device).manual_seed(seed)
+    losses = []
+    with torch.no_grad():
+        for batch_index, (images, tokens) in enumerate(loader):
+            if batch_index >= max_batches:
+                break
+            images = images.to(device)
+            tokens = tokens.to(device)
+            timestep = torch.randint(
+                0, timesteps, (images.size(0),), device=device, generator=generator
+            )
+            noise = torch.randn(images.shape, device=device, dtype=images.dtype,
+                                generator=generator)
+            alpha_bar = alpha_bars[timestep].view(-1, 1, 1, 1)
+            noisy_images = alpha_bar.sqrt() * images + (1 - alpha_bar).sqrt() * noise
+            losses.append(F.mse_loss(model(noisy_images, timestep, tokens), noise).item())
+    if was_training:
+        model.train()
+    return sum(losses) / len(losses) if losses else None
+
+
 class CaptionedImages(Dataset):
     def __init__(self, root, size=64):
         self.files = sorted(
@@ -74,12 +117,18 @@ def main():
                         help="Save a recovery checkpoint every N steps; 0 disables periodic saves.")
     parser.add_argument("--log-every", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--validation-split", type=float, default=0.1,
+                        help="Fraction held out for evaluation; set to 0 to disable.")
+    parser.add_argument("--eval-every", type=int, default=500,
+                        help="Evaluate held-out data every N steps; 0 disables evaluation.")
     args = parser.parse_args()
 
     if args.steps < 1 or args.batch_size < 1 or args.timesteps < 1:
         parser.error("--steps, --batch-size, and --timesteps must be positive")
-    if args.save_every < 0 or args.log_every < 1:
-        parser.error("--save-every must be non-negative and --log-every must be positive")
+    if args.save_every < 0 or args.log_every < 1 or args.eval_every < 0:
+        parser.error("--save-every and --eval-every must be non-negative; --log-every must be positive")
+    if not 0.0 <= args.validation_split < 1.0:
+        parser.error("--validation-split must be in [0, 1)")
 
     random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -92,15 +141,24 @@ def main():
         device = args.device
 
     dataset = CaptionedImages(args.data)
+    train_dataset, validation_dataset = split_dataset(
+        dataset, args.validation_split, args.seed
+    )
     generator = torch.Generator()
     generator.manual_seed(args.seed)
     loader = DataLoader(
-        dataset,
+        train_dataset,
         batch_size=args.batch_size,
         shuffle=True,
-        drop_last=len(dataset) >= args.batch_size,
+        drop_last=len(train_dataset) >= args.batch_size,
         generator=generator,
     )
+    validation_loader = (
+        DataLoader(validation_dataset, batch_size=args.batch_size, shuffle=False)
+        if validation_dataset is not None else None
+    )
+    print(f"Dataset split: {len(train_dataset)} training, "
+          f"{len(validation_dataset) if validation_dataset is not None else 0} validation")
 
     model = FroggyImage().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
@@ -150,6 +208,13 @@ def main():
 
             if step % args.log_every == 0 or step == 1:
                 print(f"step {step}/{args.steps} loss={loss.item():.4f}")
+
+            if args.eval_every and validation_loader and step % args.eval_every == 0:
+                validation_loss = evaluate(
+                    model, validation_loader, alpha_bars, args.timesteps,
+                    device, args.seed + step
+                )
+                print(f"step {step}/{args.steps} validation_loss={validation_loss:.4f}")
 
             if args.save_every and step % args.save_every == 0:
                 save_checkpoint(
