@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
@@ -29,6 +29,12 @@ server.stdout.on("data", chunk => {
 server.stderr.setEncoding("utf8");
 server.stderr.on("data", chunk => { serverError += chunk; });
 let browser;
+const browserName = process.env.FROGGY_BROWSER || "chromium";
+const browserTypes = { chromium, firefox, webkit };
+const browserType = browserTypes[browserName];
+if (!browserType) {
+  throw new Error(`Unsupported FROGGY_BROWSER "${browserName}". Use chromium, firefox, or webkit.`);
+}
 
 async function waitForServer() {
   const deadline = Date.now() + 10000;
@@ -60,7 +66,7 @@ async function waitForServer() {
 test("Exported FroggyImage ONNX model runs in a real browser", async () => {
   try {
     await waitForServer();
-    browser = await chromium.launch({ headless: true });
+    browser = await browserType.launch({ headless: true });
     const page = await browser.newPage();
     const pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
