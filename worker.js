@@ -165,22 +165,42 @@ function extractGemmaNeurons(result){
  for(const value of candidates){const n=Number(value);if(value!==null&&value!==undefined&&Number.isFinite(n)&&n>=0)return n;}
  return null;
 }
+function readGemmaText(value,depth=0){
+ if(depth>5||value===null||value===undefined)return "";
+ if(typeof value==="string")return value.trim();
+ if(Array.isArray(value)){
+  return value.map(part=>{
+   if(typeof part==="string")return part;
+   if(!part||typeof part!=="object")return "";
+   // Workers AI/OpenAI-compatible responses may represent content as typed parts.
+   return readGemmaText(part.text??part.content??part.value,depth+1);
+  }).filter(Boolean).join("\\n").trim();
+ }
+ if(typeof value!=="object")return "";
+ for(const key of ["text","content","response","generated_text","output_text","answer","completion","result"]){
+  const found=readGemmaText(value[key],depth+1);
+  if(found)return found;
+ }
+ return "";
+}
 function extractGemmaContent(result){
- const directCandidates=[
+ const candidates=[
   result?.choices?.[0]?.message?.content,
   result?.result?.choices?.[0]?.message?.content,
   result?.response,
   result?.result?.response,
   result?.output_text,
   result?.generated_text,
-  result?.output
+  result?.output,
+  result?.message?.content,
+  result?.result?.message?.content,
+  result?.content,
+  result?.text,
+  result?.result
  ];
- for(const c of directCandidates){
-  if(typeof c==="string"&&c.trim())return c.trim();
-  if(Array.isArray(c)){
-   const joined=c.map(p=>typeof p==="string"?p:p?.text||"").join("").trim();
-   if(joined)return joined;
-  }
+ for(const candidate of candidates){
+  const text=readGemmaText(candidate);
+  if(text)return text;
  }
  return "";
 }
@@ -206,7 +226,7 @@ async function callGemma(env,messages,options={}){
  const runOnce=async (msgs,isRetry)=>{
   const payload={
    messages:msgs,
-   max_completion_tokens:maxTokens,
+   max_tokens:maxTokens,
    temperature:options.temperature??0.7,
    chat_template_kwargs:{enable_thinking:options.thinkingMode===true}
   };
