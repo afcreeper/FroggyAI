@@ -216,8 +216,6 @@ def chat():
 
         def _call_provider(sys_prompt: str) -> str:
             payload = {"model": model, "messages": [{"role": "system", "content": sys_prompt}] + safe_messages}
-            # Gemma 4 MaaS exposes native thinking through this chat-template option.
-            # Keep it opt-in and return only normal message content to the client.
             if thinking_mode:
                 payload["chat_template_kwargs"] = {"enable_thinking": True}
             response = requests.post(
@@ -233,6 +231,17 @@ def chat():
             return reply_text
 
         answer = _call_provider(system_message)
+        
+        # --- NEW: Generate Chat Title if this is a new conversation ---
+        chat_title = None
+        if len(messages) <= 2:
+            try:
+                title_prompt = f"Summarize this user prompt into a 3-5 word chat title. Return ONLY the title text: '{latest_user}'"
+                chat_title = _call_provider(title_prompt)
+            except:
+                chat_title = "New Chat"
+        # ----------------------------------------------------------
+
         if not use_search:
             search_query = extract_search_command(answer)
             if search_query:
@@ -244,7 +253,6 @@ def chat():
                         "sources": [],
                     })
                 if search_resp.results:
-                    sources = [r.to_source_dict() for r in search_resp.results]
                     grounded_sys = (
                         SYSTEM_PROMPT.format(memories=memory_context())
                         + "\n\n"
@@ -254,7 +262,7 @@ def chat():
                 else:
                     answer = "I searched the web but couldn't find useful results for that question."
 
-        return jsonify({"reply": answer, "sources": sources, "searchProviders": search_providers})
+        return jsonify({"reply": answer, "sources": sources, "searchProviders": search_providers, "title": chat_title})
     except requests.Timeout:
         return jsonify({"error": "The AI provider took too long to respond. Please try again."}), 504
     except requests.RequestException:
