@@ -209,37 +209,23 @@ code, pre { font-family: var(--font-mono); }
 }
 .brand-logo { width: 30px; height: 30px; color: var(--accent); }
 
-/* Gentle motion brings the Froggy mark to life without distracting from chat. */
-.brand-logo,
-.login-logo,
-.welcome-logo {
+/* Froggy animates only while the assistant is thinking. */
+.is-generating .brand-logo,
+.is-generating .assistant-avatar {
   transform-box: fill-box;
   transform-origin: center;
-  animation: frog-logo-float 3.8s ease-in-out infinite;
+  animation: frog-thinking 1.15s ease-in-out infinite;
   will-change: transform, filter;
 }
-.brand-logo { animation-duration: 3.4s; }
-.login-logo { animation-duration: 4.2s; }
-.welcome-logo { animation-duration: 3.6s; }
-.brand-logo:hover,
-.login-logo:hover,
-.welcome-logo:hover {
-  animation-name: frog-logo-peek;
-  animation-duration: 650ms;
-}
-@keyframes frog-logo-float {
-  0%, 100% { transform: translateY(0) rotate(0deg); filter: drop-shadow(0 0 0 transparent); }
-  50% { transform: translateY(-3px) rotate(-3deg); filter: drop-shadow(0 3px 5px color-mix(in srgb, var(--accent) 28%, transparent)); }
-}
-@keyframes frog-logo-peek {
-  0%, 100% { transform: rotate(0deg) scale(1); }
-  35% { transform: rotate(-9deg) scale(1.08); }
-  70% { transform: rotate(7deg) scale(1.04); }
+@keyframes frog-thinking {
+  0%, 100% { transform: translateY(0) rotate(0deg) scale(1); filter: drop-shadow(0 0 0 transparent); }
+  25% { transform: translateY(-2px) rotate(-5deg) scale(1.04); }
+  55% { transform: translateY(1px) rotate(4deg) scale(1.02); filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--accent) 38%, transparent)); }
+  78% { transform: translateY(-1px) rotate(-2deg) scale(1.03); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .brand-logo,
-  .login-logo,
-  .welcome-logo {
+  .is-generating .brand-logo,
+  .is-generating .assistant-avatar {
     animation: none !important;
     will-change: auto;
   }
