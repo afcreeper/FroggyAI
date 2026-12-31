@@ -456,6 +456,20 @@
     }
   }
 
+  function applyGeneratedChatTitle(value) {
+    if (typeof value !== "string") return;
+    const title = value.replace(/[\\r\\n]+/g, " ").replace(/\\s+/g, " ").trim().slice(0, 60);
+    if (!title || /^(new chat|untitled)$/i.test(title)) return;
+    const chat = state.conversations.find((item) => item.id === state.activeChatId);
+    if (!chat || chat.customTitle) return;
+    chat.title = title;
+    chat.autoTitle = true;
+    chat.updatedAt = Date.now();
+    persistConversations();
+    renderChatList();
+    updateHeaderTitle();
+  }
+
   function saveActiveConversation() {
     if (!state.activeChatId || !state.history.length) return;
     let chat = state.conversations.find((c) => c.id === state.activeChatId);
@@ -464,7 +478,7 @@
       state.conversations.push(chat);
     }
     chat.messages = state.history.slice(-80);
-    if (!chat.customTitle) {
+    if (!chat.customTitle && !chat.autoTitle) {
       const first = state.history.find((m) => m.role === "user");
       if (first) chat.title = first.content.slice(0, 48) + (first.content.length > 48 ? "…" : "");
     }
@@ -960,6 +974,7 @@
       if (buffer.trim()) processEvent(buffer);
       if (!data) throw new Error("The response stream ended before FroggyAI returned an answer.");
       const entry = { role: "assistant", content: data.reply };
+      if (typeof data.title === "string") applyGeneratedChatTitle(data.title);
       if (Array.isArray(data.sources) && data.sources.length) entry.sources = data.sources;
       if (Array.isArray(data.githubActivities) && data.githubActivities.length) entry.activities = data.githubActivities;
       state.history.push(entry);
