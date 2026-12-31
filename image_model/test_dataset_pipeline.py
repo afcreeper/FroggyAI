@@ -89,7 +89,7 @@ class DatasetPipelineTests(unittest.TestCase):
                 "query": "frog",
                 "object_id": 123,
             }
-            manifest.write_text(json.dumps(existing_record) + "\\n", encoding="utf-8")
+            manifest.write_text(json.dumps(existing_record) + "\n", encoding="utf-8")
 
             with patch("fetch_cc0_dataset.fetch_json") as fetch_json:
                 fetch_json.return_value = {"objectIDs": [123]}
