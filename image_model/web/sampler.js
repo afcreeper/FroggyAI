@@ -51,21 +51,24 @@ export function buildAlphaBars(timesteps) {
   return alphaBars;
 }
 
-export function applyGuidance(unconditional, conditional, scale) {
+export function applyGuidance(unconditional, conditional, scale, out = null) {
   if (unconditional.length !== conditional.length) {
     throw new RangeError("Guidance predictions must have matching lengths.");
   }
   if (!Number.isFinite(scale) || scale < 0 || scale > 20) {
     throw new RangeError("Guidance strength must be between 0 and 20.");
   }
-  const result = new Float32Array(unconditional.length);
+  if (out !== null && out.length !== unconditional.length) {
+    throw new RangeError("Guidance output buffer must match prediction length.");
+  }
+  const result = out ?? new Float32Array(unconditional.length);
   for (let i = 0; i < result.length; i++) {
     result[i] = unconditional[i] + scale * (conditional[i] - unconditional[i]);
   }
   return result;
 }
 
-export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar) {
+export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar, out = null) {
   if (image.length !== predictedNoise.length) {
     throw new RangeError("Image and predicted noise must have matching lengths.");
   }
@@ -76,17 +79,22 @@ export function ddimStep(image, predictedNoise, alphaBar, previousAlphaBar) {
   if (previousAlphaBar < alphaBar) {
     throw new RangeError("Previous alpha-bar must be greater than or equal to current alpha-bar.");
   }
-  const result = new Float32Array(image.length);
+  if (out !== null && out.length !== image.length) {
+    throw new RangeError("DDIM output buffer must match image length.");
+  }
+  const result = out ?? new Float32Array(image.length);
   const x0Scale = 1 / Math.sqrt(alphaBar);
   const noiseScale = Math.sqrt(1 - alphaBar) * x0Scale;
   const directionScale = Math.sqrt(1 - previousAlphaBar);
   const signalScale = Math.sqrt(previousAlphaBar);
   for (let i = 0; i < image.length; i++) {
-    if (!Number.isFinite(image[i]) || !Number.isFinite(predictedNoise[i])) {
+    const imgVal = image[i];
+    const noiseVal = predictedNoise[i];
+    if (!Number.isFinite(imgVal) || !Number.isFinite(noiseVal)) {
       throw new RangeError("Image and predicted noise values must be finite.");
     }
-    const predictedClean = image[i] * x0Scale - noiseScale * predictedNoise[i];
-    const nextValue = signalScale * predictedClean + directionScale * predictedNoise[i];
+    const predictedClean = imgVal * x0Scale - noiseScale * noiseVal;
+    const nextValue = signalScale * predictedClean + directionScale * noiseVal;
     result[i] = nextValue;
     if (!Number.isFinite(result[i])) {
       throw new RangeError("DDIM update produced a non-finite value.");

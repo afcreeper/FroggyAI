@@ -107,3 +107,21 @@ test("DDIM step rejects invalid alpha ordering and non-finite values", () => {
   assert.throws(() => ddimStep([1], [Number.NaN], 0.8, 0.9), /finite/);
   assert.throws(() => ddimStep([3.4e38], [-3.4e38], 0.01, 1), /non-finite/);
 });
+
+test("applyGuidance and ddimStep reuse caller buffers and support in-place updates", () => {
+  const uncond = new Float32Array([1, 2, -1]);
+  const cond = new Float32Array([3, 6, 2]);
+  const guidanceOut = new Float32Array(3);
+  const guided = applyGuidance(uncond, cond, 1.5, guidanceOut);
+  assert.equal(guided, guidanceOut);
+  assert.deepEqual([...guided], [...applyGuidance(uncond, cond, 1.5)]);
+  assert.throws(() => applyGuidance(uncond, cond, 1.5, new Float32Array(2)), /match prediction length/);
+
+  const image = new Float32Array([0.25, -1.5, 2.0]);
+  const noise = new Float32Array([-0.4, 0.75, 1.2]);
+  const expected = ddimStep(image, noise, 0.81, 0.93);
+  const inPlace = ddimStep(image, noise, 0.81, 0.93, image);
+  assert.equal(inPlace, image);
+  assert.deepEqual([...inPlace], [...expected]);
+  assert.throws(() => ddimStep(image, noise, 0.81, 0.93, new Float32Array(2)), /match image length/);
+});

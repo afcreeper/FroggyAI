@@ -77,8 +77,10 @@ metadata is rejected before ONNX Runtime attempts to load the model. The worker
 also checks the loaded ONNX graph's actual input and output names before marking
 it ready; mismatched interfaces are rejected with a specific error.
 
-The browser worker reuses its paired image, timestep, and prompt tensor inputs
-across sequential denoising steps to reduce repeated allocation. The UI reports
+The browser worker caches the alpha-bar schedule at load time, reuses its paired
+image/timestep/prompt tensor inputs plus its guidance and in-place DDIM buffers
+across sequential denoising steps, and disposes ONNX tensors after use to avoid
+unnecessary allocations. The UI reports
 measured ONNX inference time and average time per step separately from sampling
 overhead. The Chromium integration test performs three sequential generations
 and writes a `froggyimage-browser-smoke-benchmark` JSON artifact in GitHub Actions

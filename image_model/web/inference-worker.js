@@ -9,6 +9,7 @@ ort.env.wasm.proxy = false;
 
 let session = null;
 let config = null;
+let cachedAlphaBars = null;
 
 async function generate({ prompt, seed, steps, guidanceScale }) {
   const guidance = Number(guidanceScale ?? 1.5);
@@ -21,8 +22,8 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
   const schedule = buildSchedule(config.timesteps, steps);
   const rng = makeRng(seed);
   const count = 3 * 64 * 64;
-  const imageData = new Float32Array(count);
-  for (let i = 0; i < count; i++) imageData[i] = normalRandom(rng);
+  const image = new Float32Array(count);
+  for (let i = 0; i < count; i++) image[i] = normalRandom(rng);
 
   const tokens = encodePrompt(prompt, config.max_prompt_bytes || 128);
   const unconditionalTokens = new BigInt64Array(tokens.length);
@@ -30,43 +31,56 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
   const pairedTokens = new BigInt64Array(tokens.length * 2);
   pairedTokens.set(unconditionalTokens, 0);
   pairedTokens.set(tokens, tokens.length);
-  const alphaBars = buildAlphaBars(config.timesteps);
+  const alphaBars = cachedAlphaBars || buildAlphaBars(config.timesteps);
 
-  // Reuse input storage and tensor wrappers across sequential inference steps.
+  // Reuse input storage, guidance buffer, and tensor wrappers across sequential inference steps.
   const pairedImage = new Float32Array(count * 2);
   const pairedTimestep = new BigInt64Array(2);
+  const guidedBuffer = new Float32Array(count);
   const imageTensor = new ort.Tensor("float32", pairedImage, [2, 3, 64, 64]);
   const timestepTensor = new ort.Tensor("int64", pairedTimestep, [2]);
   const tokensTensor = new ort.Tensor("int64", pairedTokens, [2, tokens.length]);
 
-  let image = imageData;
-  for (let index = 0; index < schedule.length; index++) {
-    const samplingStarted = performance.now();
-    const timestep = schedule[index];
-    pairedImage.set(image, 0);
-    pairedImage.set(image, count);
-    pairedTimestep[0] = BigInt(timestep);
-    pairedTimestep[1] = BigInt(timestep);
-    const inferenceStarted = performance.now();
-    const output = await session.run({
-      image: imageTensor,
-      timestep: timestepTensor,
-      tokens: tokensTensor
-    });
-    const inferenceElapsed = performance.now() - inferenceStarted;
-    inferenceMs += inferenceElapsed;
-    const predictions = output.predicted_noise.data;
-    if (predictions.length !== count * 2) {
-      throw new Error("Model output shape mismatch: expected a two-item 64×64 RGB batch.");
+  try {
+    for (let index = 0; index < schedule.length; index++) {
+      const samplingStarted = performance.now();
+      const timestep = schedule[index];
+      pairedImage.set(image, 0);
+      pairedImage.set(image, count);
+      pairedTimestep[0] = BigInt(timestep);
+      pairedTimestep[1] = BigInt(timestep);
+      const inferenceStarted = performance.now();
+      const output = await session.run({
+        image: imageTensor,
+        timestep: timestepTensor,
+        tokens: tokensTensor
+      });
+      const inferenceElapsed = performance.now() - inferenceStarted;
+      inferenceMs += inferenceElapsed;
+      const predictedTensor = output?.predicted_noise;
+      try {
+        const predictions = predictedTensor?.data;
+        if (!predictions || predictions.length !== count * 2) {
+          throw new Error("Model output shape mismatch: expected a two-item 64×64 RGB batch.");
+        }
+        const unconditional = predictions.subarray(0, count);
+        const conditional = predictions.subarray(count, count * 2);
+        applyGuidance(unconditional, conditional, guidance, guidedBuffer);
+        const previousTimestep = index + 1 < schedule.length ? schedule[index + 1] : -1;
+        const previousAlphaBar = previousTimestep >= 0 ? alphaBars[previousTimestep] : 1;
+        ddimStep(image, guidedBuffer, alphaBars[timestep], previousAlphaBar, image);
+      } finally {
+        if (typeof predictedTensor?.dispose === "function") {
+          predictedTensor.dispose();
+        }
+      }
+      samplingMs += performance.now() - samplingStarted - inferenceElapsed;
+      self.postMessage({ type: "progress", current: index + 1, total: schedule.length });
     }
-    const unconditional = predictions.subarray(0, count);
-    const conditional = predictions.subarray(count, count * 2);
-    const predicted = applyGuidance(unconditional, conditional, guidance);
-    const previousTimestep = index + 1 < schedule.length ? schedule[index + 1] : -1;
-    const previousAlphaBar = previousTimestep >= 0 ? alphaBars[previousTimestep] : 1;
-    image = ddimStep(image, predicted, alphaBars[timestep], previousAlphaBar);
-    samplingMs += performance.now() - samplingStarted - inferenceElapsed;
-    self.postMessage({ type: "progress", current: index + 1, total: schedule.length });
+  } finally {
+    if (typeof imageTensor.dispose === "function") imageTensor.dispose();
+    if (typeof timestepTensor.dispose === "function") timestepTensor.dispose();
+    if (typeof tokensTensor.dispose === "function") tokensTensor.dispose();
   }
   return {
     pixels: image,
@@ -84,7 +98,7 @@ self.onmessage = async (event) => {
   const message = event.data;
   try {
     if (message.type === "load") {
-      config = validateModelConfig(message.config);
+      const nextConfig = validateModelConfig(message.config);
       const nextSession = await ort.InferenceSession.create(message.model, {
         executionProviders: ["wasm"],
         graphOptimizationLevel: "all"
@@ -106,6 +120,8 @@ self.onmessage = async (event) => {
         );
       }
       if (session) await session.release();
+      config = nextConfig;
+      cachedAlphaBars = buildAlphaBars(nextConfig.timesteps);
       session = nextSession;
       self.postMessage({ type: "loaded" });
     } else if (message.type === "generate") {
