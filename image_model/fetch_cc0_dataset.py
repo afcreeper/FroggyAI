@@ -2,7 +2,8 @@
 
 Every downloaded item is checked explicitly for `isPublicDomain is True`,
 validated by full pixel decode, deduplicated by SHA-256, paired with a concise
-UTF-8 caption (<= 128 bytes), and recorded in `manifest.jsonl` with exact
+UTF-8 caption (<= 128 bytes), and recorded in a resumable, atomically replaced
+`manifest.jsonl` with exact
 `source`, `license`, and `license_url` fields compatible with `prepare_dataset.py`
 and `validate_data.py --require-provenance`.
 
@@ -106,9 +107,35 @@ def fetch_met_dataset(output_dir, queries=None, per_query=20, delay=0.35,
     out_root.mkdir(parents=True, exist_ok=True)
     manifest_path = out_root / "manifest.jsonl"
 
+    # Resume safely from an existing manifest instead of silently replacing it.
+    # Existing files and provenance records are retained across repeated fetch runs.
+    records = []
     seen_object_ids = set()
     seen_hashes = set()
-    records = []
+    if manifest_path.is_file():
+        for line_number, line in enumerate(manifest_path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Invalid existing manifest JSON at {manifest_path}:{line_number}"
+                ) from error
+            if not isinstance(item, dict) or not item.get("image"):
+                raise ValueError(
+                    f"Invalid existing manifest record at {manifest_path}:{line_number}"
+                )
+            existing_image = out_root / item["image"]
+            if not existing_image.is_file():
+                raise FileNotFoundError(
+                    f"Existing manifest image is missing: {existing_image}"
+                )
+            records.append(item)
+            if item.get("object_id") is not None:
+                seen_object_ids.add(item["object_id"])
+            seen_hashes.add(hashlib.sha256(existing_image.read_bytes()).hexdigest())
+
     skipped = 0
 
     for query in queries:
@@ -169,8 +196,15 @@ def fetch_met_dataset(output_dir, queries=None, per_query=20, delay=0.35,
                     ext = ".jpg" if img.format == "JPEG" else ".png"
                     filename = f"met_{object_id}{ext}"
                     image_path = out_root / filename
-                    image_path.write_bytes(raw_bytes)
-                    image_path.with_suffix(".txt").write_text(caption, encoding="utf-8")
+                    # Write image and caption atomically so an interrupted fetch
+                    # cannot leave a partially written file that looks complete.
+                    image_tmp = image_path.with_name(image_path.name + ".tmp")
+                    caption_path = image_path.with_suffix(".txt")
+                    caption_tmp = caption_path.with_name(caption_path.name + ".tmp")
+                    image_tmp.write_bytes(raw_bytes)
+                    caption_tmp.write_text(caption, encoding="utf-8")
+                    image_tmp.replace(image_path)
+                    caption_tmp.replace(caption_path)
             except (urllib.error.URLError, TimeoutError, UnidentifiedImageError, OSError, SyntaxError, ValueError):
                 skipped += 1
                 continue
@@ -190,10 +224,12 @@ def fetch_met_dataset(output_dir, queries=None, per_query=20, delay=0.35,
             collected += 1
         print(f"query={query!r}: collected {collected}/{per_query} CC0 images")
 
-    manifest_path.write_text(
+    manifest_tmp = manifest_path.with_name(manifest_path.name + ".tmp")
+    manifest_tmp.write_text(
         "\n".join(json.dumps(item) for item in records) + ("\n" if records else ""),
         encoding="utf-8",
     )
+    manifest_tmp.replace(manifest_path)
     print(f"Total collected: {len(records)} CC0 images (skipped {skipped}). Manifest: {manifest_path}")
     return manifest_path, records, skipped
 
