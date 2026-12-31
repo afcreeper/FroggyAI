@@ -1606,3 +1606,91 @@ body.light-mode .github-activity-heading { color: #666; }
   .svg-code-tabs { gap: 0; }
   .svg-code-tab { padding: 0 7px; }
 }
+
+
+/* Animated generation state */
+.thinking-row {
+  gap: 12px;
+  min-height: 42px;
+  animation: thinking-enter .38s cubic-bezier(.2,.75,.25,1) both;
+}
+.thinking-visual {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+}
+.thinking-orbit {
+  position: absolute;
+  inset: 2px;
+  border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-top-color: var(--accent);
+  border-right-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  border-radius: 50%;
+  animation: thinking-orbit-spin 1.15s linear infinite;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.thinking-core {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 13%, transparent), 0 0 13px color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: thinking-core-pulse 1.4s ease-in-out infinite;
+}
+.thinking-dots {
+  position: absolute;
+  right: -3px;
+  bottom: 0;
+  gap: 3px;
+  padding: 3px 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-surface);
+}
+.thinking-dots span {
+  width: 4px;
+  height: 4px;
+}
+.thinking-details {
+  display: grid;
+  gap: 7px;
+  min-width: 110px;
+}
+.thinking-shimmer {
+  display: block;
+  width: min(190px, 42vw);
+  height: 3px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+}
+.thinking-shimmer::after {
+  content: "";
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: thinking-shimmer 1.45s ease-in-out infinite;
+}
+@keyframes thinking-enter {
+  from { opacity: 0; transform: translateY(7px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes thinking-orbit-spin { to { transform: rotate(360deg); } }
+@keyframes thinking-core-pulse {
+  0%, 100% { transform: scale(.82); opacity: .72; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+@keyframes thinking-shimmer {
+  from { transform: translateX(-130%); }
+  to { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-row, .thinking-orbit, .thinking-core, .thinking-dots span, .thinking-shimmer::after {
+    animation: none !important;
+  }
+}
