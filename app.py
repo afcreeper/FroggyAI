@@ -214,7 +214,7 @@ def chat():
                 "reply exactly SEARCH: followed by a short search query. Otherwise answer normally."
             )
 
-        def _call_provider(sys_prompt: str) -> str:
+        def _call_provider(sys_prompt: str, timeout: int = 90) -> str:
             payload = {"model": model, "messages": [{"role": "system", "content": sys_prompt}] + safe_messages}
             if thinking_mode:
                 payload["chat_template_kwargs"] = {"enable_thinking": True}
@@ -222,7 +222,7 @@ def chat():
                 f"{base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json=payload,
-                timeout=90,
+                timeout=timeout,
             )
             response.raise_for_status()
             reply_text = response.json()["choices"][0]["message"]["content"]
@@ -232,15 +232,28 @@ def chat():
 
         answer = _call_provider(system_message)
         
-        # --- NEW: Generate Chat Title if this is a new conversation ---
+        # Generate a title only for the first user message in a conversation.
+        # Keep this call short and non-fatal so title generation never blocks the answer indefinitely.
         chat_title = None
-        if len(messages) <= 2:
+        is_first_user_message = (
+            len(safe_messages) == 1
+            and safe_messages[0]["role"] == "user"
+        )
+        if is_first_user_message:
             try:
-                title_prompt = f"Summarize this user prompt into a 3-5 word chat title. Return ONLY the title text: '{latest_user}'"
-                chat_title = _call_provider(title_prompt)
-            except:
-                chat_title = "New Chat"
-        # ----------------------------------------------------------
+                title_prompt = (
+                    "Create a concise 3-5 word title for this conversation. "
+                    "Return only the title, with no quotes, label, or explanation. "
+                    "Use the user's message as the topic."
+                )
+                generated_title = _call_provider(title_prompt, timeout=20).strip()
+                generated_title = generated_title.strip("\"'“”‘’").replace("\\n", " ")
+                generated_title = " ".join(generated_title.split())[:60].strip()
+                if generated_title and generated_title.lower() not in {"new chat", "untitled"}:
+                    chat_title = generated_title
+            except Exception:
+                # A title is optional; never fail an otherwise successful chat response.
+                chat_title = None
 
         if not use_search:
             search_query = extract_search_command(answer)
