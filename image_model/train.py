@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 
-from froggy_image import FroggyImage, encode_prompt
+from froggy_image import FroggyImage, apply_classifier_free_guidance, encode_prompt
 
 
 def split_dataset(dataset, validation_split, seed):
@@ -88,7 +88,7 @@ class CaptionedImages(Dataset):
 
 @torch.no_grad()
 def save_sample_grid(model, alpha_bars, timesteps, device, output_path,
-                     prompts, seed, sample_steps=50):
+                     prompts, seed, sample_steps=50, guidance_scale=1.5):
     """Save a small deterministic DDIM preview grid for fixed text prompts."""
     was_training = model.training
     model.eval()
@@ -102,7 +102,16 @@ def save_sample_grid(model, alpha_bars, timesteps, device, output_path,
 
     for index, current in enumerate(schedule):
         t = torch.full((count,), int(current.item()), device=device, dtype=torch.long)
-        predicted_noise = model(x, t, tokens)
+        unconditional_tokens = torch.full_like(tokens, 256)
+        paired_noise = model(
+            torch.cat([x, x], dim=0),
+            torch.cat([t, t], dim=0),
+            torch.cat([unconditional_tokens, tokens], dim=0),
+        )
+        unconditional_noise, conditional_noise = paired_noise.chunk(2, dim=0)
+        predicted_noise = apply_classifier_free_guidance(
+            unconditional_noise, conditional_noise, guidance_scale
+        )
         alpha_bar = alpha_bars[current]
         previous = schedule[index + 1] if index + 1 < len(schedule) else None
         previous_alpha = alpha_bars[previous] if previous is not None else torch.ones(
@@ -174,6 +183,10 @@ def main():
     parser.add_argument("--sample-dir", default="image_model/samples")
     parser.add_argument("--sample-steps", type=int, default=50,
                         help="Number of DDIM steps used for preview grids.")
+    parser.add_argument("--condition-dropout", type=float, default=0.1,
+                        help="Probability of replacing each training caption with an empty condition.")
+    parser.add_argument("--guidance-scale", type=float, default=1.5,
+                        help="Classifier-free guidance scale for preview grids.")
     parser.add_argument("--sample-prompts", nargs=4, default=[
         "a green frog", "a red apple", "a small house", "a blue bird"
     ], metavar=("PROMPT1", "PROMPT2", "PROMPT3", "PROMPT4"))
@@ -187,6 +200,10 @@ def main():
         parser.error("--sample-steps must be positive")
     if not 0.0 <= args.validation_split < 1.0:
         parser.error("--validation-split must be in [0, 1)")
+    if not 0.0 <= args.condition_dropout < 1.0:
+        parser.error("--condition-dropout must be in [0, 1)")
+    if args.guidance_scale < 0:
+        parser.error("--guidance-scale must be non-negative")
 
     random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -256,6 +273,10 @@ def main():
             alpha_bar = alpha_bars[timestep].view(-1, 1, 1, 1)
             noisy_images = alpha_bar.sqrt() * images + (1 - alpha_bar).sqrt() * noise
 
+            if args.condition_dropout:
+                dropped = torch.rand(images.size(0), device=device) < args.condition_dropout
+                tokens = tokens.clone()
+                tokens[dropped] = 256
             predicted_noise = model(noisy_images, timestep, tokens)
             loss = F.mse_loss(predicted_noise, noise)
             optimizer.zero_grad(set_to_none=True)
@@ -278,7 +299,8 @@ def main():
                 sample_path = Path(args.sample_dir) / f"step-{step:08d}.png"
                 save_sample_grid(
                     model, alpha_bars, args.timesteps, device, sample_path,
-                    args.sample_prompts, args.seed + step, args.sample_steps
+                    args.sample_prompts, args.seed + step, args.sample_steps,
+                    args.guidance_scale
                 )
                 print(f"Saved sample grid: {sample_path}")
 
