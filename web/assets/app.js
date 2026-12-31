@@ -1477,6 +1477,7 @@
             fileName: file.name,
             fileContent: content,
             question: trimmed || "Analyze this file and summarize its contents.",
+            model: state.selectedModel || (state.backendStatus && state.backendStatus.defaultModel) || "gemma",
           }),
         });
       } else {
