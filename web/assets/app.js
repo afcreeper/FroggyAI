@@ -1062,7 +1062,17 @@
     if (role === "user") {
       const bubble = document.createElement("div");
       bubble.className = "user-bubble";
-      bubble.textContent = text;
+      const mentionPattern = /@(GitHub|Search)\b/gi;
+      let lastIndex = 0;
+      for (const match of text.matchAll(mentionPattern)) {
+        bubble.append(document.createTextNode(text.slice(lastIndex, match.index)));
+        const token = document.createElement("span");
+        token.className = "mention-token";
+        token.textContent = `@${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()}`;
+        bubble.appendChild(token);
+        lastIndex = match.index + match[0].length;
+      }
+      bubble.append(document.createTextNode(text.slice(lastIndex)));
       row.appendChild(bubble);
       addReadMoreToggle(row, bubble, text, 420);
 
