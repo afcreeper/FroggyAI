@@ -85,7 +85,7 @@ test("Exported FroggyImage ONNX model runs in a real browser", async () => {
     assert.equal(await page.locator("#save").isVisible(), true);
     const status = await page.locator("#status").textContent();
     const timingMatch = status.match(
-      /Inference: ([\\d.]+)s total \\(([\\d.]+)ms\\/step\\); sampling overhead: ([\\d.]+)ms\\./
+      /Inference: ([\d.]+)s total \(([\d.]+)ms\/step\); sampling overhead: ([\d.]+)ms\./
     );
     assert.ok(timingMatch, `Timing metrics missing or malformed: ${status}`);
     const timingValues = timingMatch.slice(1).map(Number);
