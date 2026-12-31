@@ -779,6 +779,7 @@
 
   function setGenerating(active) {
     state.isGenerating = active;
+    if (attachFilesButton) attachFilesButton.disabled = active;
     $("#send-button").classList.toggle("hidden", active);
     $("#stop-button").classList.toggle("hidden", !active);
     if (!active) {
@@ -788,16 +789,101 @@
     }
   }
 
+  const attachmentInput = $("#attachment-input");
+  const attachmentList = $("#attachment-list");
+  const attachFilesButton = $("#attach-files-button");
+  const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+  const MAX_ATTACHMENT_COUNT = 5;
+  const MAX_ATTACHMENT_TEXT = 24000;
+  let selectedAttachments = [];
+
+  function formatAttachmentSize(bytes) {
+    return bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + " KB" : (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function renderAttachments() {
+    if (!attachmentList) return;
+    attachmentList.replaceChildren();
+    attachmentList.classList.toggle("hidden", selectedAttachments.length === 0);
+    selectedAttachments.forEach((file, index) => {
+      const chip = document.createElement("span");
+      chip.className = "attachment-chip";
+      const name = document.createElement("span");
+      name.className = "attachment-chip-name";
+      name.textContent = file.name;
+      name.title = file.name;
+      const size = document.createElement("span");
+      size.className = "attachment-chip-size";
+      size.textContent = formatAttachmentSize(file.size);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "attachment-remove";
+      remove.setAttribute("aria-label", "Remove " + file.name);
+      remove.title = "Remove file";
+      remove.textContent = "×";
+      remove.addEventListener("click", () => { selectedAttachments.splice(index, 1); renderAttachments(); });
+      chip.append(name, size, remove);
+      attachmentList.appendChild(chip);
+    });
+    if (attachFilesButton) attachFilesButton.disabled = state.isGenerating;
+  }
+
+  const supportedTextExtensions = new Set(["txt","md","csv","json","xml","yaml","yml","log","py","js","ts","tsx","jsx","html","css","java","kt","c","cpp","h","cs","go","rs","sh","sql","toml","ini"]);
+  async function readAttachment(file) {
+    if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(file.name + " is larger than 5 MB.");
+    const ext = file.name.toLowerCase().split(".").pop();
+    if (supportedTextExtensions.has(ext)) return await file.text();
+    if (ext === "docx") {
+      if (!window.mammoth) throw new Error("The DOCX reader did not load. Check your connection and try again.");
+      const result = await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+      return result.value || "";
+    }
+    throw new Error("Unsupported file type: " + file.name);
+  }
+
+  if (attachFilesButton && attachmentInput) {
+    attachFilesButton.addEventListener("click", () => { if (!state.isGenerating) attachmentInput.click(); });
+    attachmentInput.addEventListener("change", () => {
+      const incoming = Array.from(attachmentInput.files || []);
+      const existing = new Set(selectedAttachments.map(file => file.name + ":" + file.size));
+      for (const file of incoming) {
+        if (selectedAttachments.length >= MAX_ATTACHMENT_COUNT) { showToast("You can attach up to 5 files."); break; }
+        const key = file.name + ":" + file.size;
+        if (!existing.has(key)) { selectedAttachments.push(file); existing.add(key); }
+      }
+      attachmentInput.value = "";
+      renderAttachments();
+    });
+  }
+
   async function sendMessage(text, options = {}) {
     if (state.isGenerating) return;
     const trimmed = String(text || "").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim();
-    if (!trimmed) return;
+    if (!trimmed && !selectedAttachments.length) return;
     const input = $("#message-input");
+    let messageContent = trimmed;
+    if (selectedAttachments.length) {
+      try {
+        const extracted = [];
+        let total = 0;
+        for (const file of selectedAttachments) {
+          const content = await readAttachment(file);
+          if (!content.trim()) throw new Error(file.name + " contains no readable text.");
+          total += content.length;
+          if (total > MAX_ATTACHMENT_TEXT) throw new Error("Combined extracted file text exceeds 24,000 characters.");
+          extracted.push("[Attached file: " + file.name + "]\n" + content);
+        }
+        messageContent = (trimmed || "Please read and help me with the attached file(s).") + "\n\n--- Attached file contents ---\n" + extracted.join("\n\n");
+        selectedAttachments = [];
+        renderAttachments();
+      } catch (error) { showToast(error.message || "Could not read the selected files."); return; }
+    }
     if (!options.keepPrompt) { input.value = ""; resizePrompt(); }
     if (!options.skipUserPush) {
-      state.history.push({ role: "user", content: trimmed });
+      state.history.push({ role: "user", content: messageContent });
       saveActiveConversation();
-      $("#messages").appendChild(createMessageRow("user", trimmed, { index: state.history.length - 1 }).row);
+      const visibleText = trimmed + (messageContent !== trimmed ? (trimmed ? "\n" : "") + "📎 File contents attached" : "");
+      $("#messages").appendChild(createMessageRow("user", visibleText, { index: state.history.length - 1 }).row);
       syncWelcome();
       scrollToBottom(true);
     }
