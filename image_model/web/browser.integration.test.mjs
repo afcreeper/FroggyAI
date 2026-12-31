@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { writeFile } from "node:fs/promises";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -102,7 +103,19 @@ test("Exported FroggyImage ONNX model runs in a real browser", async () => {
         samplingOverheadMs: timingValues[2]
       });
     }
-    console.log("FroggyImage repeated-run smoke benchmark:", JSON.stringify(benchmark));
+    const benchmarkReport = {
+      kind: "integration-smoke",
+      model: "exported-randomly-initialized-test-checkpoint",
+      prompt: "a small green frog",
+      steps: 2,
+      runs: benchmark.length,
+      results: benchmark
+    };
+    const outputPath = process.env.FROGGY_BENCHMARK_OUTPUT;
+    if (outputPath) {
+      await writeFile(outputPath, JSON.stringify(benchmarkReport, null, 2) + "\\n", "utf8");
+    }
+    console.log("FroggyImage repeated-run smoke benchmark:", JSON.stringify(benchmarkReport));
     assert.deepEqual(pageErrors, []);
   } finally {
     if (browser) await browser.close();
