@@ -1418,6 +1418,7 @@
 
   function setGenerating(active) {
     state.isGenerating = active;
+    document.body.classList.toggle("is-generating", active);
     const sendBtn = $("#send");
     const stopBtn = $("#stop");
     if (sendBtn) sendBtn.classList.toggle("hidden", active);
