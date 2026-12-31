@@ -66,6 +66,12 @@ from the repository root with:
 node --test image_model/web/sampler.test.mjs
 ```
 
+The GitHub Actions browser integration job also creates a small, randomly
+initialized base-8 FroggyImage checkpoint, exports it through the production
+`export_onnx.py` path, and exercises that ONNX artifact in Chromium. This checks
+the actual model graph and browser runtime wiring; it does not test image quality
+or replace training on a licensed captioned dataset.
+
 The UI and inference worker share the same model-config validator, so malformed
 metadata is rejected before ONNX Runtime attempts to load the model. The worker
 also checks the loaded ONNX graph's actual input and output names before marking
