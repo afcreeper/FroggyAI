@@ -15,6 +15,9 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
   if (!Number.isFinite(guidance) || guidance < 0 || guidance > 20) {
     throw new Error("Guidance strength must be between 0 and 20.");
   }
+  const totalStarted = performance.now();
+  let inferenceMs = 0;
+  let samplingMs = 0;
   const schedule = buildSchedule(config.timesteps, steps);
   const rng = makeRng(seed);
   const count = 3 * 64 * 64;
@@ -31,16 +34,20 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
 
   let image = imageData;
   for (let index = 0; index < schedule.length; index++) {
+    const samplingStarted = performance.now();
     const timestep = schedule[index];
     const pairedImage = new Float32Array(count * 2);
     pairedImage.set(image, 0);
     pairedImage.set(image, count);
     const pairedTimestep = BigInt64Array.of(BigInt(timestep), BigInt(timestep));
+    const inferenceStarted = performance.now();
     const output = await session.run({
       image: new ort.Tensor("float32", pairedImage, [2, 3, 64, 64]),
       timestep: new ort.Tensor("int64", pairedTimestep, [2]),
       tokens: new ort.Tensor("int64", pairedTokens, [2, tokens.length])
     });
+    const inferenceElapsed = performance.now() - inferenceStarted;
+    inferenceMs += inferenceElapsed;
     const predictions = output.predicted_noise.data;
     if (predictions.length !== count * 2) {
       throw new Error("Model output shape mismatch: expected a two-item 64×64 RGB batch.");
@@ -51,9 +58,19 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
     const previousTimestep = index + 1 < schedule.length ? schedule[index + 1] : -1;
     const previousAlphaBar = previousTimestep >= 0 ? alphaBars[previousTimestep] : 1;
     image = ddimStep(image, predicted, alphaBars[timestep], previousAlphaBar);
+    samplingMs += performance.now() - samplingStarted - inferenceElapsed;
     self.postMessage({ type: "progress", current: index + 1, total: schedule.length });
   }
-  return image;
+  return {
+    pixels: image,
+    timings: {
+      totalMs: performance.now() - totalStarted,
+      inferenceMs,
+      samplingMs,
+      steps: schedule.length,
+      averageInferenceMs: inferenceMs / schedule.length
+    }
+  };
 }
 
 self.onmessage = async (event) => {
@@ -86,8 +103,11 @@ self.onmessage = async (event) => {
       self.postMessage({ type: "loaded" });
     } else if (message.type === "generate") {
       if (!session || !config) throw new Error("Model is not loaded.");
-      const pixels = await generate(message);
-      self.postMessage({ type: "complete", pixels }, [pixels.buffer]);
+      const result = await generate(message);
+      self.postMessage(
+        { type: "complete", pixels: result.pixels, timings: result.timings },
+        [result.pixels.buffer]
+      );
     }
   } catch (error) {
     self.postMessage({ type: "error", message: error.message || String(error) });
