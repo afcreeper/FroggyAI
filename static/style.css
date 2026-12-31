@@ -995,3 +995,14 @@ body.light-mode .code-block { border-color: #203128; }
   font-size: 17px; line-height: 1; display: grid; place-items: center;
 }
 .active-tool-remove:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+/* Client-side file attachments */
+.attachment-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 4px 8px}
+.attachment-help{font-size:11px;color:var(--text-muted,#91a69a)}
+.attachment-list{display:flex;gap:7px;flex-wrap:wrap;width:100%}
+.attachment-chip{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:6px 9px;border:1px solid var(--border,#365342);border-radius:9px;background:var(--surface-2,#14231c);font-size:12px}
+.attachment-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(48vw,260px)}
+.attachment-chip-size{color:var(--text-muted,#91a69a);white-space:nowrap}
+.attachment-remove{border:0;background:transparent;color:var(--text-muted,#91a69a);cursor:pointer;font-size:16px;line-height:1;padding:0 2px}
+.attachment-remove:hover{color:var(--danger,#e88b8b)}
+@media(max-width:600px){.attachment-toolbar{gap:7px}.attachment-help{flex-basis:100%}}
