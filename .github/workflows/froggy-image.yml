@@ -85,4 +85,15 @@ jobs:
         run: python image_model/web/create_browser_fixture.py --export-model
 
       - name: Run real-browser ONNX Runtime Web integration
+        env:
+          FROGGY_BENCHMARK_OUTPUT: ${{ runner.temp }}/froggyimage-browser-smoke-benchmark.json
         run: node --test image_model/web/browser.integration.test.mjs
+
+      - name: Upload browser smoke benchmark
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: froggyimage-browser-smoke-benchmark
+          path: ${{ runner.temp }}/froggyimage-browser-smoke-benchmark.json
+          if-no-files-found: ignore
+          retention-days: 14
