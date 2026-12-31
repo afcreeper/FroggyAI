@@ -1,4 +1,8 @@
 import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs";
+import {
+  encodePrompt, makeRng, normalRandom, buildSchedule,
+  applyGuidance, ddimStep, validateModelConfig
+} from "./sampler.js";
 
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.proxy = false;
@@ -6,34 +10,12 @@ ort.env.wasm.proxy = false;
 let session = null;
 let config = null;
 
-function encodePrompt(prompt, length) {
-  const bytes = new TextEncoder().encode(prompt).slice(0, length);
-  const tokens = new BigInt64Array(length);
-  tokens.fill(256n);
-  for (let i = 0; i < bytes.length; i++) tokens[i] = BigInt(bytes[i]);
-  return tokens;
-}
-
-function makeRng(seed) {
-  let state = (Number(seed) >>> 0) || 1;
-  return () => {
-    state = (1664525 * state + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
-
-function normalRandom(rng) {
-  const u = Math.max(rng(), 1e-12);
-  const v = rng();
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
-
 async function generate({ prompt, seed, steps, guidanceScale }) {
-  const total = Math.max(1, Math.min(config.timesteps, Number(steps) || 40));
   const guidance = Number(guidanceScale ?? 1.5);
   if (!Number.isFinite(guidance) || guidance < 0 || guidance > 20) {
     throw new Error("Guidance strength must be between 0 and 20.");
   }
+  const schedule = buildSchedule(config.timesteps, steps);
   const rng = makeRng(seed);
   const count = 3 * 64 * 64;
   const imageData = new Float32Array(count);
@@ -46,19 +28,12 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
   pairedTokens.set(unconditionalTokens, 0);
   pairedTokens.set(tokens, tokens.length);
   const alphaBars = new Float32Array(config.timesteps);
-  const alphas = new Float32Array(config.timesteps);
   let cumulative = 1;
   for (let i = 0; i < config.timesteps; i++) {
     const beta = 1e-4 + (0.02 - 1e-4) * i / Math.max(1, config.timesteps - 1);
-    alphas[i] = 1 - beta;
-    cumulative *= alphas[i];
+    cumulative *= 1 - beta;
     alphaBars[i] = cumulative;
   }
-
-  const schedule = Array.from({ length: total }, (_, i) =>
-    total === 1 ? config.timesteps - 1 :
-      Math.round((total - 1 - i) * (config.timesteps - 1) / (total - 1))
-  );
 
   let image = imageData;
   for (let index = 0; index < schedule.length; index++) {
@@ -73,23 +48,15 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
       tokens: new ort.Tensor("int64", pairedTokens, [2, tokens.length])
     });
     const predictions = output.predicted_noise.data;
-    const predicted = new Float32Array(count);
-    for (let j = 0; j < count; j++) {
-      predicted[j] = predictions[j] + guidance * (predictions[count + j] - predictions[j]);
+    if (predictions.length !== count * 2) {
+      throw new Error("Model output shape mismatch: expected a two-item 64×64 RGB batch.");
     }
-    const alphaBar = alphaBars[timestep];
+    const unconditional = predictions.subarray(0, count);
+    const conditional = predictions.subarray(count, count * 2);
+    const predicted = applyGuidance(unconditional, conditional, guidance);
     const previousTimestep = index + 1 < schedule.length ? schedule[index + 1] : -1;
     const previousAlphaBar = previousTimestep >= 0 ? alphaBars[previousTimestep] : 1;
-    const next = new Float32Array(count);
-    const x0Scale = 1 / Math.sqrt(alphaBar);
-    const noiseScale = Math.sqrt(1 - alphaBar) * x0Scale;
-    const directionScale = Math.sqrt(Math.max(0, 1 - previousAlphaBar));
-    const signalScale = Math.sqrt(previousAlphaBar);
-    for (let j = 0; j < count; j++) {
-      const predictedClean = image[j] * x0Scale - noiseScale * predicted[j];
-      next[j] = signalScale * predictedClean + directionScale * predicted[j];
-    }
-    image = next;
+    image = ddimStep(image, predicted, alphaBars[timestep], previousAlphaBar);
     self.postMessage({ type: "progress", current: index + 1, total: schedule.length });
   }
   return image;
@@ -99,7 +66,7 @@ self.onmessage = async (event) => {
   const message = event.data;
   try {
     if (message.type === "load") {
-      config = message.config;
+      config = validateModelConfig(message.config);
       session = await ort.InferenceSession.create(message.model, {
         executionProviders: ["wasm"],
         graphOptimizationLevel: "all"
