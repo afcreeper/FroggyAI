@@ -113,7 +113,7 @@ test("Exported FroggyImage ONNX model runs in a real browser", async () => {
     };
     const outputPath = process.env.FROGGY_BENCHMARK_OUTPUT;
     if (outputPath) {
-      await writeFile(outputPath, JSON.stringify(benchmarkReport, null, 2) + "\\n", "utf8");
+      await writeFile(outputPath, JSON.stringify(benchmarkReport, null, 2) + "\n", "utf8");
     }
     console.log("FroggyImage repeated-run smoke benchmark:", JSON.stringify(benchmarkReport));
     assert.deepEqual(pageErrors, []);
