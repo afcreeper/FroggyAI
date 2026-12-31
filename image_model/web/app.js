@@ -1,3 +1,5 @@
+import { validateModelConfig } from "./sampler.js";
+
 const $ = (id) => document.getElementById(id);
 const modelInput = $("model-file");
 const configInput = $("config-file");
@@ -40,8 +42,10 @@ worker.addEventListener("message", (event) => {
     generateButton.disabled = !loaded;
   } else if (message.type === "error") {
     setStatus("Error: " + message.message);
+    loaded = false;
     busy = false;
-    generateButton.disabled = !loaded;
+    generateButton.disabled = true;
+    generateButton.textContent = "Load a model first";
   }
 });
 
@@ -58,14 +62,13 @@ async function loadModel() {
     loaded = false;
     generateButton.disabled = true;
     setStatus("Loading model into browser memory…");
-    const config = JSON.parse(await configFile.text());
-    if (config.image_size !== 64 || config.channels !== 3 ||
-        !Number.isInteger(config.timesteps) || config.timesteps < 1) {
-      throw new Error("Unsupported model config. Expected a 64×64 RGB FroggyImage export.");
-    }
+    const config = validateModelConfig(JSON.parse(await configFile.text()));
     const model = await modelFile.arrayBuffer();
     worker.postMessage({ type: "load", model, config }, [model]);
   } catch (error) {
+    loaded = false;
+    generateButton.disabled = true;
+    generateButton.textContent = "Load a model first";
     setStatus(error.message || String(error));
   }
 }
