@@ -2203,16 +2203,102 @@
     slashMenu.classList.remove("hidden");
   }
 
+  // @-mention autocomplete for supported chat tools.
+  const mentionMenu = $("#mention-menu");
+  const mentionOptions = [
+    { name: "@Search", description: "Search the web for current information", insertText: "@Search " },
+    { name: "@GitHub", description: "Use the connected GitHub app in this chat", insertText: "@GitHub " }
+  ];
+  let mentionMatches = [];
+  let mentionIndex = 0;
+  let mentionRange = null;
+  function closeMentionMenu() {
+    mentionMenu.classList.add("hidden");
+    mentionMenu.replaceChildren();
+    mentionMatches = [];
+    mentionRange = null;
+    mentionIndex = 0;
+  }
+  function chooseMention(option) {
+    if (!option || !mentionRange) return;
+    const prompt = $("#prompt");
+    const before = prompt.value.slice(0, mentionRange.start);
+    const after = prompt.value.slice(mentionRange.end);
+    const insertion = option.insertText;
+    prompt.value = before + insertion + after;
+    const caret = before.length + insertion.length;
+    closeMentionMenu();
+    closeSlashMenu();
+    resizePrompt();
+    prompt.focus();
+    prompt.setSelectionRange(caret, caret);
+  }
+  function updateMentionMenu() {
+    const prompt = $("#prompt");
+    const caret = prompt.selectionStart;
+    if (caret !== prompt.selectionEnd) { closeMentionMenu(); return; }
+    const before = prompt.value.slice(0, caret);
+    const match = before.match(/(^|\\s)@([a-z]*)$/i);
+    if (!match) { closeMentionMenu(); return; }
+    const start = caret - match[0].length + match[1].length;
+    const query = match[2].toLowerCase();
+    mentionMatches = mentionOptions.filter((option) => option.name.slice(1).toLowerCase().startsWith(query));
+    if (!mentionMatches.length) { closeMentionMenu(); return; }
+    mentionRange = { start, end: caret };
+    mentionIndex = 0;
+    mentionMenu.replaceChildren();
+    mentionMatches.forEach((option, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "slash-option slash-option-app" + (index === 0 ? " active" : "");
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", index === 0 ? "true" : "false");
+      const icon = createIcon(option.name === "@GitHub" ? "icon-github" : "icon-search", "slash-app-icon");
+      icon.setAttribute("aria-hidden", "true");
+      const details = document.createElement("span");
+      details.className = "slash-app-details";
+      const name = document.createElement("span");
+      name.className = "slash-name";
+      name.textContent = option.name;
+      const description = document.createElement("span");
+      description.className = "slash-description";
+      description.textContent = option.description;
+      details.append(name, description);
+      button.append(icon, details);
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", () => chooseMention(option));
+      mentionMenu.append(button);
+    });
+    mentionMenu.classList.remove("hidden");
+  }
+
   // Composer events
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const value = $("#prompt").value;
+    const value = $("#prompt").value.replace(/^\\s*@search\\b/i, "/search").replace(/^\\s*@github\\b/i, "/github");
     if (runSlashCommand(value)) return;
     sendMessage(value);
   });
   $("#stop").addEventListener("click", stopGeneration);
-  $("#prompt").addEventListener("input", () => { resizePrompt(); updateSlashMenu(); });
+  $("#prompt").addEventListener("input", () => { resizePrompt(); updateSlashMenu(); updateMentionMenu(); });
   $("#prompt").addEventListener("keydown", (e) => {
+    if (!mentionMenu.classList.contains("hidden")) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        mentionIndex = (mentionIndex + (e.key === "ArrowDown" ? 1 : -1) + mentionMatches.length) % mentionMatches.length;
+        Array.from(mentionMenu.children).forEach((button, index) => {
+          button.classList.toggle("active", index === mentionIndex);
+          button.setAttribute("aria-selected", index === mentionIndex ? "true" : "false");
+        });
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        chooseMention(mentionMatches[mentionIndex]);
+        return;
+      }
+      if (e.key === "Escape") { closeMentionMenu(); return; }
+    }
     if (!slashMenu.classList.contains("hidden")) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
