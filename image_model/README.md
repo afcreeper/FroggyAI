@@ -53,6 +53,8 @@ For CPU-only training:
 
 Training now reserves 10% of the dataset for held-out validation by default and reports validation noise-prediction MSE every 500 steps. Change the fraction with `--validation-split 0.2`, disable it with `--validation-split 0`, or disable periodic evaluation with `--eval-every 0`. Validation loss is a diagnostic metric, not a direct measure of image quality.
 
+Training uses classifier-free condition dropout (10% by default): some captions are replaced with the empty condition so the model learns an unconditional prediction too. Sampling combines unconditional and prompt-conditioned predictions with classifier-free guidance. Adjust training dropout with `--condition-dropout 0.15` and preview strength with `--guidance-scale 2.0` (scale 1 is ordinary conditional prediction; scale 0 is unconditional). Guidance is only meaningful for checkpoints trained with condition dropout; older checkpoints should be retrained for this feature.
+
 Training also saves a 2x2 sample preview grid every 1,000 steps under `image_model/samples/` by default. The previews use four simple prompts and a 50-step deterministic DDIM sampler. Change the interval with `--sample-every 250`, disable previews with `--sample-every 0`, or supply four prompts with `--sample-prompts "prompt one" "prompt two" "prompt three" "prompt four"`. Preview generation adds computation, so it can slow training.
 
 Training saves recovery checkpoints every 500 steps by default. Resume an interrupted run from the same checkpoint with:
@@ -74,7 +76,7 @@ The model parameters start randomly. A checkpoint is written to
 
 After a checkpoint exists:
 
-    python image_model/generate.py --prompt "A green frog beside a pond, storybook illustration"
+    python image_model/generate.py --prompt "A green frog beside a pond, storybook illustration" --guidance-scale 1.5
 
 The starter sampler outputs a 64x64 PNG.
 
@@ -103,6 +105,7 @@ assets.
 ## Current limitations and next milestones
 
 1. Verify the training and sampling loop and compare preview outputs with the standalone sampler.
+2. Validate classifier-free guidance against checkpoints trained with condition dropout.
 2. Evaluate positional text conditioning and add more meaningful image-quality metrics.
 3. Test ONNX export and browser inference against the PyTorch model.
 4. Profile browser memory and CPU speed on different devices.
