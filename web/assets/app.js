@@ -815,7 +815,7 @@
       state.conversations.push(chat);
     }
     chat.messages = state.history.slice(-80);
-    if (!chat.customTitle) {
+    if (!chat.customTitle && !chat.autoTitle) {
       const firstUser = state.history.find((m) => m.role === "user");
       if (firstUser) {
         const clean = firstUser.content.replace(/^📎\s*\S+\s*/, "").trim();
@@ -1586,6 +1586,13 @@
       if (finalActivities.length) entry.githubActivities = finalActivities;
       if (data.model) entry.model = data.model;
       state.history.push(entry);
+      if (typeof data.title === "string" && data.title.trim()) {
+        const activeChat = state.conversations.find((chat) => chat.id === state.activeChatId);
+        if (activeChat && !activeChat.customTitle) {
+          activeChat.title = data.title.trim().replace(/\s+/g, " ").slice(0, 60);
+          activeChat.autoTitle = true;
+        }
+      }
       saveActiveConversation();
 
       // Rebuild message list actions cleanly so only the latest assistant offers Regenerate
