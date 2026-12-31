@@ -1,6 +1,7 @@
 """Validate a FroggyImage image/caption dataset before training."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
@@ -17,7 +18,53 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def inspect_dataset(root):
+def inspect_provenance(root, images, manifest_path="dataset-manifest.json", required=False):
+    """Check that every image has an explicit source and license record."""
+    root = Path(root).resolve()
+    manifest = root / manifest_path
+    if not manifest.is_file():
+        if required:
+            return [f"Required provenance manifest is missing: {manifest}"]
+        return []
+    try:
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return [f"{manifest}: cannot read valid UTF-8 JSON ({error})"]
+    entries = payload.get("images") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return [f"{manifest}: expected an 'images' array"]
+    problems = []
+    recorded = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            problems.append(f"{manifest}: images[{index}] must be an object")
+            continue
+        relative = entry.get("path")
+        if not isinstance(relative, str) or not relative.strip():
+            problems.append(f"{manifest}: images[{index}] has no path")
+            continue
+        candidate = (root / relative).resolve()
+        if not candidate.is_relative_to(root) or candidate == root:
+            problems.append(f"{manifest}: unsafe image path {relative!r}")
+            continue
+        if relative in recorded:
+            problems.append(f"{manifest}: duplicate provenance entry for {relative}")
+            continue
+        recorded[relative] = entry
+        for field in ("source", "license", "license_url"):
+            if not isinstance(entry.get(field), str) or not entry[field].strip():
+                problems.append(f"{manifest}: {relative} is missing '{field}'")
+        if not candidate.is_file():
+            problems.append(f"{manifest}: recorded image does not exist: {relative}")
+    image_paths = {path.relative_to(root).as_posix() for path in images}
+    for relative in sorted(image_paths - set(recorded)):
+        problems.append(f"{manifest}: missing provenance record for {relative}")
+    for relative in sorted(set(recorded) - image_paths):
+        problems.append(f"{manifest}: provenance references an unknown image: {relative}")
+    return problems
+
+
+def inspect_dataset(root, require_provenance=False):
     root = Path(root)
     if not root.is_dir():
         raise SystemExit(f"Dataset directory does not exist: {root}")
@@ -29,7 +76,7 @@ def inspect_dataset(root):
     if not images:
         raise SystemExit(f"No supported images found under {root}")
 
-    problems = []
+    problems = inspect_provenance(root, images, required=require_provenance)
     warnings = []
     dimensions = {}
     seen_hashes = {}
@@ -116,8 +163,10 @@ def main():
         description="Check FroggyImage training images and caption sidecars."
     )
     parser.add_argument("--data", default="image_model/data")
+    parser.add_argument("--require-provenance", action="store_true",
+                        help="Fail unless every image has source and license metadata.")
     args = parser.parse_args()
-    raise SystemExit(inspect_dataset(args.data))
+    raise SystemExit(inspect_dataset(args.data, require_provenance=args.require_provenance))
 
 
 if __name__ == "__main__":
