@@ -3,12 +3,19 @@
 Supports two inputs:
   1. A folder of images with optional .txt caption sidecars (`--source-dir`).
   2. A JSON or JSONL manifest (`--manifest`) with objects containing:
-       {"image": "rel/or/abs/path.png", "caption": "...", "license": "CC0-1.0", "source": "..."}
+       {
+         "image": "rel/or/abs/path.png",
+         "caption": "...",
+         "license": "CC0-1.0",
+         "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+         "source": "https://..."
+       }
 
-Produces:
-  - Cleaned images (optionally center-cropped & resized to --output-size) + UTF-8 .txt captions
+Produces (fully compatible with `validate_data.py --require-provenance` and `train.py --require-provenance`):
+  - `images/` containing cleaned RGB PNGs + UTF-8 `.txt` captions
+  - `dataset-manifest.json` with exact `{ "images": [{ "path", "source", "license", "license_url" }] }` schema
   - `splits.json` with deterministic, SHA-256-deduplicated, disjoint train/val file lists
-  - `dataset_manifest.json` summarizing counts, licenses, caption stats, and skipped items
+  - `dataset-summary.json` summarizing counts, licenses, caption stats, and skipped items
 """
 import argparse
 import hashlib
@@ -53,12 +60,13 @@ def load_manifest_entries(manifest_path):
             "image": img_path,
             "caption": str(item.get("caption", "")).strip(),
             "license": str(item.get("license", "")).strip(),
+            "license_url": str(item.get("license_url", "")).strip(),
             "source": str(item.get("source", "")).strip(),
         })
     return entries
 
 
-def scan_directory_entries(source_dir, default_license=""):
+def scan_directory_entries(source_dir, default_license="", default_license_url=""):
     root = Path(source_dir)
     if not root.is_dir():
         raise FileNotFoundError(f"Source directory does not exist: {root}")
@@ -75,6 +83,7 @@ def scan_directory_entries(source_dir, default_license=""):
             "image": path,
             "caption": caption,
             "license": default_license,
+            "license_url": default_license_url,
             "source": str(path),
         })
     return entries
@@ -95,12 +104,13 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
                     seed=42, require_license=False, require_caption=True):
     if not 0.0 <= validation_split < 1.0:
         raise ValueError("validation_split must be in [0, 1)")
-    out_root = Path(output_dir)
+    out_root = Path(output_dir).resolve()
     images_dir = out_root / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
 
     seen_hashes = set()
     kept = []
+    provenance_records = []
     skipped = []
     license_counts = {}
 
@@ -108,10 +118,11 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
         src = Path(entry["image"])
         caption = entry["caption"].strip()
         license_name = entry["license"].strip()
+        license_url = entry.get("license_url", "").strip()
         source = entry["source"].strip()
 
-        if require_license and not license_name:
-            skipped.append({"image": str(src), "reason": "missing_license"})
+        if require_license and (not license_name or not license_url or not source):
+            skipped.append({"image": str(src), "reason": "missing_provenance"})
             continue
         if require_caption and not caption:
             skipped.append({"image": str(src), "reason": "missing_caption"})
@@ -139,14 +150,22 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
                 dest_caption = dest_image.with_suffix(".txt")
                 processed = center_crop_resize(img, output_size) if output_size else img.convert("RGB")
                 processed.save(dest_image, format="PNG")
-                dest_caption.write_text(caption or src.stem.replace("_", " "), encoding="utf-8")
+                final_caption = caption or src.stem.replace("_", " ")
+                dest_caption.write_text(final_caption, encoding="utf-8")
 
                 lic_key = license_name or "unspecified"
                 license_counts[lic_key] = license_counts.get(lic_key, 0) + 1
+                rel_path = dest_image.relative_to(out_root).as_posix()
+                provenance_records.append({
+                    "path": rel_path,
+                    "source": source or str(src),
+                    "license": lic_key,
+                    "license_url": license_url or "unspecified",
+                })
                 kept.append({
                     "image": str(dest_image.resolve()),
-                    "caption_bytes": len((caption or src.stem).encode("utf-8")),
-                    "truncated_caption": len((caption or src.stem).encode("utf-8")) > 128,
+                    "caption_bytes": len(final_caption.encode("utf-8")),
+                    "truncated_caption": len(final_caption.encode("utf-8")) > 128,
                     "sha256": digest,
                     "license": lic_key,
                     "source": source or str(src),
@@ -179,6 +198,13 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
     splits_path = out_root / "splits.json"
     splits_path.write_text(json.dumps(splits, indent=2) + "\n", encoding="utf-8")
 
+    # Exact schema expected by validate_data.py --require-provenance and train.py --require-provenance.
+    manifest_out = out_root / "dataset-manifest.json"
+    manifest_out.write_text(
+        json.dumps({"images": provenance_records}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
     summary = {
         "total_input": len(entries),
         "kept": len(kept),
@@ -190,9 +216,10 @@ def prepare_dataset(entries, output_dir, output_size=64, validation_split=0.1,
         "licenses": license_counts,
         "skipped_details": skipped[:200],
         "splits_file": str(splits_path.resolve()),
+        "provenance_manifest": str(manifest_out.resolve()),
     }
-    manifest_out = out_root / "dataset_manifest.json"
-    manifest_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    summary_path = out_root / "dataset-summary.json"
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return splits_path, manifest_out, summary
 
 
@@ -201,7 +228,7 @@ def main():
         description="Clean, deduplicate, license-check, and split a FroggyImage dataset."
     )
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--manifest", help="Path to JSON or JSONL manifest with image/caption/license.")
+    source.add_argument("--manifest", help="Path to JSON or JSONL manifest with image/caption/license/license_url/source.")
     source.add_argument("--source-dir", help="Directory containing images and optional .txt sidecars.")
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--output-size", type=int, default=64)
@@ -209,8 +236,10 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--default-license", default="",
                         help="License label applied when scanning --source-dir.")
+    parser.add_argument("--default-license-url", default="",
+                        help="License URL applied when scanning --source-dir.")
     parser.add_argument("--require-license", action="store_true",
-                        help="Skip any entry without explicit license metadata.")
+                        help="Skip any entry without explicit source, license, and license_url metadata.")
     parser.add_argument("--allow-missing-caption", action="store_true",
                         help="Allow images without captions (filename stem used).")
     args = parser.parse_args()
@@ -218,7 +247,11 @@ def main():
     entries = (
         load_manifest_entries(args.manifest)
         if args.manifest
-        else scan_directory_entries(args.source_dir, default_license=args.default_license)
+        else scan_directory_entries(
+            args.source_dir,
+            default_license=args.default_license,
+            default_license_url=args.default_license_url,
+        )
     )
     splits_path, manifest_out, summary = prepare_dataset(
         entries,
@@ -231,7 +264,7 @@ def main():
     )
     print(f"Prepared {summary['kept']} images ({summary['train_count']} train, {summary['val_count']} val, {summary['skipped']} skipped).")
     print(f"Splits: {splits_path}")
-    print(f"Manifest: {manifest_out}")
+    print(f"Provenance manifest: {manifest_out}")
 
 
 if __name__ == "__main__":

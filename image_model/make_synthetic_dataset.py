@@ -63,6 +63,7 @@ def generate_synthetic_dataset(output_dir, size=64, limit=24):
                     "image": filename,
                     "caption": caption,
                     "license": "CC0-1.0",
+                    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
                     "source": "FroggyImage synthetic sanity-check generator",
                 })
                 count += 1
