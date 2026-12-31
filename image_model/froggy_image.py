@@ -7,8 +7,24 @@ import torch.nn.functional as F
 VOCAB_SIZE = 257
 
 def encode_prompt(text, max_length=128):
+    """Encode UTF-8 bytes; 256 is reserved for padding."""
     data = list(text.encode("utf-8")[:max_length])
     return torch.tensor(data + [256] * (max_length - len(data)), dtype=torch.long)
+
+
+def sinusoidal_position_encoding(length, dim, device, dtype):
+    """Create parameter-free positional features for byte-token sequences."""
+    positions = torch.arange(length, device=device, dtype=torch.float32).unsqueeze(1)
+    half = dim // 2
+    frequencies = torch.exp(
+        torch.arange(half, device=device, dtype=torch.float32)
+        * (-math.log(10000.0) / max(half - 1, 1))
+    )
+    angles = positions * frequencies.unsqueeze(0)
+    encoding = torch.cat([angles.sin(), angles.cos()], dim=1)
+    if encoding.shape[1] < dim:
+        encoding = F.pad(encoding, (0, dim - encoding.shape[1]))
+    return encoding.to(dtype=dtype)
 
 class SinusoidalTimeEmbedding(nn.Module):
     def __init__(self, dim):
@@ -63,6 +79,10 @@ class FroggyImage(nn.Module):
     def forward(self, x, t, tokens):
         mask = (tokens != 256).float().unsqueeze(-1)
         embedded = self.token_embedding(tokens)
+        positions = sinusoidal_position_encoding(
+            tokens.shape[1], embedded.shape[2], tokens.device, embedded.dtype
+        ).unsqueeze(0)
+        embedded = embedded + positions
         pooled = (embedded * mask).sum(1) / mask.sum(1).clamp(min=1)
         cond = torch.cat([self.time_embedding(t), self.text_projection(pooled)], dim=1)
         x0 = self.input(x)
