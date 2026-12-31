@@ -116,9 +116,41 @@ class DatasetPipelineTests(unittest.TestCase):
     def test_met_title_relevance_filter_rejects_off_topic_hits(self):
         from fetch_cc0_dataset import matches_query_metadata
         self.assertTrue(matches_query_metadata({"title": "Bronze frog", "objectName": "Statuette"}, "frog"))
+        self.assertTrue(matches_query_metadata({"title": "Two frogs", "objectName": "Print"}, "frog"))
         self.assertTrue(matches_query_metadata({"title": "Landscape with River", "objectName": "Painting"}, "landscape"))
         self.assertFalse(matches_query_metadata({"title": "Pair of candlesticks", "objectName": "Candlestick"}, "bird"))
         self.assertFalse(matches_query_metadata({"title": "Evening coat", "objectName": "Coat"}, "house"))
+        self.assertFalse(matches_query_metadata({"title": "Cathedral Interior", "objectName": "Drawing"}, "cat"))
+        self.assertFalse(matches_query_metadata({"title": "Education of the Virgin", "objectName": "Painting"}, "cat"))
+
+    def test_dataset_auditor_reports_stats_and_detects_near_duplicates(self):
+        from PIL import Image
+        from audit_dataset import audit_dataset
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw_dir = root / "raw"
+            prep_dir = root / "prepared"
+            manifest_path, _ = generate_synthetic_dataset(raw_dir, size=64, limit=8)
+            prepare_dataset(
+                load_manifest_entries(manifest_path), prep_dir,
+                output_size=64, validation_split=0.25, seed=42, require_license=True,
+            )
+            # Add a slightly altered copy of one image to confirm dHash near-duplicate detection.
+            sample = sorted((prep_dir / "images").glob("*.png"))[0]
+            near = prep_dir / "images" / "999999_near.png"
+            with Image.open(sample) as img:
+                pixels = img.copy()
+                pixels.putpixel((0, 0), (1, 1, 1))
+                pixels.save(near)
+            near.with_suffix(".txt").write_text("near duplicate test", encoding="utf-8")
+
+            report = audit_dataset(prep_dir)
+            self.assertEqual(report["total_images"], 9)
+            self.assertEqual(report["corrupted"], [])
+            self.assertGreaterEqual(report["near_duplicate_count"], 1)
+            self.assertTrue(report["split_leakage"]["checked"])
+            self.assertEqual(report["split_leakage"]["exact_overlap"], [])
+            self.assertEqual(report["provenance"]["licenses"], {"CC0-1.0": 8})
 
 
 if __name__ == "__main__":

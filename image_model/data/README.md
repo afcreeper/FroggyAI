@@ -75,17 +75,35 @@ python image_model/prepare_dataset.py \
 python image_model/validate_data.py \
   --data image_model/prepared/met_cc0 \
   --require-provenance
+
+python image_model/audit_dataset.py \
+  --data image_model/prepared/met_cc0 \
+  --output image_model/prepared/met_cc0/audit-report.json
 ```
 
-`fetch_cc0_dataset.py` checks `isPublicDomain is True` on every object record,
-requires the search query term to appear in `title` or `objectName` by default
-(disable with `--no-title-filter`) to skip off-topic search hits, uses polite
-rate-limit backoff (`--delay 0.35`), builds concise UTF-8 captions (`<= 128`
-bytes), decodes full image payloads, deduplicates by SHA-256, and writes
-`manifest.jsonl` with `CC0-1.0` provenance. Downloaded raw and prepared
-directories (`image_model/data/raw/` and `image_model/prepared/`) are gitignored
-so large image sets are not committed to Git. Note that Met Open Access contains
-artworks, objects, and plates rather than modern consumer photography; combine
-with additional verified CC0 sources and scale up `--per-query` before serious
-full-model training.
+`image_model/fetch_cc0_dataset.py` checks `isPublicDomain is True` on every object
+record, requires the search query term to match as a whole word in `title` or
+`objectName` by default (disable with `--no-title-filter`) to skip off-topic
+search hits (e.g. `"cathedral"` for `"cat"` or maker bios like `"House of Worth"`
+for `"house"`), uses polite rate-limit backoff (`--delay 0.35`), saves images and
+`manifest.jsonl` atomically after each query with `--resume` support, builds
+concise UTF-8 captions (`<= 128` bytes), decodes full image payloads,
+deduplicates by SHA-256, and records `CC0-1.0` provenance. Downloaded raw and
+prepared directories (`image_model/data/raw/` and `image_model/prepared/`) are
+gitignored so large image sets are not committed to Git.
+
+`audit_dataset.py` (pure Pillow + stdlib) reports corrupted/truncated files,
+source dimensions, extreme aspect ratios, caption UTF-8 and byte-length stats,
+exact SHA-256 duplicates, perceptual 64-bit dHash near-duplicates, top terms,
+provenance license counts, and cross-split leakage (exact and near-duplicate).
+Note that Met Open Access contains artworks, objects, and plates rather than
+modern consumer photography; combine with additional verified CC0 sources and
+scale up `--per-query` before serious full-model training.
+
+In the verified `met_cc0_v2` local fetch (12 default queries, `--per-query 15`,
+`--delay 0.35`), 165 images were collected (`140 train / 25 val`; `house`
+returned `0/15` after strict whole-word filtering rejected non-house records),
+passed `validate_data.py --require-provenance` with 0 errors/warnings, had 0
+exact SHA-256 duplicates, and showed 4 dHash near-duplicate pairs (including 1
+cross-split pair between visually similar cupreous-metal cat figurines).
 

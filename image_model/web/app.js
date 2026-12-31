@@ -78,13 +78,17 @@ worker.addEventListener("message", (event) => {
     generateButton.disabled = !loaded;
   } else if (message.type === "error") {
     setStatus("Error: " + message.message);
-    loaded = false;
     busy = false;
     cancelButton.hidden = true;
     cancelButton.disabled = false;
-    generateButton.disabled = true;
-    generateButton.textContent = "Load a model first";
-    if (modelInfo) modelInfo.hidden = true;
+    if (message.fatal !== false) {
+      loaded = false;
+      generateButton.disabled = true;
+      generateButton.textContent = "Load a model first";
+      if (modelInfo) modelInfo.hidden = true;
+    } else {
+      generateButton.disabled = !loaded;
+    }
   }
 });
 

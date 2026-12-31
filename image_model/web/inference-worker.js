@@ -16,7 +16,9 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
   cancelRequested = false;
   const guidance = Number(guidanceScale ?? 1.5);
   if (!Number.isFinite(guidance) || guidance < 0 || guidance > 20) {
-    throw new Error("Guidance strength must be between 0 and 20.");
+    const err = new Error("Guidance strength must be between 0 and 20.");
+    err.fatal = false;
+    throw err;
   }
   const totalStarted = performance.now();
   let inferenceMs = 0;
@@ -64,6 +66,9 @@ async function generate({ prompt, seed, steps, guidanceScale }) {
       inferenceMs += inferenceElapsed;
       const predictedTensor = output?.predicted_noise;
       try {
+        if (cancelRequested) {
+          return { cancelled: true };
+        }
         const predictions = predictedTensor?.data;
         if (!predictions || predictions.length !== count * 2) {
           throw new Error("Model output shape mismatch: expected a two-item 64×64 RGB batch.");
@@ -157,6 +162,10 @@ self.onmessage = async (event) => {
       );
     }
   } catch (error) {
-    self.postMessage({ type: "error", message: error.message || String(error) });
+    self.postMessage({
+      type: "error",
+      message: error.message || String(error),
+      fatal: error?.fatal !== false
+    });
   }
 };

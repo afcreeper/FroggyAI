@@ -1,0 +1,23 @@
+{
+  "name": "cpu-real-starter",
+  "purpose": "Reproducible CPU training profile for real CC0-1.0 dataset verification on 4-core CPU machines without CUDA.",
+  "note": "Small base-16 model intended to verify real-data loss decrease, EMA, validation, evaluation, ONNX export, and browser inference. Note: timesteps=200 with linear beta [1e-4, 0.02] leaves alpha_bar[-1]=0.1322 (not pure noise); use timesteps=500 (gpu-full-base64.json) for full training.",
+  "base": 16,
+  "timesteps": 200,
+  "batch_size": 8,
+  "steps": 200,
+  "lr": 0.0003,
+  "min_lr": 0.00003,
+  "warmup_steps": 20,
+  "ema_decay": 0.99,
+  "condition_dropout": 0.1,
+  "validation_split": 0.15,
+  "eval_every": 50,
+  "sample_every": 100,
+  "save_every": 100,
+  "log_every": 25,
+  "sample_steps": 20,
+  "guidance_scale": 1.5,
+  "seed": 42,
+  "device": "cpu"
+}

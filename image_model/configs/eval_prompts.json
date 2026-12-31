@@ -1,0 +1,16 @@
+{
+  "name": "froggyimage-eval-suite-v1",
+  "description": "Fixed reproducible prompt suite covering animals, plants, objects, buildings, landscapes, food, multi-object scenes, visual styles, and prompt lengths.",
+  "prompts": [
+    { "category": "animal", "length": "short", "text": "a green frog" },
+    { "category": "animal", "length": "medium", "text": "bronze statuette of a frog on a dark background" },
+    { "category": "animal", "length": "short", "text": "a bird" },
+    { "category": "plant", "length": "medium", "text": "botanical painting of a flower" },
+    { "category": "object", "length": "short", "text": "a ceramic vase" },
+    { "category": "building", "length": "medium", "text": "a small house beside a road" },
+    { "category": "landscape", "length": "medium", "text": "landscape with trees and river" },
+    { "category": "food", "length": "medium", "text": "still life painting of fruit" },
+    { "category": "multi_object", "length": "long", "text": "a wooden boat on water beside a green tree and a distant house" },
+    { "category": "style_length", "length": "long", "text": "detailed oil on canvas depiction of a red flower in a blue vase beside a green frog on a wooden table" }
+  ]
+}

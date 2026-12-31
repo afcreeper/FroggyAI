@@ -7,7 +7,7 @@ from froggy_image import FroggyImage, apply_classifier_free_guidance, encode_pro
 
 @torch.no_grad()
 def sample_image(model, prompt, timesteps, device, seed=42, guidance_scale=1.5,
-                 sampler="ddim", steps=40):
+                 sampler="ddim", steps=40, clip_x0=False):
     """Generate a single 64x64 RGB tensor in [-1, 1] using DDIM or DDPM."""
     model.eval()
     generator = torch.Generator(device=device).manual_seed(seed)
@@ -53,6 +53,8 @@ def sample_image(model, prompt, timesteps, device, seed=42, guidance_scale=1.5,
         previous = schedule[index + 1] if index + 1 < len(schedule) else None
         previous_alpha = alpha_bars[previous] if previous is not None else torch.ones((), device=device)
         predicted_clean = (x - (1 - alpha_bar).sqrt() * predicted_noise) / alpha_bar.sqrt()
+        if clip_x0:
+            predicted_clean = predicted_clean.clamp(-1.0, 1.0)
         x = previous_alpha.sqrt() * predicted_clean + (1 - previous_alpha).sqrt() * predicted_noise
     return x[0]
 
@@ -67,6 +69,8 @@ def main():
     p.add_argument("--sampler", choices=["ddim", "ddpm"], default="ddim")
     p.add_argument("--steps", type=int, default=40,
                    help="Number of denoising steps for DDIM sampling.")
+    p.add_argument("--clip-x0", action="store_true",
+                   help="Clamp intermediate DDIM predicted clean samples (x0) to [-1, 1].")
     p.add_argument("--no-ema", action="store_true",
                    help="Use raw training weights even if EMA weights are saved.")
     p.add_argument("--guidance-scale", type=float, default=1.5,
@@ -84,11 +88,11 @@ def main():
     sample = sample_image(
         model, a.prompt, int(checkpoint["timesteps"]), device,
         seed=a.seed, guidance_scale=a.guidance_scale,
-        sampler=a.sampler, steps=a.steps,
+        sampler=a.sampler, steps=a.steps, clip_x0=a.clip_x0,
     )
     pixels = ((sample.clamp(-1, 1) + 1) * 127.5).byte().permute(1, 2, 0).cpu().numpy()
     Image.fromarray(pixels).save(a.output)
-    print(f"Saved {a.output} (sampler={a.sampler}, steps={a.steps}, ema={use_ema})")
+    print(f"Saved {a.output} (sampler={a.sampler}, steps={a.steps}, ema={use_ema}, clip_x0={a.clip_x0})")
 
 
 if __name__ == "__main__":
