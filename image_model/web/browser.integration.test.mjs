@@ -10,10 +10,21 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
 const modelPath = path.join(here, "browser-test-model.onnx");
 const configPath = path.join(here, "browser-test-model.json");
-const server = spawn("python", ["-m", "http.server", "8765", "--bind", "127.0.0.1"], {
-  cwd: root, stdio: ["ignore", "ignore", "pipe"]
-});
+const server = spawn("python", ["-u", "-c", [
+  "from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler",
+  "server = ThreadingHTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler)",
+  "print(server.server_port, flush=True)",
+  "server.serve_forever()"
+].join("; ")], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+let serverOutput = "";
 let serverError = "";
+let serverPort;
+server.stdout.setEncoding("utf8");
+server.stdout.on("data", chunk => {
+  serverOutput += chunk;
+  const match = serverOutput.match(/(?:^|\\n)(\\d+)(?:\\n|$)/);
+  if (match) serverPort = Number(match[1]);
+});
 server.stderr.setEncoding("utf8");
 server.stderr.on("data", chunk => { serverError += chunk; });
 let browser;
@@ -25,7 +36,11 @@ async function waitForServer() {
       throw new Error(`Test HTTP server exited with code ${server.exitCode}`);
     }
     try {
-      const response = await fetch("http://127.0.0.1:8765/image_model/web/", {
+      if (!serverPort) {
+        await delay(50);
+        continue;
+      }
+      const response = await fetch(`http://127.0.0.1:${serverPort}/image_model/web/`, {
         signal: AbortSignal.timeout(1000)
       });
       if (response.ok) return;
@@ -36,7 +51,8 @@ async function waitForServer() {
   }
   throw new Error(
     "Test HTTP server did not become ready within 10 seconds." +
-    (serverError ? ` Server stderr: ${serverError.trim()}` : "")
+    (serverError ? ` Server stderr: ${serverError.trim()}` : "") +
+    (serverOutput ? ` Server stdout: ${serverOutput.trim()}` : "")
   );
 }
 
@@ -51,7 +67,7 @@ test("ONNX Runtime Web loads and runs a paired int64-input model in a real brows
       if (message.type() === "error") pageErrors.push(message.text());
     });
 
-    await page.goto("http://127.0.0.1:8765/image_model/web/", { waitUntil: "domcontentloaded" });
+    await page.goto(`http://127.0.0.1:${serverPort}/image_model/web/`, { waitUntil: "domcontentloaded" });
     await page.locator("#model-file").setInputFiles(modelPath);
     await page.locator("#config-file").setInputFiles(configPath);
     await page.waitForFunction(
