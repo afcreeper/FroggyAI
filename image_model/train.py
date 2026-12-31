@@ -1,6 +1,9 @@
 """Train FroggyImage from random initialization on captioned image files."""
 import argparse
+import hashlib
+import json
 import random
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -36,31 +39,40 @@ def evaluate(model, loader, alpha_bars, timesteps, device, seed, max_batches=8):
     model.eval()
     generator = torch.Generator(device=device).manual_seed(seed)
     losses = []
-    with torch.no_grad():
-        for batch_index, (images, tokens) in enumerate(loader):
-            if batch_index >= max_batches:
-                break
-            images = images.to(device)
-            tokens = tokens.to(device)
-            timestep = torch.randint(
-                0, timesteps, (images.size(0),), device=device, generator=generator
-            )
-            noise = torch.randn(images.shape, device=device, dtype=images.dtype,
-                                generator=generator)
-            alpha_bar = alpha_bars[timestep].view(-1, 1, 1, 1)
-            noisy_images = alpha_bar.sqrt() * images + (1 - alpha_bar).sqrt() * noise
-            losses.append(F.mse_loss(model(noisy_images, timestep, tokens), noise).item())
-    if was_training:
-        model.train()
+    try:
+        with torch.no_grad():
+            for batch_index, (images, tokens) in enumerate(loader):
+                if batch_index >= max_batches:
+                    break
+                images = images.to(device)
+                tokens = tokens.to(device)
+                timestep = torch.randint(
+                    0, timesteps, (images.size(0),), device=device, generator=generator
+                )
+                noise = torch.randn(images.shape, device=device, dtype=images.dtype,
+                                    generator=generator)
+                alpha_bar = alpha_bars[timestep].view(-1, 1, 1, 1)
+                noisy_images = alpha_bar.sqrt() * images + (1 - alpha_bar).sqrt() * noise
+                losses.append(F.mse_loss(model(noisy_images, timestep, tokens), noise).item())
+    finally:
+        model.train(was_training)
     return sum(losses) / len(losses) if losses else None
 
 
 class CaptionedImages(Dataset):
     def __init__(self, root, size=64):
-        self.files = sorted(
+        candidates = sorted(
             p for p in Path(root).rglob("*")
-            if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
         )
+        seen = set()
+        self.files = []
+        for path in candidates:
+            digest = hashlib.sha256(path.read_bytes()).digest()
+            if digest not in seen:
+                seen.add(digest)
+                self.files.append(path)
+        self.duplicates_removed = len(candidates) - len(self.files)
         if not self.files:
             raise SystemExit(f"No images found under {root}")
         self.transform = transforms.Compose([
@@ -142,8 +154,9 @@ def save_sample_grid(model, alpha_bars, timesteps, device, output_path,
     return output_path
 
 
-def save_checkpoint(path, model, optimizer, step, timesteps, base, seed):
-    """Write checkpoints atomically so an interrupted save doesn't corrupt the last one."""
+def save_checkpoint(path, model, optimizer, step, timesteps, base, seed,
+                    loader_generator=None):
+    """Write model, optimizer, and RNG recovery state atomically."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(path.suffix + ".tmp")
@@ -154,8 +167,34 @@ def save_checkpoint(path, model, optimizer, step, timesteps, base, seed):
         "timesteps": timesteps,
         "base": base,
         "seed": seed,
+        "torch_rng_state": torch.get_rng_state(),
+        "cuda_rng_states": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+        "loader_generator_state": loader_generator.get_state() if loader_generator else None,
     }, temporary_path)
     temporary_path.replace(path)
+
+
+def restore_checkpoint_rng(checkpoint, loader_generator=None):
+    """Restore saved random streams when resuming newer checkpoints."""
+    if checkpoint.get("torch_rng_state") is not None:
+        torch.set_rng_state(checkpoint["torch_rng_state"].cpu())
+    cuda_states = checkpoint.get("cuda_rng_states")
+    if cuda_states and torch.cuda.is_available():
+        if len(cuda_states) == torch.cuda.device_count():
+            torch.cuda.set_rng_state_all(cuda_states)
+    loader_state = checkpoint.get("loader_generator_state")
+    if loader_generator is not None and loader_state is not None:
+        loader_generator.set_state(loader_state.cpu())
+
+
+def append_metrics(path, record):
+    """Append one machine-readable JSONL training/evaluation event."""
+    if not path:
+        return
+    metrics_path = Path(path)
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    with metrics_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\\n")
 
 
 def main():
@@ -174,6 +213,8 @@ def main():
                         help="Save a recovery checkpoint every N steps; 0 disables periodic saves.")
     parser.add_argument("--log-every", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--metrics-file", default="image_model/metrics/training.jsonl",
+                        help="Append JSONL loss/evaluation events; pass an empty string to disable.")
     parser.add_argument("--validation-split", type=float, default=0.1,
                         help="Fraction held out for evaluation; set to 0 to disable.")
     parser.add_argument("--eval-every", type=int, default=500,
@@ -216,6 +257,7 @@ def main():
         device = args.device
 
     dataset = CaptionedImages(args.data)
+    print(f"Exact duplicate files excluded from training: {dataset.duplicates_removed}")
     train_dataset, validation_dataset = split_dataset(
         dataset, args.validation_split, args.seed
     )
@@ -253,6 +295,7 @@ def main():
         if "optimizer" in checkpoint:
             optimizer.load_state_dict(checkpoint["optimizer"])
         step = int(checkpoint.get("step", 0))
+        restore_checkpoint_rng(checkpoint, generator)
         print(f"Resumed from {checkpoint_path} at step {step}")
 
     if step >= args.steps:
@@ -263,6 +306,7 @@ def main():
     alphas = 1 - betas
     alpha_bars = torch.cumprod(alphas, dim=0)
     model.train()
+    training_started = time.monotonic()
 
     while step < args.steps:
         for images, tokens in loader:
@@ -279,14 +323,22 @@ def main():
                 tokens[dropped] = 256
             predicted_noise = model(noisy_images, timestep, tokens)
             loss = F.mse_loss(predicted_noise, noise)
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"Non-finite training loss at step {step + 1}: {loss.item()}")
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
             optimizer.step()
             step += 1
 
             if step % args.log_every == 0 or step == 1:
-                print(f"step {step}/{args.steps} loss={loss.item():.4f}")
+                elapsed = time.monotonic() - training_started
+                print(f"step {step}/{args.steps} loss={loss.item():.4f} elapsed={elapsed:.1f}s")
+                append_metrics(args.metrics_file, {
+                    "event": "train", "step": step, "target_steps": args.steps,
+                    "loss": float(loss.item()), "elapsed_seconds": round(elapsed, 3),
+                    "learning_rate": float(optimizer.param_groups[0]["lr"]),
+                })
 
             if args.eval_every and validation_loader and step % args.eval_every == 0:
                 validation_loss = evaluate(
@@ -294,6 +346,10 @@ def main():
                     device, args.seed + step
                 )
                 print(f"step {step}/{args.steps} validation_loss={validation_loss:.4f}")
+                append_metrics(args.metrics_file, {
+                    "event": "validation", "step": step,
+                    "noise_prediction_mse": float(validation_loss),
+                })
 
             if args.sample_every and step % args.sample_every == 0:
                 sample_path = Path(args.sample_dir) / f"step-{step:08d}.png"
@@ -307,14 +363,14 @@ def main():
             if args.save_every and step % args.save_every == 0:
                 save_checkpoint(
                     args.checkpoint, model, optimizer, step,
-                    args.timesteps, 64, args.seed
+                    args.timesteps, 64, args.seed, generator
                 )
                 print(f"Saved recovery checkpoint: {args.checkpoint}")
 
             if step >= args.steps:
                 break
 
-    save_checkpoint(args.checkpoint, model, optimizer, step, args.timesteps, 64, args.seed)
+    save_checkpoint(args.checkpoint, model, optimizer, step, args.timesteps, 64, args.seed, generator)
     print(f"Saved checkpoint: {args.checkpoint}")
 
 
