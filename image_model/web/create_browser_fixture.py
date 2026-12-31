@@ -1,15 +1,22 @@
 """Create a tiny identity ONNX model for end-to-end browser runtime tests."""
+import argparse
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import onnx
 from onnx import TensorProto, helper
 
+ROOT_MODEL = ROOT.parent
+
 ROOT = Path(__file__).resolve().parent
+ROOT_MODEL = ROOT.parent
 MODEL = ROOT / "browser-test-model.onnx"
 CONFIG = ROOT / "browser-test-model.json"
 
-image = helper.make_tensor_value_info("image", TensorProto.FLOAT, ["batch", 3, 64, 64])
+def create_identity_fixture():
+    image = helper.make_tensor_value_info("image", TensorProto.FLOAT, ["batch", 3, 64, 64])
 timestep = helper.make_tensor_value_info("timestep", TensorProto.INT64, ["batch"])
 tokens = helper.make_tensor_value_info("tokens", TensorProto.INT64, ["batch", 128])
 output = helper.make_tensor_value_info("predicted_noise", TensorProto.FLOAT, ["batch", 3, 64, 64])
@@ -30,4 +37,35 @@ CONFIG.write_text(json.dumps({
     "input_names": ["image", "timestep", "tokens"],
     "output_name": "predicted_noise"
 }, indent=2) + "\n", encoding="utf-8")
-print(f"Created {MODEL} and {CONFIG}")
+    print(f"Created {MODEL} and {CONFIG}")
+
+
+def create_exported_model():
+    import torch
+    from froggy_image import FroggyImage
+
+    checkpoint = ROOT / "browser-test-checkpoint.pt"
+    model = FroggyImage(base=8)
+    torch.save({
+        "model": model.state_dict(),
+        "base": 8,
+        "timesteps": 100,
+    }, checkpoint)
+    subprocess.run([
+        sys.executable, str(ROOT_MODEL / "export_onnx.py"),
+        "--checkpoint", str(checkpoint),
+        "--output", str(MODEL),
+    ], check=True, cwd=ROOT_MODEL)
+    checkpoint.unlink()
+    print("Created an ONNX model through the production FroggyImage exporter.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--export-model", action="store_true",
+                        help="Export a randomly initialized base-8 FroggyImage checkpoint.")
+    args = parser.parse_args()
+    if args.export_model:
+        create_exported_model()
+    else:
+        create_identity_fixture()
