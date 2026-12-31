@@ -57,7 +57,11 @@ jobs:
 
   browser-runtime-integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -78,14 +82,15 @@ jobs:
       - name: Install Playwright
         run: npm install --no-save playwright
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install browser engine
+        run: npx playwright install --with-deps ${{ matrix.browser }}
 
       - name: Create browser test model
         run: python image_model/web/create_browser_fixture.py --export-model
 
       - name: Run real-browser ONNX Runtime Web integration
         env:
+          FROGGY_BROWSER: ${{ matrix.browser }}
           FROGGY_BENCHMARK_OUTPUT: ${{ runner.temp }}/froggyimage-browser-smoke-benchmark.json
         run: node --test image_model/web/browser.integration.test.mjs
 
@@ -93,7 +98,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: froggyimage-browser-smoke-benchmark
+          name: froggyimage-browser-smoke-benchmark-${{ matrix.browser }}
           path: ${{ runner.temp }}/froggyimage-browser-smoke-benchmark.json
           if-no-files-found: ignore
           retention-days: 14
