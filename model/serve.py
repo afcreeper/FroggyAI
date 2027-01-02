@@ -237,7 +237,7 @@ def generate(
             )
             generated_bytes = bytes(output[0, input_ids.shape[1]:].tolist())
             text = generated_bytes.decode("utf-8", errors="replace")
-            for stop in ("\\nUser:", "\\nFCT:"):
+            for stop in ("\nUser:", "\nFCT:"):
                 if stop in text:
                     text = text.split(stop, 1)[0]
             return text.strip()
