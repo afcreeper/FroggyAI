@@ -363,7 +363,7 @@ function isLocalHttpRequest(request) {
   }
 }
 
-function buildSessionCookie(token, maxAgeSeconds, request) {
+export function buildSessionCookie(token, maxAgeSeconds, request) {
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     "Path=/",
@@ -471,7 +471,7 @@ async function checkRateLimit(db, bucketKey, maxRequests, windowMs) {
   return { allowed: true, retryAfterSec: 0 };
 }
 
-async function createSession(db, userId, authMethod, request) {
+export async function createSession(db, userId, authMethod, request) {
   await ensureAuthSchema(db);
   const id = makeId("ses");
   const token = randomToken(32);
