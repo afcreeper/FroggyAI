@@ -75,17 +75,21 @@ Workers AI usage may incur charges depending on the Cloudflare plan and current 
 
 The deployed app is designed as a single-owner personal tool with one shared password. It is not yet a multi-user product with separate accounts or per-user memory isolation.
 
-## FCT 1.0: Froggy Conversation Transformer
+## FCT: Qwen foundation
 
-The `model/` folder contains FCT 1.0, FroggyAI's first versioned original chatbot language-model engine. It is a small encoder-decoder, byte-level Transformer initialized
-with random weights and trained from scratch. It does not load, call, or depend
-on Llama, GPT, BERT, or any other external or pretrained AI model. Both
-Transformer stacks are part of FCT itself.
+FCT uses **Qwen2.5-0.5B-Instruct** as its language-model foundation. FCT is
+the product/model identity and inference integration; Qwen supplies the
+pretrained Transformer weights and native tokenizer. The inference service
+defaults to the Qwen backend and preserves the existing authenticated
+`POST /generate` API. The former scratch-built byte-level Transformer is
+available only as an explicit legacy backend for old checkpoints.
 
-See [model/README.md](model/README.md) for setup, regression tests, dataset preparation,
-training, and text-generation instructions. FCT 1.0 is a versioned software/model-engine release; a capable trained checkpoint and reachable inference host are still separate requirements.
-The Worker-side integration is now committed, but it will not answer chats until a
-checkpoint is trained, the service is hosted, and the two FCT Worker settings are configured.
+Model files are not stored in Git. Download the official
+`Qwen/Qwen2.5-0.5B-Instruct` repository into `model/qwen-0.5b/` before
+starting the inference service. See [model/QWEN_FOUNDATION.md](model/QWEN_FOUNDATION.md)
+for setup, offline transfer, backend settings, and current fine-tuning limits.
+The existing `train_chat.py` is a legacy scratch-model trainer and must not be
+used to fine-tune Qwen.
 
 ## FroggyImage: training an original image model
 
