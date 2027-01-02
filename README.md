@@ -61,6 +61,10 @@ The Plugin Manager can connect multiple third-party Streamable HTTP MCP servers.
 
 Optional bearer credentials are encrypted at rest with AES-GCM. Before saving a credential, generate a 32-byte key (for example, `openssl rand -base64 32`) and add it as the Cloudflare Worker secret `MCP_ENCRYPTION_KEY`. Keep this key private and back it up securely; changing it makes previously stored credentials unreadable. OAuth-based MCP authorization and custom per-tool approval policies are not included in this first version.
 
+## REST bridge API
+
+A small REST/OpenAPI adapter is available in the Worker alongside the existing MCP endpoint. It exposes only public service status and stateless chat at `/api/bridge/status` and `/api/bridge/chat`; it does not duplicate MCP or expose private account tools. The OpenAPI 3.1 document is served at `/api/bridge/openapi.json`. See [docs/bridge-api.md](docs/bridge-api.md) for requests, responses, limits, and security notes.
+
 ## Portable voice API
 
 FroggyAI includes reusable text-to-speech and speech-to-text endpoints in `voice_api.js`, plus a dependency-free JavaScript client in `voice-client.js`. These APIs can be called by web, mobile, desktop, or other clients; they are not tied to the FroggyAI website UI. See [docs/voice-api.md](docs/voice-api.md) for Cloudflare Workers AI setup, authentication, endpoints, and examples. A Workers AI binding named `AI` is required for voice processing.
