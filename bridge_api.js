@@ -44,7 +44,7 @@ export async function handleBridgeRequest(request, env, url) {
   if (url.pathname === "/api/bridge/openapi.json" && request.method === "GET") {
     return json({
       openapi: "3.1.0",
-      info: { title: "FroggyAI REST Bridge", version: "1.0.0", description: "REST adapter for FroggyAI's public MCP status and stateless chat tools." },
+      info: { title: "FroggyAI REST Bridge", version: "1.1.0", description: "REST adapter for public status, stateless chat, and public webpage screenshots." },
       servers: [{ url: url.origin }],
       paths: {
         "/api/bridge/status": {
@@ -53,6 +53,22 @@ export async function handleBridgeRequest(request, env, url) {
             summary: "Get FroggyAI service status",
             responses: { "200": { description: "Service status" } },
           },
+        },
+        "/api/bridge/screenshot": {
+          post: {
+            operationId: "captureFroggyAIWebpageScreenshot",
+            summary: "Capture a screenshot of a public webpage",
+            requestBody: { required: true, content: { "application/json": { schema: {
+              type: "object", additionalProperties: false,
+              properties: { url: { type: "string", format: "uri", minLength: 8, maxLength: 2048 } },
+              required: ["url"]
+            } } } },
+            responses: {
+              "200": { description: "Screenshot captured; screenshot data returned by the browser tool." },
+              "400": { description: "Invalid request or URL" },
+              "502": { description: "Browser capture failed" }
+            }
+          }
         },
         "/api/bridge/chat": {
           post: {
@@ -83,6 +99,29 @@ export async function handleBridgeRequest(request, env, url) {
       return json(result, 200, request, env);
     } catch (error) {
       return json({ error: String(error.message || "Status unavailable.").slice(0, 300) }, 502, request, env);
+    }
+  }
+
+  if (url.pathname === "/api/bridge/screenshot" && request.method === "POST") {
+    const declaredLength = Number(request.headers.get("content-length") || 0);
+    if (declaredLength > MAX_BODY_BYTES) return json({ error: "Request body is too large." }, 413, request, env);
+    let body;
+    try {
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return json({ error: "Request body is too large." }, 413, request, env);
+      body = JSON.parse(raw);
+    } catch {
+      return json({ error: "Provide a valid JSON request body." }, 400, request, env);
+    }
+    const pageUrl = typeof body?.url === "string" ? body.url.trim() : "";
+    if (!pageUrl || Object.keys(body || {}).some((key) => key !== "url")) {
+      return json({ error: "Provide only a public webpage URL." }, 400, request, env);
+    }
+    try {
+      const result = await callPublicMcp(request, "browser_screenshot", { url: pageUrl });
+      return json(result, 200, request, env);
+    } catch (error) {
+      return json({ error: String(error.message || "Screenshot capture failed.").slice(0, 300) }, 502, request, env);
     }
   }
 
