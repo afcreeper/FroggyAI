@@ -9,13 +9,28 @@ Transformer remains available only as an explicit legacy backend.
 
 The inference service expects the official Hugging Face model repository
 `Qwen/Qwen2.5-0.5B-Instruct` downloaded into `model/qwen-0.5b/`.
-The model files are not committed to Git because they are large. Download
-them on a machine with access to Hugging Face:
+The model files are not committed to Git because they are large. From the
+repository root, run the checked-in downloader on a machine with access to
+Hugging Face:
 
 ```bash
 python -m pip install -U huggingface_hub
-hf download Qwen/Qwen2.5-0.5B-Instruct --local-dir model/qwen-0.5b
+python scripts/download_qwen.py
 ```
+
+The script downloads the complete repository snapshot (not only the weight
+file), then checks for the model configuration, tokenizer configuration, and
+at least one `.safetensors` weight file. By default it saves to
+`model/qwen-0.5b/`. You can choose another destination or revision:
+
+```bash
+python scripts/download_qwen.py --local-dir /path/to/qwen-model
+python scripts/download_qwen.py --revision main
+```
+
+The downloader does not run automatically in GitHub Actions and does not
+commit model weights to Git. This avoids storing a large model in the source
+repository or unexpectedly consuming CI storage/bandwidth.
 
 If network policy blocks Hugging Face, transfer the complete model directory
 from an approved machine. Do not create placeholder weights: configuration,
