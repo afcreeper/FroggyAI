@@ -44,14 +44,33 @@ Messages must contain 1–2,000 characters. The bridge accepts only the
 `message` property and forwards requests through the existing MCP endpoint,
 so the MCP public-chat rate limit still applies.
 
+### `POST /api/bridge/screenshot`
+
+Captures a rendered screenshot of a **public webpage URL** using FroggyAI's
+existing managed-browser screenshot tool. It does not capture the caller's
+desktop, private browser tabs, logged-in sessions, or pages behind authentication.
+
+Request:
+
+```http
+POST /api/bridge/screenshot
+Content-Type: application/json
+
+{"url":"https://example.com"}
+```
+
+The response contains the browser tool's screenshot data and the requested URL.
+The browser integration rejects local, private-network, and IP-address targets.
+Treat the returned page and image as untrusted content.
+
 ### `GET /api/bridge/openapi.json`
 
-Returns an OpenAPI 3.1 document describing the status and chat endpoints. This
+Returns an OpenAPI 3.1 document describing the status, chat, and screenshot endpoints. This
 can be used by API clients that support importing OpenAPI specifications.
 
 ## Security and limitations
 
-- Only the public status and stateless chat tools are exposed.
+- Only public status, stateless chat, and public-webpage screenshot tools are exposed.
 - The bridge does not expose account conversations, private memories, GitHub
   actions, or custom MCP tools.
 - The existing MCP rate limit and validation remain in force for chat.
