@@ -73,7 +73,7 @@ export async function handleMcpOAuthRequest(request,env,url) {
   if(!env.DB) return json({error:"OAuth storage is unavailable."},503);
   await schema(env.DB);
   const path=url.pathname, base=issuer(request);
-  if(path==="/.well-known/oauth-protected-resource") return json({
+  if(path==="/.well-known/oauth-protected-resource"||path==="/.well-known/oauth-protected-resource/mcp") return json({
     resource:base+"/mcp", authorization_servers:[base],
     bearer_methods_supported:["header"], scopes_supported:[...SCOPES]
   });
