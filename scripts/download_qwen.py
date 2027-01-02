@@ -53,12 +53,16 @@ def main() -> int:
             "Check the repository and retry."
         )
 
-    total_bytes = sum(path.stat().st_size for path in destination.rglob("*") if path.is_file())
+    total_bytes = sum(
+        path.stat().st_size
+        for path in destination.rglob("*")
+        if path.is_file()
+    )
     print("Download and basic verification complete.")
     print(f"Weight files: {len(weight_files)}")
     print(f"Total local files size: {total_bytes / (1024 ** 3):.2f} GiB")
     print("FCT model path: " + str(destination))
-    print("Set FCT_BACKEND=qwen and FCT_QWEN_MODEL_PATH to this directory." )
+    print("Set FCT_BACKEND=qwen and FCT_QWEN_MODEL_PATH to this directory.")
     return 0
 
 
