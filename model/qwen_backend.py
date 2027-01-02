@@ -46,7 +46,7 @@ class QwenFCT:
         ).to(self.device)
         options = {
             "max_new_tokens": max_new_tokens,
-            "pad_token_id": self.tokenizer.pad_token_id or self.tokenizer.eos_token_id,
+            "pad_token_id": (self.tokenizer.pad_token_id\n                if self.tokenizer.pad_token_id is not None\n                else self.tokenizer.eos_token_id),
             "eos_token_id": self.tokenizer.eos_token_id,
             "do_sample": temperature > 0,
         }
