@@ -139,6 +139,7 @@
     $("#login")?.classList.add("hidden");
     $("#app")?.classList.remove("hidden");
     renderAccountProfile();
+    loadAccountId();
     window.dispatchEvent(
       new CustomEvent("froggy:authenticated", {
         detail: { user: authState.user, mode: authState.authMode },
