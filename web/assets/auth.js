@@ -435,6 +435,22 @@
       const currentPassword = $("#account-current-pwd")?.value || "";
       const newPassword = $("#account-new-pwd")?.value || "";
       try {
+        if (authState.user?.hasPassword === false) {
+          // Initial passwords for Google-only accounts must be set through the
+          // verified email reset flow; the change-password endpoint requires an
+          // existing password and correctly rejects this case.
+          const result = await api("/api/auth/forgot-password", {
+            method: "POST",
+            body: { email: authState.user.email },
+          });
+          $("#account-new-pwd").value = "";
+          setAccountStatus(
+            result.emailConfigured === false
+              ? "Email delivery is not configured. Contact the FroggyAI administrator to enable password setup."
+              : "Password setup link requested. Check your email and follow the secure link to create your password."
+          );
+          return;
+        }
         await api("/api/auth/change-password", {
           method: "POST",
           body: { currentPassword, newPassword },
