@@ -204,7 +204,7 @@ def generate(
     if MODEL is None or DEVICE is None:
         raise HTTPException(
             status_code=503,
-            detail="FCT checkpoint is not available. Train FCT and set FCT_CHECKPOINT.",
+            detail="FCT model is not loaded. Check FCT_BACKEND and the configured Qwen model directory or legacy checkpoint.",
         )
 
     use_search = (
