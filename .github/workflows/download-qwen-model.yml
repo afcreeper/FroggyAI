@@ -1,0 +1,47 @@
+name: Download Qwen FCT Model
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: download-qwen-fct-model
+  cancel-in-progress: false
+
+jobs:
+  download:
+    name: Download complete Qwen model
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Hugging Face Hub CLI
+        run: python -m pip install --upgrade huggingface_hub
+
+      - name: Download full model repository
+        run: |
+          hf download Qwen/Qwen2.5-0.5B-Instruct --local-dir model/qwen-0.5b
+
+      - name: Verify required model files
+        run: |
+          test -s model/qwen-0.5b/config.json
+          test -n "$(find model/qwen-0.5b -maxdepth 1 -type f -name '*.safetensors' -print -quit)"
+          test -n "$(find model/qwen-0.5b -maxdepth 1 -type f \( -name 'tokenizer.json' -o -name 'tokenizer_config.json' \) -print -quit)"
+          echo "Downloaded model files:"
+          find model/qwen-0.5b -maxdepth 1 -type f -printf '%f (%s bytes)\n' | sort
+          du -sh model/qwen-0.5b
+
+      - name: Upload complete model artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen2.5-0.5b-instruct
+          path: model/qwen-0.5b/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
