@@ -194,6 +194,46 @@
     }
   }
 
+  async function loadAccountId() {
+    const value = $("#account-id-value");
+    const status = $("#account-id-status");
+    if (!value) return;
+    try {
+      const data = await api("/api/auth/account-id");
+      value.textContent = data.accountId || "Unavailable";
+      value.dataset.accountUrl = data.url || (location.origin + "/?account-id=" + encodeURIComponent(data.accountId || ""));
+      const copyId = $("#copy-account-id-btn");
+      const copyUrl = $("#copy-account-url-btn");
+      if (copyId && !copyId.dataset.bound) {
+        copyId.dataset.bound = "true";
+        copyId.addEventListener("click", async () => {
+          const id = value.textContent;
+          try {
+            await navigator.clipboard.writeText(id);
+            if (status) status.textContent = "Account ID copied.";
+          } catch (_err) {
+            if (status) status.textContent = id;
+          }
+        });
+      }
+      if (copyUrl && !copyUrl.dataset.bound) {
+        copyUrl.dataset.bound = "true";
+        copyUrl.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(value.dataset.accountUrl || "");
+            if (status) status.textContent = "Account URL copied.";
+          } catch (_err) {
+            if (status) status.textContent = value.dataset.accountUrl || "Could not copy URL.";
+          }
+        });
+      }
+      if (status) status.textContent = "";
+    } catch (err) {
+      value.textContent = "Unavailable";
+      if (status) status.textContent = err.message || "Could not load Account ID.";
+    }
+  }
+
   async function loadSessions() {
     const list = $("#account-sessions-list");
     if (!list) return;
@@ -346,6 +386,7 @@
     // Account tab handlers
     $("#tab-account")?.addEventListener("click", () => {
       renderAccountProfile();
+      loadAccountId();
       loadSessions();
     });
 
