@@ -178,7 +178,19 @@
       }
       resendBtn?.classList.toggle("hidden", Boolean(user.emailVerified));
       profileForm?.classList.remove("hidden");
-      pwdForm?.classList.toggle("hidden", user.hasPassword === false);
+      // Google-only accounts can set their first password without a current password.
+      pwdForm?.classList.remove("hidden");
+      const currentPwd = $("#account-current-pwd");
+      const newPwd = $("#account-new-pwd");
+      const submitPwd = $("#account-change-pwd-btn");
+      const hasPassword = user.hasPassword !== false;
+      if (currentPwd) {
+        currentPwd.classList.toggle("hidden", !hasPassword);
+        currentPwd.required = hasPassword;
+        currentPwd.value = "";
+      }
+      if (newPwd) newPwd.placeholder = hasPassword ? "New password (min 8 chars)" : "Create a password (min 8 chars)";
+      if (submitPwd) submitPwd.textContent = hasPassword ? "Update password" : "Set password";
       logoutAllBtn?.classList.remove("hidden");
     } else {
       if (nameLabel) nameLabel.textContent = "Workspace Owner";
