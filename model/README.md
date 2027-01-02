@@ -1,4 +1,10 @@
-# FCT 1.2 — Froggy Conversation Transformer
+# FCT — Froggy Conversation Transformer
+
+> **Current foundation:** FCT now defaults to Qwen2.5-0.5B-Instruct for
+> inference. This document's FCT 1.2/1.3 scratch-Transformer instructions are
+> retained for historical checkpoint compatibility only. See
+> [QWEN_FOUNDATION.md](QWEN_FOUNDATION.md) for the current serving setup.
+> The old `train_chat.py` does not train or fine-tune Qwen.
 
 **FCT 1.2.0** introduces a decoder-only causal Transformer architecture. It remains an original PyTorch model initialized from random weights; it does not load GPT, LLaMA, BERT, or other pretrained model weights and does not call an external AI model API.
 
