@@ -5,7 +5,7 @@ import { authenticateRequest, ensureAuthSchema, sha256Hex, verifyCsrfOrigin } fr
 
 const SCOPES = new Set(["chats:read","chats:write","github:read","github:write"]);
 const CODE_TTL = 5 * 60 * 1000;
-const ACCESS_TTL = 24 * 60 * 60 * 1000;
+const ACCESS_TTL = 30 * 24 * 60 * 60 * 1000;
 
 const json = (data,status=200,headers={}) => new Response(JSON.stringify(data), {
   status, headers: {"content-type":"application/json; charset=utf-8","cache-control":"no-store",...headers}
@@ -80,6 +80,7 @@ export async function handleMcpOAuthRequest(request,env,url) {
   if(path==="/.well-known/oauth-authorization-server") return json(metadata(request));
   if(path==="/oauth/register" && request.method==="POST") {
     const body=await parseBody(request);
+    if(body.token_endpoint_auth_method && body.token_endpoint_auth_method!=="none") return json({error:"Only public OAuth clients using token_endpoint_auth_method=none are supported."},400);
     const redirects=Array.isArray(body.redirect_uris)?[...new Set(body.redirect_uris.filter(x=>typeof x==="string"&&x.length<2048&&(/^https:\/\//i.test(x)||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(x))))]:[];
     if(!redirects.length||redirects.length>20) return json({error:"At least one valid HTTPS (or loopback) redirect URI is required."},400);
     const clientId="fca_"+random(20);
@@ -116,7 +117,7 @@ export async function handleMcpOAuthRequest(request,env,url) {
     if(grant!=="authorization_code") return json({error:"unsupported_grant_type"},400);
     const row=await env.DB.prepare("SELECT * FROM mcp_oauth_codes WHERE code_hash=? AND client_id=?").bind(await sha256Hex(String(p.code||"")),String(p.client_id||"")).first();
     if(!row||row.used_at||Date.parse(row.expires_at)<=Date.now()||row.redirect_uri!==p.redirect_uri||row.resource!==p.resource) return json({error:"invalid_grant"},400);
-    if(typeof p.code_verifier!=="string"||p.code_verifier.length<43||p.code_verifier.length>128) return json({error:"invalid_grant"},400);
+    if(typeof p.code_verifier!=="string"||p.code_verifier.length<43||p.code_verifier.length>128||!/^[A-Za-z0-9._~-]+$/.test(p.code_verifier)) return json({error:"invalid_grant"},400);
     const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(p.code_verifier)));
     if(b64url(digest)!==row.code_challenge) return json({error:"invalid_grant"},400);
     const claimed=await env.DB.prepare("UPDATE mcp_oauth_codes SET used_at=CURRENT_TIMESTAMP WHERE code_hash=? AND used_at IS NULL").bind(await sha256Hex(p.code)).run();
