@@ -84,10 +84,12 @@ defaults to the Qwen backend and preserves the existing authenticated
 `POST /generate` API. The former scratch-built byte-level Transformer is
 available only as an explicit legacy backend for old checkpoints.
 
-Model files are not stored in Git. Download the official
-`Qwen/Qwen2.5-0.5B-Instruct` repository into `model/qwen-0.5b/` before
-starting the inference service. See [model/QWEN_FOUNDATION.md](model/QWEN_FOUNDATION.md)
-for setup, offline transfer, backend settings, and current fine-tuning limits.
+Model files are not stored in Git. From the repository root, run
+`python -m pip install -U huggingface_hub` followed by
+`python scripts/download_qwen.py` to download and verify the complete
+official `Qwen/Qwen2.5-0.5B-Instruct` repository into `model/qwen-0.5b/`.
+See [model/QWEN_FOUNDATION.md](model/QWEN_FOUNDATION.md) for setup, offline
+transfer, backend settings, and current fine-tuning limits.
 The existing `train_chat.py` is a legacy scratch-model trainer and must not be
 used to fine-tune Qwen.
 
