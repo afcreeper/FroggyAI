@@ -21,6 +21,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
 
+try:
+    from .qwen_backend import QwenFCT
+except ImportError:
+    from qwen_backend import QwenFCT
+
 from search_engine import (  # noqa: E402
     CustomSearchEngine,
     extract_search_command,
@@ -39,12 +44,14 @@ except ImportError:
     from knowledge import load_knowledge, retrieve_answer
     from prompt_format import build_inference_prompt
 
+BACKEND = os.getenv("FCT_BACKEND", "qwen").strip().lower()
+QWEN_MODEL_PATH = Path(os.getenv("FCT_QWEN_MODEL_PATH", "model/qwen-0.5b"))
 CHECKPOINT = Path(os.getenv("FCT_CHECKPOINT", "model/checkpoints/fct-chat.pt"))
 API_TOKEN = os.getenv("FCT_API_TOKEN", "")
 DEVICE_NAME = os.getenv("FCT_DEVICE", "auto")
 CPU_THREADS = max(1, int(os.getenv("FCT_CPU_THREADS", "1")))
 CPU_QUANTIZATION = os.getenv("FCT_CPU_QUANTIZATION", "0").strip().lower() in {"1", "true", "yes"}
-MODEL: FCT | None = None
+MODEL: FCT | QwenFCT | None = None
 MODEL_VERSION: str | None = None
 DEVICE: torch.device | None = None
 MODEL_LOCK = threading.Lock()
@@ -103,21 +110,28 @@ def load_model() -> None:
     if not knowledge_path.is_absolute():
         knowledge_path = Path(__file__).resolve().parent.parent / knowledge_path
     KNOWLEDGE_ENTRIES = load_knowledge(knowledge_path)
-    if not CHECKPOINT.is_file():
-        return
     DEVICE = choose_device()
     if DEVICE.type == "cpu":
         torch.set_num_threads(CPU_THREADS)
-    checkpoint = load_checkpoint(CHECKPOINT, DEVICE)
-    MODEL = model_from_checkpoint(checkpoint).to(DEVICE)
-    MODEL.load_state_dict(checkpoint["model_state"])
-    if DEVICE.type == "cpu" and CPU_QUANTIZATION:
-        # Opt-in dynamic INT8 quantization; benchmark on the actual host first.
-        MODEL = torch.ao.quantization.quantize_dynamic(
-            MODEL, {torch.nn.Linear}, dtype=torch.qint8
-        )
-    MODEL_VERSION = checkpoint.get("model_version", "0.x-legacy-checkpoint")
-    MODEL.eval()
+    if BACKEND == "qwen":
+        if not QWEN_MODEL_PATH.is_dir():
+            return
+        MODEL = QwenFCT.from_pretrained(QWEN_MODEL_PATH, DEVICE)
+        MODEL_VERSION = "Qwen2.5-0.5B-Instruct"
+    elif BACKEND == "legacy":
+        if not CHECKPOINT.is_file():
+            return
+        checkpoint = load_checkpoint(CHECKPOINT, DEVICE)
+        MODEL = model_from_checkpoint(checkpoint).to(DEVICE)
+        MODEL.load_state_dict(checkpoint["model_state"])
+        if DEVICE.type == "cpu" and CPU_QUANTIZATION:
+            MODEL = torch.ao.quantization.quantize_dynamic(
+                MODEL, {torch.nn.Linear}, dtype=torch.qint8
+            )
+        MODEL_VERSION = checkpoint.get("model_version", "0.x-legacy-checkpoint")
+        MODEL.eval()
+    else:
+        raise RuntimeError("FCT_BACKEND must be qwen or legacy.")
 
 
 @app.get("/health")
@@ -125,12 +139,14 @@ def health() -> dict:
     return {
         "ok": MODEL is not None,
         "model": "FCT",
+        "backend": BACKEND,
         "model_version": MODEL_VERSION or FCT_VERSION,
         "release_version": FCT_VERSION,
         "checkpoint_loaded": MODEL is not None,
         "knowledge_entries": len(KNOWLEDGE_ENTRIES),
         "knowledge_file": str(KNOWLEDGE_FILE),
-        "checkpoint_path": str(CHECKPOINT),
+        "checkpoint_path": str(CHECKPOINT) if BACKEND == "legacy" else None,
+        "qwen_model_path": str(QWEN_MODEL_PATH) if BACKEND == "qwen" else None,
         "device": str(DEVICE) if DEVICE is not None else None,
         "cpu_threads": CPU_THREADS if DEVICE is not None and DEVICE.type == "cpu" else None,
         "cpu_dynamic_quantization": bool(CPU_QUANTIZATION and DEVICE is not None and DEVICE.type == "cpu"),
@@ -205,21 +221,26 @@ def generate(
             messages_for_model.insert(0, Message(role="system", content=search_ctx))
 
     def _run_model(msgs: list[Message]) -> str:
-        prompt_bytes = build_inference_prompt(msgs, MODEL.block_size)
-        input_ids = torch.tensor([list(prompt_bytes)], dtype=torch.long, device=DEVICE)
-        with MODEL_LOCK, torch.inference_mode():
+        with MODEL_LOCK:
+            if BACKEND == "qwen":
+                return MODEL.generate_chat(
+                    [{"role": item.role, "content": item.content} for item in msgs],
+                    max_new_tokens=request.max_new_tokens,
+                    temperature=request.temperature,
+                    top_k=request.top_k,
+                )
+            prompt_bytes = build_inference_prompt(msgs, MODEL.block_size)
+            input_ids = torch.tensor([list(prompt_bytes)], dtype=torch.long, device=DEVICE)
             output = MODEL.generate(
-                input_ids,
-                max_new_tokens=request.max_new_tokens,
-                temperature=request.temperature,
-                top_k=request.top_k,
+                input_ids, max_new_tokens=request.max_new_tokens,
+                temperature=request.temperature, top_k=request.top_k,
             )
-        generated_bytes = bytes(output[0, input_ids.shape[1]:].tolist())
-        text = generated_bytes.decode("utf-8", errors="replace")
-        for stop in ("\nUser:", "\nFCT:"):
-            if stop in text:
-                text = text.split(stop, 1)[0]
-        return text.strip()
+            generated_bytes = bytes(output[0, input_ids.shape[1]:].tolist())
+            text = generated_bytes.decode("utf-8", errors="replace")
+            for stop in ("\\nUser:", "\\nFCT:"):
+                if stop in text:
+                    text = text.split(stop, 1)[0]
+            return text.strip()
 
     try:
         reply = _run_model(messages_for_model)
