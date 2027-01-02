@@ -22,6 +22,12 @@ const safeJson = value => JSON.stringify(value).replace(/</g,"\\u003c");
 
 async function schema(db) {
   await ensureAuthSchema(db);
+  await db.prepare(`CREATE TABLE IF NOT EXISTS connected_app_grants (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, client_id TEXT NOT NULL,
+    app_name TEXT NOT NULL, scopes_json TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at TEXT
+  )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS mcp_oauth_clients(
     client_id TEXT PRIMARY KEY, client_name TEXT NOT NULL, redirect_uris_json TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
