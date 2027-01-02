@@ -63,7 +63,7 @@ Optional bearer credentials are encrypted at rest with AES-GCM. Before saving a 
 
 ## REST bridge API
 
-A small REST/OpenAPI adapter is available in the Worker alongside the existing MCP endpoint. It exposes only public service status and stateless chat at `/api/bridge/status` and `/api/bridge/chat`; it does not duplicate MCP or expose private account tools. The OpenAPI 3.1 document is served at `/api/bridge/openapi.json`. See [docs/bridge-api.md](docs/bridge-api.md) for requests, responses, limits, and security notes.
+A small REST/OpenAPI adapter is available in the Worker alongside the existing MCP endpoint. It exposes public service status, stateless chat, and public-webpage screenshots at `/api/bridge/status`, `/api/bridge/chat`, and `/api/bridge/screenshot`; it does not duplicate MCP or expose private account tools. The OpenAPI 3.1 document is served at `/api/bridge/openapi.json`. See [docs/bridge-api.md](docs/bridge-api.md) for requests, responses, limits, and security notes.
 
 ## Portable voice API
 
