@@ -1,5 +1,6 @@
 import { handleVoiceRequest } from "./voice_api.js";
 import { handleMcpRequest } from "./mcp.js";
+import { handleBridgeRequest } from "./bridge_api.js";
 import { handleCustomMcpRequest, getCustomMcpTools, callCustomMcpTool } from "./plugins/custom_mcp.js";
 import { handleGithubCallback, handlePluginsRequest, invokeGithubTool } from "./plugins/github/api.js";
 import { redactSecrets } from "./plugins/github/client.js";
@@ -1043,7 +1044,8 @@ async function runGithubChat(env,messages,options,auth,sourceRequest=null,hooks=
  return {reply:"I reached the GitHub tool-call limit for this message. Please ask for one specific repository task.",activities};
 }
 async function api(request,env,url){
- if(url.pathname==="/mcp")return handleMcpRequest(request,env,createMcpHandlers(env)); 
+ if(url.pathname==="/mcp")return handleMcpRequest(request,env,createMcpHandlers(env));
+ if(url.pathname.startsWith("/api/bridge/"))return handleBridgeRequest(request,env,url); 
  if(url.pathname==="/api/status"&&request.method==="GET"){const backend=selectedChatModel(env);const modelNames={gemma:"Gemma 4 26B A4B",fct14:"FCT 1.4 Experimental",deepseek:"DeepSeek-R1-Distill-Qwen-1.5B",fct:"FCT Legacy"};return json({passwordConfigured:Boolean(env.APP_PASSWORD),authEnabled:true,googleOAuthConfigured:isGoogleOAuthConfigured(env),emailConfigured:isEmailConfigured(env),legacyPasswordConfigured:Boolean(env.APP_PASSWORD),fctConfigured:Boolean(env.FCT_API_URL),fct14Configured:Boolean(env.FCT14_API_URL&&env.FCT14_API_TOKEN),deepseekConfigured:Boolean(env.DEEPSEEK_INFERENCE_URL),searchConfigured:true,pluginsEnabled:true,githubAppConfigured:Boolean(env.GITHUB_APP_ID&&env.GITHUB_APP_PRIVATE_KEY),defaultModel:backend,model:modelNames[backend]||modelNames.gemma,modelVersion:backend==="deepseek"?"1.5B":backend==="fct14"?"1.4 (experimental)":backend==="fct"?"1.2.0":"26B A4B",memoryEnabled:Boolean(env.DB)},200,request,env);}
  if(url.pathname.startsWith("/api/connections/"))return handleConnectedAppsRequest(request,env,url);
  if(url.pathname.startsWith("/api/auth/"))return handleAuthRequest(request,env,url);
