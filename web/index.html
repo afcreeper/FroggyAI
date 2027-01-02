@@ -551,6 +551,22 @@
 
             <p class="inline-note" id="account-status" aria-live="polite"></p>
 
+            <div class="setting-divider"></div>
+            <div class="panel-heading">
+              <div>
+                <h4>Account ID</h4>
+                <p class="panel-desc">Use this ID to identify your FroggyAI account in supported integrations.</p>
+              </div>
+            </div>
+            <div class="account-id-card">
+              <code id="account-id-value">Loading…</code>
+              <div class="tool-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="copy-account-id-btn">Copy Account ID</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="copy-account-url-btn">Copy account URL</button>
+              </div>
+              <p class="inline-note" id="account-id-status" aria-live="polite"></p>
+            </div>
+
             <form class="memory-form" id="account-profile-form">
               <label class="sr-only" for="account-name-input">Display name</label>
               <input class="input" id="account-name-input" type="text" maxlength="80" placeholder="Display name">
