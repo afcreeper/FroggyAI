@@ -34,6 +34,7 @@ const AUTH_SCHEMA_STATEMENTS = [
     last_login_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)`,
+  `CREATE TABLE IF NOT EXISTS user_account_ids (\n    user_id TEXT PRIMARY KEY,\n    account_id TEXT NOT NULL UNIQUE CHECK (length(account_id) = 18),\n    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE\n  )`,
   `CREATE TABLE IF NOT EXISTS user_sessions (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -1329,6 +1330,29 @@ export async function handleAuthRequest(request, env, url) {
   const auth = await authenticateRequest(request, env);
   if (!auth.ok) return auth.response;
 
+  if (path === "/api/auth/account-id" && method === "GET") {
+    if (auth.mode !== "user") {
+      return jsonResponse({ error: "Sign in with an individual FroggyAI account to view its Account ID." }, 403, request, env);
+    }
+    await ensureAuthSchema(env.DB);
+    let account = await env.DB.prepare("SELECT account_id FROM user_account_ids WHERE user_id = ? LIMIT 1").bind(auth.user.id).first();
+    if (!account) {
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+      for (let attempt = 0; attempt < 8 && !account; attempt++) {
+        const bytes = new Uint8Array(18);
+        crypto.getRandomValues(bytes);
+        const accountId = Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
+        try {
+          await env.DB.prepare("INSERT INTO user_account_ids (user_id, account_id) VALUES (?, ?)").bind(auth.user.id, accountId).run();
+          account = { account_id: accountId };
+        } catch (_error) {
+          account = await env.DB.prepare("SELECT account_id FROM user_account_ids WHERE user_id = ? LIMIT 1").bind(auth.user.id).first();
+        }
+      }
+      if (!account) return jsonResponse({ error: "Could not create an Account ID. Please try again." }, 503, request, env);
+    }
+    return jsonResponse({ ok: true, accountId: account.account_id, url: new URL(request.url).origin + "/?account-id=" + encodeURIComponent(account.account_id) }, 200, request, env);
+  }
   if (path === "/api/auth/me" && method === "GET") {
     return jsonResponse(
       { ok: true, mode: auth.mode, sessionId: auth.sessionId, user: auth.user },
